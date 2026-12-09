@@ -1,0 +1,16 @@
+{
+  "op": "cylinder",
+  "params": {
+    "r": 5.0,
+    "h": 10.0,
+    "segments": 64,
+    "translate": [
+      10.0,
+      0.0,
+      0.0
+    ]
+  },
+  "expected_volume_approx": 785.398,
+  "tolerance_pct": 1.0,
+  "expected_euler": 2
+}

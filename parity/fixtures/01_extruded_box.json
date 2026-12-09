@@ -1,0 +1,11 @@
+{
+  "op": "box",
+  "params": {
+    "x": 10.0,
+    "y": 20.0,
+    "z": 30.0
+  },
+  "expected_volume": 6000.0,
+  "expected_surface_area": 2200.0,
+  "expected_euler": 2
+}

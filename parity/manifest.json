@@ -1,0 +1,17 @@
+{
+  "repo": "freecad-rs",
+  "upstream": "FreeCAD/FreeCAD (C++/OpenCASCADE + Python)",
+  "oracle_cmd": "freecadcmd script.py",
+  "cases": [
+    {
+      "id": "01_extruded_box",
+      "description": "Parametric box primitive 10x20x30 mm exact volume and area",
+      "fixture": "fixtures/01_extruded_box.json"
+    },
+    {
+      "id": "02_cylinder_and_translate",
+      "description": "Cylinder radius=5 height=10 translated by (10,0,0)",
+      "fixture": "fixtures/02_cylinder_and_translate.json"
+    }
+  ]
+}

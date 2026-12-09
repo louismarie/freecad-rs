@@ -1,0 +1,12 @@
+[package]
+name = "freecad_rs-parity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+freecad_rs-core = { path = "../freecad_rs-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

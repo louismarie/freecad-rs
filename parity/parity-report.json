@@ -1,0 +1,24 @@
+{
+  "repo": "freecad-rs",
+  "upstream": "FreeCAD/FreeCAD (C++/OpenCASCADE + Python)",
+  "passed": 2,
+  "total": 2,
+  "pass_rate_pct": 100.0,
+  "live_oracle": false,
+  "cases": [
+    {
+      "id": "01_extruded_box",
+      "description": "Parametric box primitive 10x20x30 mm exact volume and area",
+      "passed": true,
+      "elapsed_us": 24,
+      "detail": "vol=6000.000 area=2200.000 euler=2"
+    },
+    {
+      "id": "02_cylinder_and_translate",
+      "description": "Cylinder radius=5 height=10 translated by (10,0,0)",
+      "passed": true,
+      "elapsed_us": 415,
+      "detail": "vol=784.137 area=470.861 euler=2"
+    }
+  ]
+}
