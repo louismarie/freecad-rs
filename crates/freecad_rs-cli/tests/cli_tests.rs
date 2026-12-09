@@ -401,5 +401,125 @@ fn cli_build_inspect_and_diff_pipeline() {
     assert!(idxf_stdout.contains("volume:       4800.000000"));
     assert!(idxf_stdout.contains("watertight:   true"));
 
+    // 14. HLR 3-view + isometric drawing CLI (SVG + DXF R12)
+    let hlr_svg = dir.join("hlr.svg");
+    let hlr_dxf = dir.join("hlr.dxf");
+    let out_hlr_svg = Command::new(bin)
+        .args([
+            "drawing",
+            model_path.to_str().unwrap(),
+            "-o",
+            hlr_svg.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_hlr_svg.status.success(),
+        "drawing svg failed: {}",
+        String::from_utf8_lossy(&out_hlr_svg.stderr)
+    );
+    let hlr_svg_text = fs::read_to_string(&hlr_svg).unwrap();
+    assert!(hlr_svg_text.contains("ISO A4"));
+    let out_hlr_dxf = Command::new(bin)
+        .args([
+            "drawing",
+            stl_path.to_str().unwrap(),
+            "-o",
+            hlr_dxf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_hlr_dxf.status.success(),
+        "drawing dxf failed: {}",
+        String::from_utf8_lossy(&out_hlr_dxf.stderr)
+    );
+    assert!(fs::read_to_string(&hlr_dxf).unwrap().contains("AC1009"));
+
+    // 15. Sheet Metal CLI (folded 3D STL + unfolded 2D flat-pattern DXF)
+    let sm_spec = dir.join("l_bracket_sm.json");
+    let sm_stl = dir.join("l_bracket_folded.stl");
+    let sm_dxf = dir.join("l_bracket_flat.dxf");
+    let sm_json = r#"{
+      "name": "cli_l_bracket",
+      "base": {
+        "width": 50.0,
+        "length": 40.0,
+        "thickness": 2.0,
+        "default_bend_radius": 3.0,
+        "default_k_factor": 0.40
+      },
+      "flanges": [
+        { "id": "flange_1", "edge": "pos_x", "length": 25.0, "bend_angle_deg": 90.0 }
+      ]
+    }"#;
+    fs::write(&sm_spec, sm_json).unwrap();
+    let out_sm = Command::new(bin)
+        .args([
+            "sheetmetal",
+            sm_spec.to_str().unwrap(),
+            "--folded",
+            sm_stl.to_str().unwrap(),
+            "--flat",
+            sm_dxf.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_sm.status.success(),
+        "sheetmetal failed: {}",
+        String::from_utf8_lossy(&out_sm.stderr)
+    );
+    let sm_stdout = String::from_utf8_lossy(&out_sm.stdout);
+    assert!(sm_stdout.contains("wt=true euler=2"));
+    assert!(fs::read_to_string(&sm_dxf).unwrap().contains("BEND_UP"));
+
+    // 16. 3D Print Mesh Slicer + G-code CLI
+    let gcode_path = dir.join("bracket.gcode");
+    let out_slice = Command::new(bin)
+        .args([
+            "slice",
+            stl_path.to_str().unwrap(),
+            "--layer-height",
+            "0.5",
+            "-o",
+            gcode_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_slice.status.success(),
+        "slice failed: {}",
+        String::from_utf8_lossy(&out_slice.stderr)
+    );
+    let gcode_text = fs::read_to_string(&gcode_path).unwrap();
+    assert!(gcode_text.contains("G21") && gcode_text.contains(";LAYER:0"));
+
+    // 17. Cross-Section Structural Properties CLI
+    let sec_svg = dir.join("section.svg");
+    let out_sec = Command::new(bin)
+        .args([
+            "section",
+            stl_path.to_str().unwrap(),
+            "--plane",
+            "z=2.5",
+            "--svg",
+            sec_svg.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_sec.status.success(),
+        "section failed: {}",
+        String::from_utf8_lossy(&out_sec.stderr)
+    );
+    let sec_stdout = String::from_utf8_lossy(&out_sec.stdout);
+    assert!(sec_stdout.contains("\"polar_j\""));
+    assert!(fs::read_to_string(&sec_svg)
+        .unwrap()
+        .contains("<path class=\"section\""));
+
     let _ = fs::remove_dir_all(&dir);
 }

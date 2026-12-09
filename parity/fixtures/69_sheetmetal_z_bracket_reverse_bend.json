@@ -1,0 +1,37 @@
+{
+  "kind": "sheetmetal",
+  "part": {
+    "name": "z_bracket_reverse_bend",
+    "base": {
+      "width": 40.0,
+      "length": 30.0,
+      "thickness": 1.5,
+      "default_bend_radius": 2.0,
+      "default_k_factor": 0.40
+    },
+    "flanges": [
+      {
+        "id": "riser",
+        "edge": "pos_x",
+        "length": 18.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 24
+      },
+      {
+        "id": "top_tab",
+        "parent": "riser",
+        "edge": "tip",
+        "length": 22.0,
+        "bend_angle_deg": -90.0,
+        "bend_segments": 24
+      }
+    ]
+  },
+  "expected_bend_count": 2,
+  "expected_total_ba": 8.168140899333462,
+  "expected_flat_width": 88.16814089933346,
+  "expected_flat_length": 30.0,
+  "expected_flat_area": 2645.044226980004,
+  "expect_both_directions": true,
+  "volume_tol_pct": 0.5
+}

@@ -1,0 +1,30 @@
+{
+  "kind": "e2e_manufacturing_pipeline",
+  "layer_height": 0.5,
+  "part": {
+    "name": "mounting_u_bracket",
+    "base": {
+      "width": 50.0,
+      "length": 30.0,
+      "thickness": 2.0,
+      "default_bend_radius": 3.0,
+      "default_k_factor": 0.40
+    },
+    "flanges": [
+      {
+        "id": "left_ear",
+        "edge": "neg_x",
+        "length": 18.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 16
+      },
+      {
+        "id": "right_ear",
+        "edge": "pos_x",
+        "length": 18.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 16
+      }
+    ]
+  }
+}

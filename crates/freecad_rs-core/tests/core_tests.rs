@@ -2293,3 +2293,414 @@ proptest! {
         }
     }
 }
+
+// =============================================================================
+// 12. Pass 5 Unit Tests: HLR Drawings, Sheet Metal Unfolding, 3D Slicer & Structural Sections
+// =============================================================================
+
+#[test]
+fn hlr_stepped_block_and_through_hole_occlusion_exact() {
+    // Stepped block: back tower (30x10x24 at y=[10,20]) + narrower front step (18x10x12 at x=[6,24], y=[0,10])
+    let back = translate_mesh(make_box(30.0, 10.0, 24.0, false), 0.0, 10.0, 0.0);
+    let front = translate_mesh(make_box(18.0, 10.0, 12.0, false), 6.0, 0.0, 0.0);
+    let stepped = csg_union(&back, &front).unwrap();
+
+    let opts = DrawingOptions {
+        title: "STEPPED HLR TEST".to_string(),
+        ..DrawingOptions::default()
+    };
+    let views = project_mesh_views(&stepped, &opts).unwrap();
+    assert_eq!(views.len(), 4);
+    let iso = views
+        .iter()
+        .find(|v| v.view == ProjectionView::Isometric)
+        .unwrap();
+    assert!(iso.visible_count >= 12);
+    assert!(iso.hidden_count >= 3, "iso hidden={}", iso.hidden_count);
+
+    let svg = export_drawing_svg(&stepped, &opts).unwrap();
+    let svg_rep = validate_svg_drawing(&svg).unwrap();
+    assert!(svg_rep.valid);
+    assert!(svg_rep.has_iso_a4_title_block);
+    assert!(svg_rep.hidden_lines >= 3);
+    assert!(svg_rep.dimension_lines >= 8);
+
+    let dxf = export_drawing_dxf(&stepped, &opts).unwrap();
+    let dxf_rep = validate_dxf_r12(&dxf).unwrap();
+    assert!(dxf_rep.valid);
+    assert!(dxf_rep.has_iso_a4_title_block);
+    assert_eq!(dxf_rep.visible_line_count, svg_rep.visible_lines);
+    assert_eq!(dxf_rep.hidden_line_count, svg_rep.hidden_lines);
+
+    // Through-hole plate: Front & Right views must reveal hidden cylindrical bore silhouettes
+    let plate = make_box(40.0, 30.0, 10.0, false);
+    let bore = translate_mesh(make_cylinder(6.0, 14.0, 24), 20.0, 15.0, -2.0);
+    let holed = csg_cut(&plate, &bore).unwrap();
+    let front_v = project_mesh_view(&holed, ProjectionView::Front, 20.0, true).unwrap();
+    let right_v = project_mesh_view(&holed, ProjectionView::Right, 20.0, true).unwrap();
+    assert!(
+        front_v.hidden_count >= 2,
+        "expected hidden bore silhouette in Front view, got {}",
+        front_v.hidden_count
+    );
+    assert!(
+        right_v.hidden_count >= 2,
+        "expected hidden bore silhouette in Right view, got {}",
+        right_v.hidden_count
+    );
+
+    // Toggling include_hidden_lines = false removes all hidden edges while keeping identical visible count
+    let front_no_hid = project_mesh_view(&holed, ProjectionView::Front, 20.0, false).unwrap();
+    assert_eq!(front_no_hid.hidden_count, 0);
+    assert_eq!(front_no_hid.visible_count, front_v.visible_count);
+}
+
+#[test]
+fn sheetmetal_l_u_z_brackets_and_four_wall_tray_exact() {
+    // 1. Exact analytical bend allowance / OSSB / bend deduction check
+    let ba = bend_allowance(90.0, 3.0, 2.0, 0.40).unwrap();
+    let exp_ba = (PI * 0.5) * (3.0 + 0.40 * 2.0);
+    assert!((ba - exp_ba).abs() < 1e-12);
+    let ossb = outside_setback(90.0, 3.0, 2.0).unwrap();
+    assert!((ossb - 5.0).abs() < 1e-12);
+    let bd = bend_deduction(90.0, 3.0, 2.0, 0.40).unwrap();
+    assert!((bd - (10.0 - exp_ba)).abs() < 1e-12);
+
+    // 2. Z-bracket with chained +90 and -90 bends
+    let z_part = SheetMetalPart {
+        name: "z_bracket".to_string(),
+        base: BaseWall {
+            width: 40.0,
+            length: 30.0,
+            thickness: 1.5,
+            default_bend_radius: Some(2.0),
+            default_k_factor: 0.40,
+        },
+        flanges: vec![
+            FlangeSpec {
+                id: "riser".into(),
+                parent: None,
+                edge: WallEdge::PosX,
+                length: 18.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 24,
+            },
+            FlangeSpec {
+                id: "top_tab".into(),
+                parent: Some("riser".into()),
+                edge: WallEdge::Tip,
+                length: 22.0,
+                bend_angle_deg: -90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 24,
+            },
+        ],
+    };
+    let z_res = build_sheet_metal(&z_part).unwrap();
+    assert!(z_res.folded_watertight);
+    assert_eq!(z_res.folded_euler, 2);
+    let vol_rel = (z_res.folded_volume - z_res.analytical_folded_volume).abs()
+        / z_res.analytical_folded_volume;
+    assert!(vol_rel < 0.005, "z_bracket vol_rel={vol_rel}");
+    let exp_z_ba = 2.0 * (PI * 0.5) * (2.0 + 0.40 * 1.5);
+    assert!((z_res.flat_pattern.total_bend_allowance - exp_z_ba).abs() < 1e-9);
+    assert!((z_res.flat_pattern.flat_width - (40.0 + 18.0 + 22.0 + exp_z_ba)).abs() < 1e-9);
+
+    let dxf = export_flat_pattern_dxf(&z_res.flat_pattern).unwrap();
+    let dxf_rep = validate_dxf_r12(&dxf).unwrap();
+    assert!(dxf_rep.valid);
+    assert!(dxf.contains("BEND_UP") && dxf.contains("BEND_DOWN"));
+    let svg = export_flat_pattern_svg(&z_res.flat_pattern).unwrap();
+    assert!(svg.contains("bend-up") && svg.contains("bend-down"));
+
+    // 3. 4-wall tray with corner relief margins
+    let tray = SheetMetalPart {
+        name: "tray_4wall".to_string(),
+        base: BaseWall {
+            width: 70.0,
+            length: 50.0,
+            thickness: 2.0,
+            default_bend_radius: Some(2.0),
+            default_k_factor: 0.50,
+        },
+        flanges: vec![
+            FlangeSpec {
+                id: "n".into(),
+                parent: None,
+                edge: WallEdge::PosY,
+                length: 12.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 4.0,
+                bend_segments: 16,
+            },
+            FlangeSpec {
+                id: "s".into(),
+                parent: None,
+                edge: WallEdge::NegY,
+                length: 12.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 4.0,
+                bend_segments: 16,
+            },
+            FlangeSpec {
+                id: "e".into(),
+                parent: None,
+                edge: WallEdge::PosX,
+                length: 12.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 4.0,
+                bend_segments: 16,
+            },
+            FlangeSpec {
+                id: "w".into(),
+                parent: None,
+                edge: WallEdge::NegX,
+                length: 12.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 4.0,
+                bend_segments: 16,
+            },
+        ],
+    };
+    let tray_res = build_sheet_metal(&tray).unwrap();
+    assert!(tray_res.folded_watertight);
+    assert_eq!(tray_res.folded_euler, 2);
+    // At K=0.50, flat_area * thickness == exact analytical 3D folded volume
+    let flat_vol = tray_res.flat_pattern.flat_area * 2.0;
+    assert!((flat_vol - tray_res.analytical_folded_volume).abs() < 1e-4);
+}
+
+#[test]
+fn slicer_plane_mesh_volume_convergence_and_gcode() {
+    let box_mesh = make_box(20.0, 30.0, 10.0, false);
+    let opts = SliceOptions {
+        layer_height: 0.2,
+        ..SliceOptions::default()
+    };
+    let res = slice_mesh(&box_mesh, &opts).unwrap();
+    assert_eq!(res.layers.len(), 50);
+    assert!((res.estimate.riemann_volume_mm3 - 6000.0).abs() < 1e-6);
+    assert!((res.estimate.total_contour_length_mm - 5000.0).abs() < 1e-4);
+    assert!(res.estimate.estimated_print_time_s > 0.0);
+    assert!(res.estimate.filament_length_mm > 0.0);
+    let g1 = generate_gcode(&res.layers, &res.estimate, &opts, None);
+    let g2 = generate_gcode(&res.layers, &res.estimate, &opts, None);
+    assert_eq!(g1, g2);
+    assert!(g1.contains(";LAYER:49"));
+
+    // Holed plate: every layer has 1 CCW outer loop + 1 CW hole loop
+    let plate = make_box(40.0, 30.0, 10.0, false);
+    let bore = translate_mesh(make_cylinder(6.0, 14.0, 48), 20.0, 15.0, -2.0);
+    let holed = csg_cut(&plate, &bore).unwrap();
+    let h_res = slice_mesh(
+        &holed,
+        &SliceOptions {
+            layer_height: 0.5,
+            ..SliceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(h_res.layers.len(), 20);
+    for l in &h_res.layers {
+        assert_eq!(l.outer_loop_count, 1);
+        assert_eq!(l.hole_loop_count, 1);
+    }
+    assert!(h_res.estimate.volume_convergence_rel_err < 0.005);
+
+    // Coplanar vertex plane Z=0 and Z=10 must never panic
+    let l0 = slice_mesh_at_z(&box_mesh, 0.0).unwrap();
+    assert!(l0.area.is_finite());
+    let l10 = slice_mesh_at_z(&box_mesh, 10.0).unwrap();
+    assert_eq!(l10.contours.len(), 0);
+}
+
+#[test]
+fn section_structural_properties_rect_pipe_ibeam_lbeam() {
+    // 1. Rectangular beam 20x40x100
+    let beam = make_box(20.0, 40.0, 100.0, false);
+    let sp = analyze_mesh_section(&beam, &SectionPlane::Xy { z: 50.0 }).unwrap();
+    assert!((sp.area - 800.0).abs() < 1e-6);
+    assert!((sp.centroid[0] - 10.0).abs() < 1e-6);
+    assert!((sp.centroid[1] - 20.0).abs() < 1e-6);
+    assert!((sp.ix - (20.0 * 40.0_f64.powi(3) / 12.0)).abs() < 1e-4);
+    assert!((sp.iy - (40.0 * 20.0_f64.powi(3) / 12.0)).abs() < 1e-4);
+    assert!(sp.ixy.abs() < 1e-6);
+    assert!((sp.polar_j - (sp.ix + sp.iy)).abs() < 1e-6);
+    assert!((sp.section_modulus_x - (20.0 * 1600.0 / 6.0)).abs() < 1e-4);
+
+    // 2. Hollow pipe D=40, d=24
+    let outer = make_cylinder(20.0, 80.0, 64);
+    let inner = translate_mesh(make_cylinder(12.0, 88.0, 64), 0.0, 0.0, -4.0);
+    let pipe = csg_cut(&outer, &inner).unwrap();
+    let pp = analyze_mesh_section(&pipe, &SectionPlane::Xy { z: 40.0 }).unwrap();
+    let exp_j = (PI / 32.0) * (40.0_f64.powi(4) - 24.0_f64.powi(4));
+    assert_eq!(pp.outer_loop_count, 1);
+    assert_eq!(pp.hole_loop_count, 1);
+    assert!((pp.polar_j - exp_j).abs() / exp_j < 0.006);
+
+    // 3. I-beam B=40, H=60, tf=6, tw=4
+    let ibeam_prof = vec![
+        Vec2(-20.0, -30.0),
+        Vec2(20.0, -30.0),
+        Vec2(20.0, -24.0),
+        Vec2(2.0, -24.0),
+        Vec2(2.0, 24.0),
+        Vec2(20.0, 24.0),
+        Vec2(20.0, 30.0),
+        Vec2(-20.0, 30.0),
+        Vec2(-20.0, 24.0),
+        Vec2(-2.0, 24.0),
+        Vec2(-2.0, -24.0),
+        Vec2(-20.0, -24.0),
+    ];
+    let ibeam = pad_polygon(&ibeam_prof, 100.0, false).unwrap();
+    let ip = analyze_mesh_section(&ibeam, &SectionPlane::Xy { z: 50.0 }).unwrap();
+    assert!((ip.area - 672.0).abs() < 1e-6);
+    assert!((ip.ix - 388224.0).abs() < 1e-3);
+    assert!((ip.iy - 64256.0).abs() < 1e-3);
+    assert!((ip.section_modulus_x - 12940.8).abs() < 1e-3);
+    let svg = export_section_svg(&ip, "I-BEAM").unwrap();
+    assert!(svg.contains("<path class=\"section\""));
+
+    // 4. Plane string parser
+    assert_eq!(
+        SectionPlane::parse_str("z=12.5").unwrap(),
+        SectionPlane::Xy { z: 12.5 }
+    );
+    assert!(SectionPlane::parse_str("0,0,5:0,1,1").is_ok());
+    assert!(SectionPlane::parse_str("bad_plane").is_err());
+}
+
+// =============================================================================
+// 13. Pass 5 Proptest Fuzzing: HLR, Sheet Metal, Slicer/G-Code, Structural Sections
+// =============================================================================
+
+proptest! {
+    #[test]
+    fn prop_sheetmetal_l_bracket_unfolding_and_folded_volume_exact(
+        w in 15.0f64..80.0,
+        l in 15.0f64..80.0,
+        t in 0.5f64..4.0,
+        r in 0.5f64..8.0,
+        flange_len in 8.0f64..50.0,
+        angle in 15.0f64..150.0,
+        k in 0.1f64..0.9,
+    ) {
+        let part = SheetMetalPart {
+            name: "prop_l".into(),
+            base: BaseWall {
+                width: w,
+                length: l,
+                thickness: t,
+                default_bend_radius: Some(r),
+                default_k_factor: k,
+            },
+            flanges: vec![FlangeSpec {
+                id: "f1".into(),
+                parent: None,
+                edge: WallEdge::PosX,
+                length: flange_len,
+                bend_angle_deg: angle,
+                bend_radius: Some(r),
+                k_factor: Some(k),
+                relief_margin: 0.0,
+                bend_segments: 24,
+            }],
+        };
+        let res = build_sheet_metal(&part).unwrap();
+        let exp_ba = angle.to_radians() * (r + k * t);
+        prop_assert!(res.folded_watertight);
+        prop_assert_eq!(res.folded_euler, 2);
+        prop_assert!((res.flat_pattern.total_bend_allowance - exp_ba).abs() < 1e-9);
+        prop_assert!((res.flat_pattern.flat_width - (w + exp_ba + flange_len)).abs() < 1e-8);
+        prop_assert!((res.flat_pattern.flat_area - l * (w + exp_ba + flange_len)).abs() < 1e-6);
+        let rel_vol = (res.folded_volume - res.analytical_folded_volume).abs()
+            / res.analytical_folded_volume.max(1e-9);
+        prop_assert!(rel_vol < 0.008, "rel_vol={}", rel_vol);
+    }
+
+    #[test]
+    fn prop_slicer_box_riemann_volume_and_gcode_deterministic(
+        sx in 4.0f64..60.0,
+        sy in 4.0f64..60.0,
+        sz in 2.0f64..30.0,
+        lh in 0.25f64..2.0,
+    ) {
+        let m = make_box(sx, sy, sz, false);
+        let opts = SliceOptions {
+            layer_height: lh,
+            ..SliceOptions::default()
+        };
+        let res = slice_mesh(&m, &opts).unwrap();
+        let expected_vol = sx * sy * sz;
+        prop_assert!((res.estimate.riemann_volume_mm3 - expected_vol).abs() / expected_vol < 1e-6);
+        for l in &res.layers {
+            prop_assert!((l.area - sx * sy).abs() < 1e-5);
+            prop_assert!((l.contour_length - 2.0 * (sx + sy)).abs() < 1e-4);
+        }
+        let g1 = generate_gcode(&res.layers, &res.estimate, &opts, Some(3));
+        let g2 = generate_gcode(&res.layers, &res.estimate, &opts, Some(3));
+        prop_assert_eq!(g1, g2);
+    }
+
+    #[test]
+    fn prop_section_rect_beam_analytical_moments_exact(
+        b in 4.0f64..80.0,
+        h in 4.0f64..80.0,
+        len in 10.0f64..100.0,
+        frac in 0.1f64..0.9,
+    ) {
+        let beam = make_box(b, h, len, false);
+        let props = analyze_mesh_section(&beam, &SectionPlane::Xy { z: len * frac }).unwrap();
+        let exp_a = b * h;
+        let exp_ix = b * h * h * h / 12.0;
+        let exp_iy = h * b * b * b / 12.0;
+        prop_assert!((props.area - exp_a).abs() / exp_a < 1e-6);
+        prop_assert!((props.ix - exp_ix).abs() / exp_ix < 1e-6);
+        prop_assert!((props.iy - exp_iy).abs() / exp_iy < 1e-6);
+        prop_assert!(props.ixy.abs() < 1e-5);
+        prop_assert!((props.polar_j - (exp_ix + exp_iy)).abs() / (exp_ix + exp_iy) < 1e-6);
+        prop_assert!((props.section_modulus_x - (b * h * h / 6.0)).abs() / (b * h * h / 6.0) < 1e-6);
+    }
+
+    #[test]
+    fn prop_hlr_random_boxes_valid_and_deterministic(
+        sx in 5.0f64..60.0,
+        sy in 5.0f64..60.0,
+        sz in 5.0f64..60.0,
+    ) {
+        let m = make_box(sx, sy, sz, false);
+        let opts = DrawingOptions {
+            title: "PROP_HLR".into(),
+            ..DrawingOptions::default()
+        };
+        let svg1 = export_drawing_svg(&m, &opts).unwrap();
+        let svg2 = export_drawing_svg(&m, &opts).unwrap();
+        prop_assert_eq!(&svg1, &svg2);
+        let rep = validate_svg_drawing(&svg1).unwrap();
+        prop_assert!(rep.valid);
+        prop_assert!(rep.has_iso_a4_title_block);
+        prop_assert!(rep.visible_lines >= 12);
+        prop_assert!(rep.hidden_lines >= 3);
+
+        let dxf = export_drawing_dxf(&m, &opts).unwrap();
+        let drep = validate_dxf_r12(&dxf).unwrap();
+        prop_assert!(drep.valid);
+        prop_assert!(drep.has_iso_a4_title_block);
+        prop_assert_eq!(drep.visible_line_count, rep.visible_lines);
+        prop_assert_eq!(drep.hidden_line_count, rep.hidden_lines);
+    }
+}

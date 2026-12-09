@@ -1,0 +1,20 @@
+{
+  "kind": "slicer_gcode",
+  "layer_height": 0.5,
+  "expected_layers": 20,
+  "expected_outer_loops_per_layer": 1,
+  "expected_hole_loops_per_layer": 1,
+  "expected_layer_area": 1086.9026644709365,
+  "area_rel_tol_pct": 0.6,
+  "volume_rel_tol_pct": 0.6,
+  "document": {
+    "name": "holed_plate_slicer",
+    "features": [
+      { "id": "plate", "op": "box", "sx": 40.0, "sy": 30.0, "sz": 10.0 },
+      { "id": "hole", "op": "cylinder", "radius": 6.0, "height": 14.0, "segments": 48 },
+      { "id": "hole_t", "op": "translate", "input": "hole", "dx": 20.0, "dy": 15.0, "dz": -2.0 },
+      { "id": "part", "op": "boolean_cut", "base": "plate", "tool": "hole_t" }
+    ],
+    "output": "part"
+  }
+}

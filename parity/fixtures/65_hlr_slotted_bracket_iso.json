@@ -1,0 +1,24 @@
+{
+  "kind": "hlr_drawing",
+  "title": "SLOTTED BRACKET HLR",
+  "min_visible_total": 40,
+  "min_hidden_total": 4,
+  "expect_hidden_views": ["front", "isometric"],
+  "require_iso_a4": true,
+  "check_dxf": true,
+  "document": {
+    "name": "slotted_bracket_hlr",
+    "features": [
+      { "id": "base", "op": "box", "sx": 44.0, "sy": 26.0, "sz": 16.0 },
+      {
+        "id": "pocket",
+        "op": "pocket",
+        "input": "base",
+        "profile": [[10.0, 6.0], [34.0, 6.0], [34.0, 20.0], [10.0, 20.0]],
+        "depth": 8.0,
+        "z_top": 16.0
+      }
+    ],
+    "output": "pocket"
+  }
+}

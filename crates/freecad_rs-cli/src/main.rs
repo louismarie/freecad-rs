@@ -2,12 +2,16 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, compute_mass_properties, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
-    export_drawing_dxf, export_drawing_svg, export_step, import_dxf_2d, import_step_mesh,
-    import_step_mesh_with_options, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj,
-    read_stl_auto, repair_mesh, write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf,
-    write_obj, write_stl_ascii, write_stl_binary, Assembly, Document, DrawingOptions,
-    DxfImportOptions, RevolveAxis, StepExportOptions, StepImportOptions, StepSchema, TriangleMesh,
+    analyze_mesh, analyze_mesh_section, build_sheet_metal, compute_mass_properties, diagnose_mesh,
+    diff_meshes, dxf_to_pad, dxf_to_revolve, export_drawing_dxf, export_drawing_svg,
+    export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg, export_step,
+    generate_gcode, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
+    project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj,
+    read_stl_auto, repair_mesh, slice_mesh, validate_dxf_r12, validate_svg_drawing,
+    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
+    write_stl_binary, Assembly, Document, DrawingOptions, DxfImportOptions, ProjectionView,
+    RevolveAxis, SectionPlane, SheetMetalPart, SliceOptions, StepExportOptions, StepImportOptions,
+    StepSchema, TriangleMesh,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,7 +54,7 @@ impl From<CliRevolveAxis> for RevolveAxis {
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD kernel, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, bidirectional STEP AP214/AP242, DXF-to-3D importer, .FCStd ZIP, glTF 2.0/GLB/3MF export, Assembly mates, mass properties, and SVG/DXF 2D drawings."
+    about = "Parametric Rust CAD kernel, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer & G-code, structural cross-section Ix/Iy analyzer, STEP AP214/AP242, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF, and Assembly mates."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -215,6 +219,114 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+
+    /// Generate true Hidden-Line Removal (HLR) 3-view + isometric technical drawing (SVG or DXF R12) with ISO A4 title block
+    Drawing {
+        /// Input CAD/mesh/model file (.json, .fcstd, .stl, .obj, .glb, .3mf, or .step/.stp)
+        input: PathBuf,
+
+        /// Output drawing path (.svg or .dxf)
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+
+        /// Title block label (defaults to input filename stem)
+        #[arg(long)]
+        title: Option<String>,
+
+        /// Comma-separated projection views: top,front,right,isometric (default: all 4)
+        #[arg(long, default_value = "top,front,right,isometric")]
+        views: String,
+
+        /// Sharp crease angle threshold in degrees
+        #[arg(long, default_value_t = 20.0)]
+        crease_angle: f64,
+
+        /// Omit occluded hidden dashed lines
+        #[arg(long)]
+        no_hidden: bool,
+
+        /// Omit automatic overall mm dimension callouts
+        #[arg(long)]
+        no_dims: bool,
+
+        /// Emit machine-readable JSON HLR projection & validation report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Build a sheet-metal part (3D folded solid + exact K-factor bend-allowance 2D flat pattern)
+    Sheetmetal {
+        /// Path to declarative SheetMetalPart JSON specification
+        spec: PathBuf,
+
+        /// Optional 3D folded solid output (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        folded: Option<PathBuf>,
+
+        /// Optional 2D laser-cut flat pattern output (.dxf or .svg)
+        #[arg(long)]
+        flat: Option<PathBuf>,
+
+        /// STEP schema when exporting folded solid to .step/.stp
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON bend-allowance & flat-pattern report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Slice a 3D mesh/solid into Z-plane layers with Riemann-sum volume convergence, print estimator, and deterministic G-code
+    Slice {
+        /// Input CAD/mesh/model file (.json, .fcstd, .stl, .obj, .glb, .3mf, or .step/.stp)
+        input: PathBuf,
+
+        /// Layer height in mm
+        #[arg(long, default_value_t = 0.2)]
+        layer_height: f64,
+
+        /// Extrusion nozzle diameter in mm
+        #[arg(long, default_value_t = 0.4)]
+        nozzle: f64,
+
+        /// Filament diameter in mm
+        #[arg(long, default_value_t = 1.75)]
+        filament: f64,
+
+        /// Interior infill fraction in [0.0, 1.0]
+        #[arg(long, default_value_t = 0.20)]
+        infill: f64,
+
+        /// Number of perimeter walls
+        #[arg(long, default_value_t = 2)]
+        walls: usize,
+
+        /// Optional G-code output path (.gcode)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON slice & print-time report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Compute exact 2D cross-section structural properties (Area, centroid, Ix, Iy, Ixy, polar J, section moduli Sx/Sy)
+    Section {
+        /// Input CAD/mesh/model file (.json, .fcstd, .stl, .obj, .glb, .3mf, or .step/.stp)
+        input: PathBuf,
+
+        /// Cut plane (`z=5`, `y=0`, `x=10`, or `ox,oy,oz:nx,ny,nz`)
+        #[arg(long, default_value = "z=0")]
+        plane: String,
+
+        /// Optional 2D cross-section SVG plot output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Emit machine-readable JSON cross-section properties report
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn file_ext_lower(path: &Path) -> String {
@@ -275,7 +387,7 @@ fn load_mesh(path: &Path) -> Result<TriangleMesh, String> {
                 .map_err(|e| format!("failed to parse STEP `{}`: {e}", path.display()))?;
             Ok(mesh)
         }
-        "fcstd" => {
+        "fcstd" | "json" => {
             let mut doc = load_document(path)?;
             doc.recompute()
                 .map_err(|e| format!("recompute failed for `{}`: {e}", path.display()))?;
@@ -803,6 +915,363 @@ fn run_diff(a_path: &Path, b_path: &Path, tol: f64, json: bool) -> Result<bool, 
     Ok(report.within_tolerance)
 }
 
+fn parse_views(spec: &str) -> Result<Vec<ProjectionView>, String> {
+    let mut views = Vec::new();
+    for tok in spec.split(',') {
+        let s = tok.trim().to_ascii_lowercase();
+        if s.is_empty() {
+            continue;
+        }
+        let v = match s.as_str() {
+            "top" | "xy" => ProjectionView::Top,
+            "front" | "xz" => ProjectionView::Front,
+            "right" | "yz" => ProjectionView::Right,
+            "iso" | "isometric" => ProjectionView::Isometric,
+            other => {
+                return Err(format!(
+                    "unknown projection view `{other}` (expected top, front, right, isometric)"
+                ));
+            }
+        };
+        views.push(v);
+    }
+    if views.is_empty() {
+        return Err("at least one projection view is required".to_string());
+    }
+    Ok(views)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_drawing(
+    input: &Path,
+    output: &Path,
+    title: Option<&str>,
+    views_spec: &str,
+    crease_angle: f64,
+    no_hidden: bool,
+    no_dims: bool,
+    json: bool,
+) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let views = parse_views(views_spec)?;
+    let default_title = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("FREECAD-RS DRAWING");
+    let opts = DrawingOptions {
+        title: title.unwrap_or(default_title).to_string(),
+        views,
+        include_hidden_lines: !no_hidden,
+        crease_angle_deg: crease_angle,
+        include_dimensions: !no_dims,
+    };
+
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create output dir `{}`: {e}", parent.display()))?;
+        }
+    }
+
+    let projections = project_mesh_views(&mesh, &opts).map_err(|e| e.to_string())?;
+    let ext = file_ext_lower(output);
+    let (format_name, validation_json) = match ext.as_str() {
+        "dxf" => {
+            let dxf = export_drawing_dxf(&mesh, &opts).map_err(|e| e.to_string())?;
+            let rep = validate_dxf_r12(&dxf).map_err(|e| e.to_string())?;
+            fs::write(output, &dxf)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
+            (
+                "dxf_r12",
+                serde_json::to_value(rep).map_err(|e| e.to_string())?,
+            )
+        }
+        _ => {
+            let svg = export_drawing_svg(&mesh, &opts).map_err(|e| e.to_string())?;
+            let rep = validate_svg_drawing(&svg).map_err(|e| e.to_string())?;
+            fs::write(output, &svg)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
+            ("svg", serde_json::to_value(rep).map_err(|e| e.to_string())?)
+        }
+    };
+
+    let total_visible: usize = projections.iter().map(|p| p.visible_count).sum();
+    let total_hidden: usize = projections.iter().map(|p| p.hidden_count).sum();
+
+    if json {
+        let view_summaries: Vec<_> = projections
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "view": p.view,
+                    "label": p.label,
+                    "visible_edges": p.visible_count,
+                    "hidden_edges": p.hidden_count,
+                    "width_mm": p.width,
+                    "height_mm": p.height,
+                })
+            })
+            .collect();
+        let val = serde_json::json!({
+            "format": format_name,
+            "output": output.display().to_string(),
+            "views": view_summaries,
+            "total_visible_edges": total_visible,
+            "total_hidden_edges": total_hidden,
+            "validation": validation_json,
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!(
+            "Drawing ({format_name}): {} -> {}",
+            input.display(),
+            output.display()
+        );
+        for p in &projections {
+            println!(
+                "  {:<12} visible={:<4} hidden={:<4} size={:.2} x {:.2} mm",
+                p.label, p.visible_count, p.hidden_count, p.width, p.height
+            );
+        }
+        println!("  total edges: visible={total_visible} hidden={total_hidden}");
+    }
+    Ok(())
+}
+
+fn run_sheetmetal(
+    spec_path: &Path,
+    folded_out: Option<&Path>,
+    flat_out: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let part: SheetMetalPart = serde_json::from_str(&raw)
+        .map_err(|e| format!("invalid sheet-metal JSON `{}`: {e}", spec_path.display()))?;
+    let res = build_sheet_metal(&part).map_err(|e| format!("sheet-metal build failed: {e}"))?;
+
+    if let Some(out_path) = folded_out {
+        write_mesh_output(&res.folded_mesh, &part.name, out_path, false, schema.into())?;
+    }
+    if let Some(out_path) = flat_out {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create output dir `{}`: {e}", parent.display())
+                })?;
+            }
+        }
+        let ext = file_ext_lower(out_path);
+        let content = if ext == "svg" {
+            export_flat_pattern_svg(&res.flat_pattern).map_err(|e| e.to_string())?
+        } else {
+            export_flat_pattern_dxf(&res.flat_pattern).map_err(|e| e.to_string())?
+        };
+        fs::write(out_path, content)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+
+    if json {
+        let val = serde_json::json!({
+            "name": part.name,
+            "folded_volume": res.folded_volume,
+            "analytical_folded_volume": res.analytical_folded_volume,
+            "folded_watertight": res.folded_watertight,
+            "folded_euler": res.folded_euler,
+            "flat_pattern": res.flat_pattern,
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        let fp = &res.flat_pattern;
+        println!("Sheet Metal Part: {}", fp.name);
+        println!(
+            "  folded solid:  vol={:.4} mm^3 (analytical={:.4}) wt={} euler={}",
+            res.folded_volume,
+            res.analytical_folded_volume,
+            res.folded_watertight,
+            res.folded_euler
+        );
+        println!(
+            "  flat blank:    {:.3} x {:.3} mm (area={:.3} mm^2, cut_perim={:.3} mm)",
+            fp.flat_width, fp.flat_length, fp.flat_area, fp.cut_perimeter
+        );
+        println!(
+            "  bends ({}):     total_BA={:.4} mm",
+            fp.bends.len(),
+            fp.total_bend_allowance
+        );
+        for b in &fp.bends {
+            println!(
+                "    - {:<10} angle={:+.1}deg R={:.2} K={:.2} BA={:.4} OSSB={:.4} BD={:.4}",
+                b.flange_id,
+                b.bend_angle_deg,
+                b.inner_radius,
+                b.k_factor,
+                b.bend_allowance,
+                b.outside_setback,
+                b.bend_deduction
+            );
+        }
+        if let Some(p) = folded_out {
+            println!("  folded output: {}", p.display());
+        }
+        if let Some(p) = flat_out {
+            println!("  flat output:   {}", p.display());
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_slice(
+    input: &Path,
+    layer_height: f64,
+    nozzle: f64,
+    filament: f64,
+    infill: f64,
+    walls: usize,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let opts = SliceOptions {
+        layer_height,
+        nozzle_diameter: nozzle,
+        filament_diameter: filament,
+        infill_density: infill,
+        wall_count: walls,
+        ..SliceOptions::default()
+    };
+    let result = slice_mesh(&mesh, &opts).map_err(|e| format!("slice failed: {e}"))?;
+
+    if let Some(out_path) = output {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create output dir `{}`: {e}", parent.display())
+                })?;
+            }
+        }
+        let gcode = generate_gcode(&result.layers, &result.estimate, &opts, None);
+        fs::write(out_path, gcode)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+
+    if json {
+        let val = serde_json::json!({
+            "estimate": result.estimate,
+            "layer_count": result.layers.len(),
+            "gcode_preview_lines": result.gcode_preview.lines().count(),
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        let e = &result.estimate;
+        println!("Sliced: {}", input.display());
+        println!(
+            "  layers:        {} (layer_height={:.3} mm)",
+            e.layer_count, e.layer_height_mm
+        );
+        println!(
+            "  build size:    {:.2} x {:.2} x {:.2} mm",
+            e.build_size_mm[0], e.build_size_mm[1], e.build_size_mm[2]
+        );
+        println!(
+            "  volume:        riemann={:.3} mm^3 vs mesh={:.3} mm^3 (rel_err={:.3}%)",
+            e.riemann_volume_mm3,
+            e.mesh_volume_mm3,
+            e.volume_convergence_rel_err * 100.0
+        );
+        println!(
+            "  contour len:   {:.2} mm (travel={:.2} mm)",
+            e.total_contour_length_mm, e.total_travel_length_mm
+        );
+        println!(
+            "  filament:      {:.2} mm ({:.2} g, extruded={:.2} mm^3)",
+            e.filament_length_mm, e.filament_mass_g, e.extruded_volume_mm3
+        );
+        println!("  est. time:     {:.1} s", e.estimated_print_time_s);
+        if let Some(p) = output {
+            println!("  gcode output:  {}", p.display());
+        }
+    }
+    Ok(())
+}
+
+fn run_section(
+    input: &Path,
+    plane_spec: &str,
+    svg_out: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let plane = SectionPlane::parse_str(plane_spec).map_err(|e| e.to_string())?;
+    let props = analyze_mesh_section(&mesh, &plane)
+        .map_err(|e| format!("cross-section analysis failed: {e}"))?;
+
+    if let Some(out_path) = svg_out {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create output dir `{}`: {e}", parent.display())
+                })?;
+            }
+        }
+        let title = input
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("section");
+        let svg = export_section_svg(&props, title).map_err(|e| e.to_string())?;
+        fs::write(out_path, svg)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+
+    if json {
+        let out = serde_json::to_string_pretty(&props).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!("Cross-Section ({plane_spec}): {}", input.display());
+        println!(
+            "  loops:         {} outer, {} hole(s)",
+            props.outer_loop_count, props.hole_loop_count
+        );
+        println!(
+            "  area:          {:.6} mm^2 (perimeter={:.4} mm)",
+            props.area, props.perimeter
+        );
+        println!(
+            "  centroid UV:   [{:.6}, {:.6}] mm (3D: [{:.4}, {:.4}, {:.4}])",
+            props.centroid[0],
+            props.centroid[1],
+            props.centroid_3d[0],
+            props.centroid_3d[1],
+            props.centroid_3d[2]
+        );
+        println!(
+            "  moments:       Ix={:.4} Iy={:.4} Ixy={:.4} J={:.4} mm^4",
+            props.ix, props.iy, props.ixy, props.polar_j
+        );
+        println!(
+            "  principal:     Imax={:.4} Imin={:.4} mm^4 (angle={:.3} deg)",
+            props.i_max, props.i_min, props.principal_angle_deg
+        );
+        println!(
+            "  modulus/gyr:   Sx={:.4} Sy={:.4} mm^3 | rx={:.4} ry={:.4} mm",
+            props.section_modulus_x,
+            props.section_modulus_y,
+            props.radius_of_gyration_x,
+            props.radius_of_gyration_y
+        );
+        if let Some(p) = svg_out {
+            println!("  svg output:    {}", p.display());
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -912,9 +1381,84 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Drawing {
+            input,
+            output,
+            title,
+            views,
+            crease_angle,
+            no_hidden,
+            no_dims,
+            json,
+        }) => match run_drawing(
+            &input,
+            &output,
+            title.as_deref(),
+            &views,
+            crease_angle,
+            no_hidden,
+            no_dims,
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Sheetmetal {
+            spec,
+            folded,
+            flat,
+            schema,
+            json,
+        }) => match run_sheetmetal(&spec, folded.as_deref(), flat.as_deref(), schema, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Slice {
+            input,
+            layer_height,
+            nozzle,
+            filament,
+            infill,
+            walls,
+            output,
+            json,
+        }) => match run_slice(
+            &input,
+            layer_height,
+            nozzle,
+            filament,
+            infill,
+            walls,
+            output.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Section {
+            input,
+            plane,
+            svg,
+            json,
+        }) => match run_section(&input, &plane, svg.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

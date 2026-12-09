@@ -1,0 +1,20 @@
+{
+  "kind": "structural_section",
+  "plane": { "type": "xy", "z": 50.0 },
+  "expected_area": 800.0,
+  "expected_centroid": [10.0, 20.0],
+  "expected_ix": 106666.66666666667,
+  "expected_iy": 26666.666666666668,
+  "expected_ixy": 0.0,
+  "expected_polar_j": 133333.33333333334,
+  "expected_sx": 5333.333333333333,
+  "expected_sy": 2666.6666666666665,
+  "rel_tol_pct": 0.01,
+  "document": {
+    "name": "rect_beam_20x40x100",
+    "features": [
+      { "id": "beam", "op": "box", "sx": 20.0, "sy": 40.0, "sz": 100.0 }
+    ],
+    "output": "beam"
+  }
+}

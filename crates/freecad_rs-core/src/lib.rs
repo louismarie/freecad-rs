@@ -14,7 +14,10 @@ pub mod math;
 pub mod mesh;
 pub mod nurbs;
 pub mod primitives;
+pub mod section;
+pub mod sheetmetal;
 pub mod sketch;
+pub mod slicer;
 pub mod spreadsheet;
 pub mod step;
 
@@ -29,9 +32,9 @@ pub use dag::{
     RecomputeReport,
 };
 pub use drawing::{
-    export_drawing_dxf, export_drawing_svg, project_mesh_view, validate_dxf_r12,
-    validate_svg_drawing, DrawingOptions, DxfValidationReport, ProjectedEdge2D, ProjectionView,
-    SvgValidationReport, ViewProjection,
+    export_drawing_dxf, export_drawing_svg, project_mesh_view, project_mesh_views,
+    validate_dxf_r12, validate_svg_drawing, DrawingOptions, DxfValidationReport, ProjectedEdge2D,
+    ProjectionView, SvgValidationReport, ViewProjection,
 };
 pub use dxf::{
     dxf_to_pad, dxf_to_revolve, dxf_to_sketch, import_dxf_2d, DxfDocument2D, DxfEntity2D,
@@ -74,9 +77,23 @@ pub use primitives::{
     pad_polygon, revolve_profile, rotate_mesh, scale_mesh, translate_mesh, try_make_box,
     try_make_cylinder, RevolveAxis,
 };
+pub use section::{
+    analyze_cross_section_loops, analyze_mesh_section, export_section_svg, CrossSectionProperties,
+    SectionPlane,
+};
+pub use sheetmetal::{
+    bend_allowance, bend_deduction, bend_sector_analytical_volume, build_sheet_metal,
+    export_flat_pattern_dxf, export_flat_pattern_svg, outside_setback, BaseWall, BendDirection,
+    BendLine2D, BendMetrics, FlangeSpec, FlatPattern2D, SheetMetalBuildResult, SheetMetalPart,
+    WallEdge,
+};
 pub use sketch::{
     Constraint2D, DofStatus, Sketch2D, SketchArc, SketchCircle, SketchLine, SketchPoint,
     SketchRectangle, SolvedSketch,
+};
+pub use slicer::{
+    generate_gcode, slice_mesh, slice_mesh_at_z, PrintEstimate, SliceContour, SliceLayer,
+    SliceOptions, SliceResult, MAX_SLICE_LAYERS,
 };
 pub use spreadsheet::{
     collect_expr_identifiers, eval_expression, resolve_parameter_graph, unit_multiplier,

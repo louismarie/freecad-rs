@@ -1,0 +1,24 @@
+{
+  "kind": "sheetmetal",
+  "part": {
+    "name": "four_wall_electronics_tray",
+    "base": {
+      "width": 80.0,
+      "length": 60.0,
+      "thickness": 1.5,
+      "default_bend_radius": 2.0,
+      "default_k_factor": 0.40
+    },
+    "flanges": [
+      { "id": "wall_n", "edge": "pos_y", "length": 14.0, "bend_angle_deg": 90.0, "relief_margin": 4.0, "bend_segments": 16 },
+      { "id": "wall_s", "edge": "neg_y", "length": 14.0, "bend_angle_deg": 90.0, "relief_margin": 4.0, "bend_segments": 16 },
+      { "id": "wall_e", "edge": "pos_x", "length": 14.0, "bend_angle_deg": 90.0, "relief_margin": 4.0, "bend_segments": 16 },
+      { "id": "wall_w", "edge": "neg_x", "length": 14.0, "bend_angle_deg": 90.0, "relief_margin": 4.0, "bend_segments": 16 }
+    ]
+  },
+  "expected_bend_count": 4,
+  "expected_total_ba": 16.336281798666924,
+  "expected_flat_width": 116.16814089933346,
+  "expected_flat_length": 96.16814089933346,
+  "volume_tol_pct": 0.5
+}

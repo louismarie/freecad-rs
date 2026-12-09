@@ -374,6 +374,126 @@
       "category": "benchmark",
       "description": "53-feature Spreadsheet/VarSet parametric mechanical assembly (plates, pockets, holes, ribs, draft boss) full vs parallel vs incremental recompute benchmark",
       "fixture": "fixtures/62_bench_50_feature_mechanical_assembly.json"
+    },
+    {
+      "id": "63_hlr_stepped_block_visibility",
+      "category": "drawings_hlr",
+      "description": "True HLR segment-splitting occlusion on stepped block across 3-view + isometric SVG & DXF R12 with ISO A4 title block",
+      "fixture": "fixtures/63_hlr_stepped_block_visibility.json"
+    },
+    {
+      "id": "64_hlr_through_hole_plate",
+      "category": "drawings_hlr",
+      "description": "True HLR ray/triangle occlusion classifying hidden bore silhouettes in Front/Right views of perforated plate (SVG + DXF R12)",
+      "fixture": "fixtures/64_hlr_through_hole_plate.json"
+    },
+    {
+      "id": "65_hlr_slotted_bracket_iso",
+      "category": "drawings_hlr",
+      "description": "True HLR visibility classification on pocketed bracket across Front, Top, Right, and Isometric projections with mm dimensions",
+      "fixture": "fixtures/65_hlr_slotted_bracket_iso.json"
+    },
+    {
+      "id": "66_hlr_hidden_toggle_and_titleblock",
+      "category": "drawings_hlr",
+      "description": "HLR hidden-line toggle invariance (include_hidden=false yields 0 hidden lines, identical visible lines), ISO A4 title block, and determinism",
+      "fixture": "fixtures/66_hlr_hidden_toggle_and_titleblock.json"
+    },
+    {
+      "id": "67_sheetmetal_l_bracket_90deg",
+      "category": "sheet_metal",
+      "description": "90-deg Sheet Metal L-bracket (R=3, t=2, K=0.40) verifying exact BA=angle*(R+K*t), flat pattern DXF/SVG, and watertight 3D folded solid",
+      "fixture": "fixtures/67_sheetmetal_l_bracket_90deg.json"
+    },
+    {
+      "id": "68_sheetmetal_u_channel_dual_flange",
+      "category": "sheet_metal",
+      "description": "Sheet Metal U-channel with dual 90-deg flanges verifying double bend allowance, 2 dashed bend centerlines, and analytical volume",
+      "fixture": "fixtures/68_sheetmetal_u_channel_dual_flange.json"
+    },
+    {
+      "id": "69_sheetmetal_z_bracket_reverse_bend",
+      "category": "sheet_metal",
+      "description": "Sheet Metal Z-bracket with chained +90/-90 deg opposite bends verifying UP/DOWN centerlines, flat-blank conservation, and Euler=2",
+      "fixture": "fixtures/69_sheetmetal_z_bracket_reverse_bend.json"
+    },
+    {
+      "id": "70_sheetmetal_acute_obtuse_bends",
+      "category": "sheet_metal",
+      "description": "Non-90 deg acute (45 deg) and obtuse (135 deg) bends at K=0.50 verifying exact flat_area*t == folded_volume analytical conservation",
+      "fixture": "fixtures/70_sheetmetal_acute_obtuse_bends.json"
+    },
+    {
+      "id": "71_sheetmetal_four_wall_tray",
+      "category": "sheet_metal",
+      "description": "4-wall Sheet Metal electronics tray with corner relief margins verifying watertight Euler=2 enclosure and 4-bend DXF/SVG flat pattern",
+      "fixture": "fixtures/71_sheetmetal_four_wall_tray.json"
+    },
+    {
+      "id": "72_slicer_box_exact_volume",
+      "category": "slicer_gcode",
+      "description": "Exact Z-plane 3D print slicer (0.2 mm layers) on 20x30x10 box verifying 50 layers, exact area/perimeter, Riemann volume, and G-code",
+      "fixture": "fixtures/72_slicer_box_exact_volume.json"
+    },
+    {
+      "id": "73_slicer_cone_frustum_convergence",
+      "category": "slicer_gcode",
+      "description": "Exact 0.2 mm plane slicer on cone frustum verifying monotonic area decay and Riemann-sum volume convergence within 0.6%",
+      "fixture": "fixtures/73_slicer_cone_frustum_convergence.json"
+    },
+    {
+      "id": "74_slicer_holed_plate_multi_loop",
+      "category": "slicer_gcode",
+      "description": "Multi-loop plane slicing on genus-1 perforated plate verifying CCW outer + CW hole loops, exact net area, and G-code extrusion",
+      "fixture": "fixtures/74_slicer_holed_plate_multi_loop.json"
+    },
+    {
+      "id": "75_slicer_coplanar_and_gcode_determinism",
+      "category": "slicer_gcode",
+      "description": "Symbolic-perturbation resilience on coplanar Z step levels (z=0,4,5,10) and byte-for-byte deterministic G-code perimeter output",
+      "fixture": "fixtures/75_slicer_coplanar_and_gcode_determinism.json"
+    },
+    {
+      "id": "76_section_rectangular_beam_ix_iy",
+      "category": "structural_section",
+      "description": "20x40 mm rectangular beam cross-section verifying exact analytical A=bh, Ix=bh^3/12, Iy=hb^3/12, J=Ix+Iy, Sx=bh^2/6, Sy=hb^2/6",
+      "fixture": "fixtures/76_section_rectangular_beam_ix_iy.json"
+    },
+    {
+      "id": "77_section_hollow_pipe_polar_j",
+      "category": "structural_section",
+      "description": "Hollow circular pipe (D=40, d=24 mm) cross-section verifying analytical A=pi/4*(D^2-d^2), Ix=Iy=pi/64*(D^4-d^4), and polar J",
+      "fixture": "fixtures/77_section_hollow_pipe_polar_j.json"
+    },
+    {
+      "id": "78_section_i_beam_structural",
+      "category": "structural_section",
+      "description": "Structural I-beam (40x60, tf=6, tw=4 mm) cross-section verifying exact analytical A, Ix, Iy, J, Sx, Sy, and centroid (0,0)",
+      "fixture": "fixtures/78_section_i_beam_structural.json"
+    },
+    {
+      "id": "79_section_oblique_and_asymmetric_l_beam",
+      "category": "structural_section",
+      "description": "Asymmetric L-beam non-zero Ixy + Mohr principal invariants (I1+I2=J, I1*I2=Ix*Iy-Ixy^2) and 45-deg oblique plane area=A0/cos(45)",
+      "fixture": "fixtures/79_section_oblique_and_asymmetric_l_beam.json"
+    },
+    {
+      "id": "80_edge_degenerate_slicer_section_sheetmetal",
+      "category": "security_hardening",
+      "description": "Degenerate zero-thickness/empty mesh, out-of-bounds plane, invalid layer_height/K-factor/angle/cyclic flange rejection with zero panics",
+      "fixture": "fixtures/80_edge_degenerate_slicer_section_sheetmetal.json"
+    },
+    {
+      "id": "81_e2e_sheetmetal_hlr_slice_section",
+      "category": "manufacturing_e2e",
+      "description": "End-to-end Sheet Metal U-bracket -> HLR 4-view SVG/DXF -> Flat-pattern DXF/SVG -> 3D Print Slicer + G-code -> Cross-Section Ix/Iy",
+      "fixture": "fixtures/81_e2e_sheetmetal_hlr_slice_section.json"
+    },
+    {
+      "id": "82_bench_manufacturing_pipeline",
+      "category": "benchmark",
+      "description": "Full manufacturing CAD pipeline benchmark: HLR 4-view drawing + Sheet Metal fold/unfold + 50-layer slicer/G-code + structural section",
+      "fixture": "fixtures/82_bench_manufacturing_pipeline.json"
     }
   ]
 }

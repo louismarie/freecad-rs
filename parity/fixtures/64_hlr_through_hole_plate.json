@@ -1,0 +1,19 @@
+{
+  "kind": "hlr_drawing",
+  "title": "THROUGH-HOLE PLATE HLR",
+  "min_visible_total": 40,
+  "min_hidden_total": 4,
+  "expect_hidden_views": ["front", "right"],
+  "require_iso_a4": true,
+  "check_dxf": true,
+  "document": {
+    "name": "through_hole_plate_hlr",
+    "features": [
+      { "id": "plate", "op": "box", "sx": 40.0, "sy": 30.0, "sz": 10.0 },
+      { "id": "bore", "op": "cylinder", "radius": 6.0, "height": 14.0, "segments": 24 },
+      { "id": "bore_pos", "op": "translate", "input": "bore", "dx": 20.0, "dy": 15.0, "dz": -2.0 },
+      { "id": "holed", "op": "boolean_cut", "base": "plate", "tool": "bore_pos" }
+    ],
+    "output": "holed"
+  }
+}

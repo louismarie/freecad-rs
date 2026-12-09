@@ -1,0 +1,38 @@
+{
+  "kind": "structural_section",
+  "plane": { "type": "xy", "z": 50.0 },
+  "expected_area": 672.0,
+  "expected_centroid": [0.0, 0.0],
+  "expected_ix": 388224.0,
+  "expected_iy": 64256.0,
+  "expected_ixy": 0.0,
+  "expected_polar_j": 452480.0,
+  "expected_sx": 12940.8,
+  "expected_sy": 3212.8,
+  "rel_tol_pct": 0.01,
+  "document": {
+    "name": "i_beam_40x60_tf6_tw4",
+    "features": [
+      {
+        "id": "ibeam",
+        "op": "pad",
+        "profile": [
+          [-20.0, -30.0],
+          [20.0, -30.0],
+          [20.0, -24.0],
+          [2.0, -24.0],
+          [2.0, 24.0],
+          [20.0, 24.0],
+          [20.0, 30.0],
+          [-20.0, 30.0],
+          [-20.0, 24.0],
+          [-2.0, 24.0],
+          [-2.0, -24.0],
+          [-20.0, -24.0]
+        ],
+        "height": 100.0
+      }
+    ],
+    "output": "ibeam"
+  }
+}

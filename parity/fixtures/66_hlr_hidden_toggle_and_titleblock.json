@@ -1,0 +1,19 @@
+{
+  "kind": "hlr_drawing",
+  "title": "HIDDEN TOGGLE & TITLE BLOCK",
+  "min_visible_total": 24,
+  "min_hidden_total": 3,
+  "expect_hidden_views": ["isometric"],
+  "check_hidden_toggle": true,
+  "check_determinism": true,
+  "require_iso_a4": true,
+  "check_dxf": true,
+  "document": {
+    "name": "chamfered_block_toggle",
+    "features": [
+      { "id": "body", "op": "box", "sx": 30.0, "sy": 20.0, "sz": 14.0 },
+      { "id": "cham", "op": "chamfer", "input": "body", "distance": 2.5, "edges": "top" }
+    ],
+    "output": "cham"
+  }
+}

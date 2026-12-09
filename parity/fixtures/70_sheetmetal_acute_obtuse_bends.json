@@ -1,0 +1,40 @@
+{
+  "kind": "sheetmetal",
+  "part": {
+    "name": "acute_obtuse_k_factor_conservation",
+    "base": {
+      "width": 45.0,
+      "length": 25.0,
+      "thickness": 2.0,
+      "default_bend_radius": 4.0,
+      "default_k_factor": 0.50
+    },
+    "flanges": [
+      {
+        "id": "acute_45",
+        "edge": "neg_x",
+        "length": 15.0,
+        "bend_angle_deg": 45.0,
+        "bend_radius": 4.0,
+        "k_factor": 0.50,
+        "bend_segments": 24
+      },
+      {
+        "id": "obtuse_135",
+        "edge": "pos_x",
+        "length": 15.0,
+        "bend_angle_deg": 135.0,
+        "bend_radius": 4.0,
+        "k_factor": 0.50,
+        "bend_segments": 32
+      }
+    ]
+  },
+  "expected_bend_count": 2,
+  "expected_total_ba": 15.707963267948966,
+  "expected_flat_width": 90.70796326794897,
+  "expected_flat_length": 25.0,
+  "expected_flat_area": 2267.699081698724,
+  "check_k05_volume_identity": true,
+  "volume_tol_pct": 0.5
+}

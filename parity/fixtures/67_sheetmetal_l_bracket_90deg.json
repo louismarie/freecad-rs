@@ -1,0 +1,28 @@
+{
+  "kind": "sheetmetal",
+  "part": {
+    "name": "l_bracket_90deg",
+    "base": {
+      "width": 50.0,
+      "length": 40.0,
+      "thickness": 2.0,
+      "default_bend_radius": 3.0,
+      "default_k_factor": 0.40
+    },
+    "flanges": [
+      {
+        "id": "flange_east",
+        "edge": "pos_x",
+        "length": 25.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 24
+      }
+    ]
+  },
+  "expected_bend_count": 1,
+  "expected_total_ba": 5.969026041820607,
+  "expected_flat_width": 80.96902604182061,
+  "expected_flat_length": 40.0,
+  "expected_flat_area": 3238.761041672824,
+  "volume_tol_pct": 0.5
+}

@@ -1,0 +1,35 @@
+{
+  "kind": "sheetmetal",
+  "part": {
+    "name": "u_channel_dual_flange",
+    "base": {
+      "width": 60.0,
+      "length": 35.0,
+      "thickness": 2.0,
+      "default_bend_radius": 2.5,
+      "default_k_factor": 0.42
+    },
+    "flanges": [
+      {
+        "id": "wall_left",
+        "edge": "neg_x",
+        "length": 20.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 24
+      },
+      {
+        "id": "wall_right",
+        "edge": "pos_x",
+        "length": 20.0,
+        "bend_angle_deg": 90.0,
+        "bend_segments": 24
+      }
+    ]
+  },
+  "expected_bend_count": 2,
+  "expected_total_ba": 10.492919462971336,
+  "expected_flat_width": 110.49291946297134,
+  "expected_flat_length": 35.0,
+  "expected_flat_area": 3867.252181203997,
+  "volume_tol_pct": 0.5
+}

@@ -1,0 +1,24 @@
+{
+  "kind": "structural_section",
+  "plane": { "type": "xy", "z": 40.0 },
+  "expected_outer_loops": 1,
+  "expected_hole_loops": 1,
+  "expected_area": 804.247719318987,
+  "expected_centroid": [0.0, 0.0],
+  "expected_ix": 109377.69025797897,
+  "expected_iy": 109377.69025797897,
+  "expected_ixy": 0.0,
+  "expected_polar_j": 218755.38051595795,
+  "expected_sx": 5468.884512898949,
+  "rel_tol_pct": 0.6,
+  "document": {
+    "name": "hollow_pipe_D40_d24",
+    "features": [
+      { "id": "outer", "op": "cylinder", "radius": 20.0, "height": 80.0, "segments": 64 },
+      { "id": "inner", "op": "cylinder", "radius": 12.0, "height": 88.0, "segments": 64 },
+      { "id": "inner_t", "op": "translate", "input": "inner", "dx": 0.0, "dy": 0.0, "dz": -4.0 },
+      { "id": "pipe", "op": "boolean_cut", "base": "outer", "tool": "inner_t" }
+    ],
+    "output": "pipe"
+  }
+}

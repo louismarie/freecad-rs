@@ -1,0 +1,19 @@
+{
+  "kind": "hlr_drawing",
+  "title": "STEPPED BLOCK HLR",
+  "min_visible_total": 30,
+  "min_hidden_total": 6,
+  "expect_hidden_views": ["front", "isometric"],
+  "require_iso_a4": true,
+  "check_dxf": true,
+  "document": {
+    "name": "stepped_block_hlr",
+    "features": [
+      { "id": "front_wall", "op": "box", "sx": 30.0, "sy": 10.0, "sz": 12.0 },
+      { "id": "back_tower", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 24.0 },
+      { "id": "back_moved", "op": "translate", "input": "back_tower", "dx": 10.0, "dy": 10.0, "dz": 0.0 },
+      { "id": "stepped", "op": "boolean_union", "left": "front_wall", "right": "back_moved" }
+    ],
+    "output": "stepped"
+  }
+}

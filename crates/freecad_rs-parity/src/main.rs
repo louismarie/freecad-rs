@@ -2,17 +2,20 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, compute_mass_properties, diff_meshes, dxf_to_pad, dxf_to_revolve, dxf_to_sketch,
-    eval_expression, export_drawing_dxf, export_drawing_svg, export_step, import_dxf_2d,
-    import_step_mesh, import_step_mesh_with_options, pack_fcstd_xml, pad_polygon,
-    parse_and_validate_step, parse_and_validate_step_with_options, parse_step_summary,
-    read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
-    validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip, write_3mf_bytes,
-    write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary, write_stl_ascii,
-    write_stl_binary, Assembly, AssemblySpec, CadError, Document, DocumentSpec, DofStatus,
-    DrawingOptions, DxfImportOptions, ExprValue, FeatureOp, HoleHead, MeshMetrics, NurbsCurve,
-    NurbsSurface, ProjectionView, RevolveAxis, Sketch2D, Spreadsheet, StepExportOptions,
-    StepImportOptions, StepSchema, VarSet, Vec3,
+    analyze_mesh, analyze_mesh_section, bend_allowance, build_sheet_metal, compute_mass_properties,
+    diff_meshes, dxf_to_pad, dxf_to_revolve, dxf_to_sketch, eval_expression, export_drawing_dxf,
+    export_drawing_svg, export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg,
+    export_step, generate_gcode, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
+    make_box, pack_fcstd_xml, pad_polygon, parse_and_validate_step,
+    parse_and_validate_step_with_options, parse_step_summary, project_mesh_views, read_3mf_bytes,
+    read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh, slice_mesh,
+    slice_mesh_at_z, validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip,
+    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary,
+    write_stl_ascii, write_stl_binary, Assembly, AssemblySpec, BaseWall, BendDirection, CadError,
+    Document, DocumentSpec, DofStatus, DrawingOptions, DxfImportOptions, ExprValue, FeatureOp,
+    FlangeSpec, HoleHead, MeshMetrics, NurbsCurve, NurbsSurface, ProjectionView, RevolveAxis,
+    SectionPlane, SheetMetalPart, Sketch2D, SliceOptions, Spreadsheet, StepExportOptions,
+    StepImportOptions, StepSchema, TriangleMesh, VarSet, Vec3, WallEdge,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1963,6 +1966,756 @@ fn eval_bench_50_mechanical_assembly_fixture(
     Ok((ok, detail))
 }
 
+fn eval_hlr_drawing_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let title = fixture
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&doc.name)
+        .to_string();
+
+    let opts = DrawingOptions {
+        title: title.clone(),
+        views: vec![
+            ProjectionView::Top,
+            ProjectionView::Front,
+            ProjectionView::Right,
+            ProjectionView::Isometric,
+        ],
+        include_hidden_lines: true,
+        crease_angle_deg: 20.0,
+        include_dimensions: true,
+    };
+
+    let projections = project_mesh_views(mesh, &opts)?;
+    let svg = export_drawing_svg(mesh, &opts)?;
+    let svg_rep = validate_svg_drawing(&svg)?;
+
+    let mut ok = svg_rep.valid && svg_rep.views_found.len() == 4;
+    let total_vis: usize = projections.iter().map(|p| p.visible_count).sum();
+    let total_hid: usize = projections.iter().map(|p| p.hidden_count).sum();
+
+    let min_vis = fixture
+        .get("min_visible_total")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(12) as usize;
+    let min_hid = fixture
+        .get("min_hidden_total")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1) as usize;
+    ok &= total_vis >= min_vis && total_hid >= min_hid;
+    ok &= svg_rep.visible_lines == total_vis && svg_rep.hidden_lines == total_hid;
+    ok &= svg_rep.dimension_lines >= 8;
+
+    if fixture
+        .get("require_iso_a4")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        ok &= svg_rep.has_iso_a4_title_block;
+    }
+
+    if let Some(arr) = fixture
+        .get("expect_hidden_views")
+        .and_then(serde_json::Value::as_array)
+    {
+        for v in arr {
+            if let Some(vs) = v.as_str() {
+                let target = match vs {
+                    "top" => ProjectionView::Top,
+                    "front" => ProjectionView::Front,
+                    "right" => ProjectionView::Right,
+                    _ => ProjectionView::Isometric,
+                };
+                let found = projections
+                    .iter()
+                    .find(|p| p.view == target)
+                    .map(|p| p.hidden_count > 0)
+                    .unwrap_or(false);
+                ok &= found;
+            }
+        }
+    }
+
+    let mut dxf_note = String::new();
+    if fixture
+        .get("check_dxf")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let dxf = export_drawing_dxf(mesh, &opts)?;
+        let dxf_rep = validate_dxf_r12(&dxf)?;
+        ok &= dxf_rep.valid
+            && dxf_rep.visible_line_count == total_vis
+            && dxf_rep.hidden_line_count == total_hid
+            && dxf_rep.dimension_line_count >= 8
+            && dxf_rep.has_iso_a4_title_block;
+        dxf_note = format!(
+            " dxf(vis={},hid={},dim={},a4={})",
+            dxf_rep.visible_line_count,
+            dxf_rep.hidden_line_count,
+            dxf_rep.dimension_line_count,
+            dxf_rep.has_iso_a4_title_block
+        );
+    }
+
+    if fixture
+        .get("check_hidden_toggle")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let opts_no_hid = DrawingOptions {
+            include_hidden_lines: false,
+            ..opts.clone()
+        };
+        let svg_no_hid = export_drawing_svg(mesh, &opts_no_hid)?;
+        let rep_no_hid = validate_svg_drawing(&svg_no_hid)?;
+        ok &= rep_no_hid.valid
+            && rep_no_hid.hidden_lines == 0
+            && rep_no_hid.visible_lines == total_vis;
+    }
+
+    if fixture
+        .get("check_determinism")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let svg2 = export_drawing_svg(mesh, &opts)?;
+        ok &= svg == svg2;
+    }
+
+    let view_breakdown: Vec<String> = projections
+        .iter()
+        .map(|p| format!("{:?}:{}/{}", p.view, p.visible_count, p.hidden_count))
+        .collect();
+    let detail = format!(
+        "vis={} hid={} a4={} [{}]{}",
+        total_vis,
+        total_hid,
+        svg_rep.has_iso_a4_title_block,
+        view_breakdown.join(","),
+        dxf_note
+    );
+    Ok((ok, detail))
+}
+
+fn eval_sheetmetal_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let part: SheetMetalPart = serde_json::from_value(fixture["part"].clone())?;
+    let res = build_sheet_metal(&part)?;
+    let fp = &res.flat_pattern;
+    let dxf = export_flat_pattern_dxf(fp)?;
+    let svg = export_flat_pattern_svg(fp)?;
+    let dxf_rep = validate_dxf_r12(&dxf)?;
+
+    let vol_rel_pct = ((res.folded_volume - res.analytical_folded_volume).abs()
+        / res.analytical_folded_volume.max(1e-12))
+        * 100.0;
+    let vol_tol_pct = fixture
+        .get("volume_tol_pct")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.5);
+
+    let mut ok = res.folded_watertight
+        && res.folded_euler == 2
+        && vol_rel_pct <= vol_tol_pct
+        && dxf_rep.valid
+        && dxf.contains("OUTER_CONTOUR")
+        && dxf.contains("DASHED")
+        && svg.contains("<polygon class=\"cut\"")
+        && svg.contains("stroke-dasharray:");
+
+    if let Some(exp_bends) = fixture
+        .get("expected_bend_count")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= fp.bend_lines.len() == exp_bends as usize;
+    }
+    if let Some(exp_ba) = fixture
+        .get("expected_total_ba")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= (fp.total_bend_allowance - exp_ba).abs() < 1e-6;
+    }
+    if let Some(exp_fw) = fixture
+        .get("expected_flat_width")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= (fp.flat_width - exp_fw).abs() < 1e-6;
+    }
+    if let Some(exp_fl) = fixture
+        .get("expected_flat_length")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= (fp.flat_length - exp_fl).abs() < 1e-6;
+    }
+    if let Some(exp_fa) = fixture
+        .get("expected_flat_area")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= (fp.flat_area - exp_fa).abs() < 1e-4;
+    }
+    if fixture
+        .get("expect_both_directions")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let has_up = fp
+            .bend_lines
+            .iter()
+            .any(|b| b.direction == BendDirection::Up);
+        let has_down = fp
+            .bend_lines
+            .iter()
+            .any(|b| b.direction == BendDirection::Down);
+        ok &= has_up && has_down && dxf.contains("BEND_UP") && dxf.contains("BEND_DOWN");
+    }
+    if fixture
+        .get("check_k05_volume_identity")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        // At K = 0.50, neutral radius = R + t/2, so flat_area * t == exact analytical 3D volume!
+        let flat_vol = fp.flat_area * fp.thickness;
+        ok &= (flat_vol - res.analytical_folded_volume).abs() < 1e-4;
+    }
+
+    let detail = format!(
+        "bends={} BA={:.3} blank={:.2}x{:.2} area={:.1} vol={:.2}(an={:.2},err={:.3}%) wt={} euler={}",
+        fp.bend_lines.len(),
+        fp.total_bend_allowance,
+        fp.flat_width,
+        fp.flat_length,
+        fp.flat_area,
+        res.folded_volume,
+        res.analytical_folded_volume,
+        vol_rel_pct,
+        res.folded_watertight,
+        res.folded_euler
+    );
+    Ok((ok, detail))
+}
+
+fn eval_slicer_gcode_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let layer_height = fixture
+        .get("layer_height")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.2);
+    let opts = SliceOptions {
+        layer_height,
+        ..SliceOptions::default()
+    };
+    let res = slice_mesh(mesh, &opts)?;
+    let e = &res.estimate;
+
+    let vol_tol_pct = fixture
+        .get("volume_rel_tol_pct")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.5);
+    let mut ok = !res.layers.is_empty()
+        && e.volume_convergence_rel_err * 100.0 <= vol_tol_pct
+        && e.total_contour_length_mm > 0.0
+        && e.estimated_print_time_s > 0.0
+        && res.gcode_preview.contains("G21")
+        && res.gcode_preview.contains("G1 F")
+        && res.gcode_preview.contains(";LAYER:0");
+
+    if let Some(exp_l) = fixture
+        .get("expected_layers")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= res.layers.len() == exp_l as usize;
+    }
+    if let Some(exp_v) = fixture
+        .get("expected_riemann_volume")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let rel = ((e.riemann_volume_mm3 - exp_v).abs() / exp_v.max(1e-12)) * 100.0;
+        ok &= rel <= vol_tol_pct;
+    }
+    if let Some(exp_a) = fixture
+        .get("expected_layer_area")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let tol_pct = fixture
+            .get("area_rel_tol_pct")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.1);
+        for l in &res.layers {
+            let rel = ((l.area - exp_a).abs() / exp_a.max(1e-12)) * 100.0;
+            ok &= rel <= tol_pct;
+        }
+    }
+    if let Some(exp_p) = fixture
+        .get("expected_layer_perimeter")
+        .and_then(serde_json::Value::as_f64)
+    {
+        for l in &res.layers {
+            ok &= (l.contour_length - exp_p).abs() < 1e-3;
+        }
+    }
+    if let Some(exp_outer) = fixture
+        .get("expected_outer_loops_per_layer")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= res
+            .layers
+            .iter()
+            .all(|l| l.outer_loop_count == exp_outer as usize);
+    }
+    if let Some(exp_hole) = fixture
+        .get("expected_hole_loops_per_layer")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= res
+            .layers
+            .iter()
+            .all(|l| l.hole_loop_count == exp_hole as usize);
+    }
+    if fixture
+        .get("expect_monotonic_decreasing_area")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        for w in res.layers.windows(2) {
+            ok &= w[0].area >= w[1].area - 1e-6;
+        }
+    }
+    if let Some(zs) = fixture
+        .get("check_coplanar_z_slices")
+        .and_then(serde_json::Value::as_array)
+    {
+        for zv in zs {
+            if let Some(z) = zv.as_f64() {
+                let layer = slice_mesh_at_z(mesh, z)?;
+                ok &= layer.area.is_finite() && layer.contour_length.is_finite();
+            }
+        }
+    }
+    if fixture
+        .get("check_gcode_determinism")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let g1 = generate_gcode(&res.layers, &res.estimate, &opts, None);
+        let g2 = generate_gcode(&res.layers, &res.estimate, &opts, None);
+        ok &= g1 == g2 && g1.contains(";LAYER:9");
+    }
+
+    let detail = format!(
+        "layers={} riemann_vol={:.2} mesh_vol={:.2} err={:.3}% perim={:.1}mm fil={:.1}mm time={:.1}s",
+        e.layer_count,
+        e.riemann_volume_mm3,
+        e.mesh_volume_mm3,
+        e.volume_convergence_rel_err * 100.0,
+        e.total_contour_length_mm,
+        e.filament_length_mm,
+        e.estimated_print_time_s
+    );
+    Ok((ok, detail))
+}
+
+fn eval_structural_section_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let plane: SectionPlane = serde_json::from_value(fixture["plane"].clone())?;
+    let props = analyze_mesh_section(mesh, &plane)?;
+    let svg = export_section_svg(&props, &doc.name)?;
+
+    let rel_tol_pct = fixture
+        .get("rel_tol_pct")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.5);
+    let check_rel = |actual: f64, expected: f64| -> bool {
+        if expected.abs() < 1e-6 {
+            actual.abs() < 1e-2
+        } else {
+            ((actual - expected).abs() / expected.abs()) * 100.0 <= rel_tol_pct
+        }
+    };
+
+    let mut ok = props.area > 0.0
+        && (props.polar_j - (props.ix + props.iy)).abs() < 1e-6
+        && svg.contains("<path class=\"section\"");
+
+    if let Some(ea) = fixture
+        .get("expected_area")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.area, ea);
+    }
+    if let Some(ec) = fixture
+        .get("expected_centroid")
+        .and_then(serde_json::Value::as_array)
+    {
+        if let (Some(cx), Some(cy)) = (
+            ec.first().and_then(serde_json::Value::as_f64),
+            ec.get(1).and_then(serde_json::Value::as_f64),
+        ) {
+            ok &= (props.centroid[0] - cx).abs() < 1e-2 && (props.centroid[1] - cy).abs() < 1e-2;
+        }
+    }
+    if let Some(v) = fixture
+        .get("expected_ix")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.ix, v);
+    }
+    if let Some(v) = fixture
+        .get("expected_iy")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.iy, v);
+    }
+    if let Some(v) = fixture
+        .get("expected_ixy")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.ixy, v);
+    }
+    if let Some(v) = fixture
+        .get("expected_polar_j")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.polar_j, v);
+    }
+    if let Some(v) = fixture
+        .get("expected_sx")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.section_modulus_x, v);
+    }
+    if let Some(v) = fixture
+        .get("expected_sy")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok &= check_rel(props.section_modulus_y, v);
+    }
+    if let Some(n) = fixture
+        .get("expected_outer_loops")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= props.outer_loop_count == n as usize;
+    }
+    if let Some(n) = fixture
+        .get("expected_hole_loops")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok &= props.hole_loop_count == n as usize;
+    }
+
+    if fixture
+        .get("check_mohr_invariants")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let trace_err = ((props.i_max + props.i_min) - (props.ix + props.iy)).abs();
+        let det_orig = props.ix * props.iy - props.ixy * props.ixy;
+        let det_prin = props.i_max * props.i_min;
+        let det_rel = (det_orig - det_prin).abs() / det_orig.abs().max(1.0);
+        ok &= trace_err < 1e-4 && det_rel < 1e-6 && props.ixy.abs() > 100.0;
+    }
+
+    let mut oblique_note = String::new();
+    if fixture
+        .get("check_oblique_45_box")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let bar = make_box(20.0, 20.0, 100.0, false);
+        let plane45 = SectionPlane::Custom {
+            origin: [10.0, 10.0, 50.0],
+            normal: [0.0, 1.0, 1.0],
+            u_axis: None,
+        };
+        let p45 = analyze_mesh_section(&bar, &plane45)?;
+        let expected_area = 400.0 * 2.0_f64.sqrt();
+        let rel = ((p45.area - expected_area).abs() / expected_area) * 100.0;
+        ok &= rel < 0.05;
+        oblique_note = format!(" oblique45_A={:.2}(exp={:.2})", p45.area, expected_area);
+    }
+
+    let detail = format!(
+        "A={:.2} c=[{:.2},{:.2}] Ix={:.1} Iy={:.1} Ixy={:.1} J={:.1} Sx={:.1}{}",
+        props.area,
+        props.centroid[0],
+        props.centroid[1],
+        props.ix,
+        props.iy,
+        props.ixy,
+        props.polar_j,
+        props.section_modulus_x,
+        oblique_note
+    );
+    Ok((ok, detail))
+}
+
+fn eval_security_pass5_edges_fixture() -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let empty = TriangleMesh::empty();
+    let flat_zero = TriangleMesh {
+        vertices: vec![
+            Vec3(0.0, 0.0, 5.0),
+            Vec3(10.0, 0.0, 5.0),
+            Vec3(0.0, 10.0, 5.0),
+        ],
+        triangles: vec![[0, 1, 2]],
+    };
+    let box_mesh = make_box(10.0, 10.0, 10.0, false);
+
+    let e1 = slice_mesh(&empty, &SliceOptions::default()).is_err();
+    let e2 = slice_mesh(&flat_zero, &SliceOptions::default()).is_err();
+    let e3 = slice_mesh(
+        &box_mesh,
+        &SliceOptions {
+            layer_height: 0.0,
+            ..SliceOptions::default()
+        },
+    )
+    .is_err();
+    let e4 = slice_mesh(
+        &box_mesh,
+        &SliceOptions {
+            layer_height: -1.0,
+            ..SliceOptions::default()
+        },
+    )
+    .is_err();
+    let e5 = analyze_mesh_section(&empty, &SectionPlane::Xy { z: 5.0 }).is_err();
+    let e6 = analyze_mesh_section(&box_mesh, &SectionPlane::Xy { z: 50.0 }).is_err();
+    let e7 = bend_allowance(0.0, 2.0, 1.0, 0.4).is_err();
+    let e8 = bend_allowance(180.0, 2.0, 1.0, 0.4).is_err();
+    let e9 = bend_allowance(90.0, 2.0, 1.0, 1.5).is_err();
+    let e10 = build_sheet_metal(&SheetMetalPart {
+        name: "bad_zero_thick".into(),
+        base: BaseWall {
+            width: 20.0,
+            length: 20.0,
+            thickness: 0.0,
+            default_bend_radius: Some(2.0),
+            default_k_factor: 0.4,
+        },
+        flanges: vec![],
+    })
+    .is_err();
+    let e11 = build_sheet_metal(&SheetMetalPart {
+        name: "cyclic_flanges".into(),
+        base: BaseWall {
+            width: 20.0,
+            length: 20.0,
+            thickness: 2.0,
+            default_bend_radius: Some(2.0),
+            default_k_factor: 0.4,
+        },
+        flanges: vec![
+            FlangeSpec {
+                id: "a".into(),
+                parent: Some("b".into()),
+                edge: WallEdge::Tip,
+                length: 10.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 8,
+            },
+            FlangeSpec {
+                id: "b".into(),
+                parent: Some("a".into()),
+                edge: WallEdge::Tip,
+                length: 10.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 8,
+            },
+        ],
+    })
+    .is_err();
+
+    let ok = e1 && e2 && e3 && e4 && e5 && e6 && e7 && e8 && e9 && e10 && e11;
+    let detail = format!(
+        "empty_slice={e1} zero_h={e2} bad_lh={e3}/{e4} miss_sec={e5}/{e6} bad_sm={e7}/{e8}/{e9}/{e10} cyc_flange={e11}"
+    );
+    Ok((ok, detail))
+}
+
+fn eval_e2e_manufacturing_pipeline_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let part: SheetMetalPart = serde_json::from_value(fixture["part"].clone())?;
+    let layer_height = fixture
+        .get("layer_height")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.5);
+
+    // 1. Sheet metal 3D fold + 2D flat pattern
+    let sm = build_sheet_metal(&part)?;
+    let fp_dxf = export_flat_pattern_dxf(&sm.flat_pattern)?;
+    let fp_svg = export_flat_pattern_svg(&sm.flat_pattern)?;
+    let fp_dxf_rep = validate_dxf_r12(&fp_dxf)?;
+
+    // 2. HLR 4-view technical drawing of folded 3D solid
+    let draw_opts = DrawingOptions {
+        title: part.name.clone(),
+        ..DrawingOptions::default()
+    };
+    let draw_svg = export_drawing_svg(&sm.folded_mesh, &draw_opts)?;
+    let draw_dxf = export_drawing_dxf(&sm.folded_mesh, &draw_opts)?;
+    let svg_rep = validate_svg_drawing(&draw_svg)?;
+    let dxf_rep = validate_dxf_r12(&draw_dxf)?;
+
+    // 3. 3D print slicing + G-code estimation
+    let slice_opts = SliceOptions {
+        layer_height,
+        ..SliceOptions::default()
+    };
+    let slice = slice_mesh(&sm.folded_mesh, &slice_opts)?;
+
+    // 4. Cross-section structural analysis through mid-span Y = length/2 (XZ plane!)
+    let sec = analyze_mesh_section(
+        &sm.folded_mesh,
+        &SectionPlane::Xz {
+            y: 0.5 * part.base.length,
+        },
+    )?;
+
+    let ok = sm.folded_watertight
+        && sm.folded_euler == 2
+        && fp_dxf_rep.valid
+        && fp_svg.contains("bend-up")
+        && svg_rep.valid
+        && svg_rep.has_iso_a4_title_block
+        && dxf_rep.valid
+        && dxf_rep.has_iso_a4_title_block
+        && slice.estimate.volume_convergence_rel_err < 0.02
+        && sec.area > 100.0
+        && sec.ix > 0.0
+        && sec.iy > 0.0;
+
+    let detail = format!(
+        "sm_vol={:.1} flat={:.1}x{:.1} hlr_vis/hid={}/{} slices={} err={:.2}% sec_A={:.1} Ix={:.1}",
+        sm.folded_volume,
+        sm.flat_pattern.flat_width,
+        sm.flat_pattern.flat_length,
+        svg_rep.visible_lines,
+        svg_rep.hidden_lines,
+        slice.estimate.layer_count,
+        slice.estimate.volume_convergence_rel_err * 100.0,
+        sec.area,
+        sec.ix
+    );
+    Ok((ok, detail))
+}
+
+fn eval_bench_manufacturing_pipeline_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let layer_height = fixture
+        .get("layer_height")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.2);
+
+    let part = SheetMetalPart {
+        name: "bench_u_chassis".to_string(),
+        base: BaseWall {
+            width: 60.0,
+            length: 40.0,
+            thickness: 2.0,
+            default_bend_radius: Some(3.0),
+            default_k_factor: 0.40,
+        },
+        flanges: vec![
+            FlangeSpec {
+                id: "left".into(),
+                parent: None,
+                edge: WallEdge::NegX,
+                length: 15.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 16,
+            },
+            FlangeSpec {
+                id: "right".into(),
+                parent: None,
+                edge: WallEdge::PosX,
+                length: 15.0,
+                bend_angle_deg: 90.0,
+                bend_radius: None,
+                k_factor: None,
+                relief_margin: 0.0,
+                bend_segments: 16,
+            },
+        ],
+    };
+
+    let t0 = Instant::now();
+    let sm = build_sheet_metal(&part)?;
+    let _fp_dxf = export_flat_pattern_dxf(&sm.flat_pattern)?;
+    let sm_us = t0.elapsed().as_micros();
+
+    let t1 = Instant::now();
+    let draw_opts = DrawingOptions {
+        title: part.name.clone(),
+        ..DrawingOptions::default()
+    };
+    let svg = export_drawing_svg(&sm.folded_mesh, &draw_opts)?;
+    let dxf = export_drawing_dxf(&sm.folded_mesh, &draw_opts)?;
+    let hlr_us = t1.elapsed().as_micros();
+
+    let t2 = Instant::now();
+    let slice_opts = SliceOptions {
+        layer_height,
+        ..SliceOptions::default()
+    };
+    let slice = slice_mesh(&sm.folded_mesh, &slice_opts)?;
+    let gcode = generate_gcode(&slice.layers, &slice.estimate, &slice_opts, None);
+    let slice_us = t2.elapsed().as_micros();
+
+    let t3 = Instant::now();
+    let sec = analyze_mesh_section(&sm.folded_mesh, &SectionPlane::Xz { y: 20.0 })?;
+    let sec_us = t3.elapsed().as_micros();
+
+    let ok = sm.folded_watertight
+        && validate_svg_drawing(&svg)?.valid
+        && validate_dxf_r12(&dxf)?.valid
+        && slice.layers.len() >= 50
+        && gcode.len() > 1000
+        && sec.area > 100.0;
+
+    let detail = format!(
+        "sm={}us hlr={}us slice({}L+gcode)={}us sec={}us gcode={}B",
+        sm_us,
+        hlr_us,
+        slice.layers.len(),
+        slice_us,
+        sec_us,
+        gcode.len()
+    );
+    Ok((ok, detail))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -1990,6 +2743,13 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("step_multisurface") => eval_step_multisurface_fixture(&fixture),
         Some("security_pass4_guards") => eval_security_pass4_guards_fixture(&fixture),
         Some("bench_50_mechanical_assembly") => eval_bench_50_mechanical_assembly_fixture(&fixture),
+        Some("hlr_drawing") => eval_hlr_drawing_fixture(&fixture),
+        Some("sheetmetal") => eval_sheetmetal_fixture(&fixture),
+        Some("slicer_gcode") => eval_slicer_gcode_fixture(&fixture),
+        Some("structural_section") => eval_structural_section_fixture(&fixture),
+        Some("security_pass5_edges") => eval_security_pass5_edges_fixture(),
+        Some("e2e_manufacturing_pipeline") => eval_e2e_manufacturing_pipeline_fixture(&fixture),
+        Some("bench_manufacturing_pipeline") => eval_bench_manufacturing_pipeline_fixture(&fixture),
         _ => eval_legacy_fixture(&fixture),
     }
 }

@@ -3,7 +3,7 @@
 > **Independent clean-room Rust reimplementation targeting compatibility with FreeCAD/FreeCAD (C++/OpenCASCADE + Python).**
 > Not affiliated with or endorsed by the upstream project or trademark holders.
 
-Pure-Rust parametric CAD DAG engine (with `Spreadsheet` / `VarSet` expression formulas, unit conversions, cycle detection, incremental partial recompute, and `std::thread::scope` parallel level execution), 2D constraint sketch solver, exact Cox–de Boor NURBS curve & surface evaluator, 3D mechanical feature & CSG kernel (`Pad`, `Draft`/tapered pad, `Pocket`, `Revolve`, `Groove`, `Rib`, `Sweep`/`Pipe` with Bishop parallel-transport frame, `Helix` sweep, ISO 68-1 metric `Thread`, `Hole` with countersink/counterbore, `Chamfer`, `Fillet`, `Loft`, `Shell`, `Mirror`, `LinearPattern`, `PolarPattern`), 2D AutoCAD DXF R12/R2000 importer (`LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE` with bulge) -> 3D solid, bidirectional ISO-10303-21 STEP AP214/AP242 multi-surface & multi-shell B-Rep importer/exporter, binary GLB / ASCII glTF 2.0 & 3MF export, hardened `.FCStd` ZIP archive reader/writer, 3D Assembly mate solver & collision/interference checker, exact mass/inertia tensor & winding repair diagnostics, and 2D SVG/DXF R12 technical drawing projections with geometric parity verification.
+Pure-Rust parametric CAD DAG engine (with `Spreadsheet` / `VarSet` expression formulas, unit conversions, cycle detection, incremental partial recompute, and `std::thread::scope` parallel level execution), 2D constraint sketch solver, exact Cox–de Boor NURBS curve & surface evaluator, 3D mechanical feature & CSG kernel (`Pad`, `Draft`/tapered pad, `Pocket`, `Revolve`, `Groove`, `Rib`, `Sweep`/`Pipe` with Bishop parallel-transport frame, `Helix` sweep, ISO 68-1 metric `Thread`, `Hole` with countersink/counterbore, `Chamfer`, `Fillet`, `Loft`, `Shell`, `Mirror`, `LinearPattern`, `PolarPattern`), **Sheet Metal Workbench** (`BaseWall`, `Flange`, exact K-factor bend-allowance flat-pattern unfolding to DXF/SVG + watertight 3D folded solid), **True Hidden-Line Removal (HLR)** 3-view + isometric technical drawings with ISO A4 title block (SVG + DXF R12), **3D Print Plane-Mesh Slicer** with Riemann-sum volume convergence & deterministic G-code estimator, **Cross-Section Structural Engineering Analyzer** (`Area`, centroid, `Ix`, `Iy`, `Ixy`, polar `J`, principal moments, section moduli `Sx`/`Sy`), 2D AutoCAD DXF R12/R2000 importer -> 3D solid, bidirectional ISO-10303-21 STEP AP214/AP242 multi-surface & multi-shell B-Rep importer/exporter, binary GLB / ASCII glTF 2.0 & 3MF export, hardened `.FCStd` ZIP archive reader/writer, 3D Assembly mate solver & collision/interference checker, and exact mass/inertia tensor & winding repair diagnostics with geometric parity verification.
 
 **Why:** FreeCAD's single-threaded recompute pipeline and legacy OpenCASCADE/Qt stack stall on large parametric assemblies.
 
@@ -58,7 +58,16 @@ Clone and work on https://github.com/louismarie/freecad-rs.
   - Deterministic ZIP read/write (`Document.xml`, `GuiDocument.xml`, optional embedded `PartShape.stl`) with bounded decompression byte/ratio limits (zip-bomb guard) and strict path-traversal confinement.
 - **2D Parametric Sketch & Iterative Constraint Solver** (`freecad_rs_core::sketch`):
   - Entities: `Point`, `Line`, `Circle`, `Arc`, `Rectangle`; Constraints: `Fixed`, `Coincident`, `Horizontal`, `Vertical`, `Distance`, `HorizontalDistance`, `VerticalDistance`, `Radius`, `EqualLength`, `Perpendicular`, `Parallel`, `Angle`, `Symmetric`, `Tangent`, with DOF + Jacobian rank + residual reporting.
-- **2D Technical Drawing Projections (`SVG` + `DXF` R12)** (`freecad_rs_core::drawing`) & **Parallel Parametric Document DAG Engine** (`freecad_rs_core::dag`).
+- **True Hidden-Line Removal (HLR) 3-View + Isometric Technical Drawings (`SVG` + `DXF` R12)** (`freecad_rs_core::drawing`):
+  - Exact segment-splitting ray/triangle depth occlusion testing with a 2D spatial grid accelerator classifying visible silhouette/crease edges (solid black / `VISIBLE` CONTINUOUS) vs occluded hidden edges (dashed / `HIDDEN` DASHED) across Front, Top, Right, and Isometric views, plus automatic overall `mm` dimension callouts and an ISO A4 (`297 x 210 mm`) engineering title block (`freecad-rs drawing`).
+- **Sheet Metal Workbench & Laser-Cut Flat-Pattern Unfolding** (`freecad_rs_core::sheetmetal`):
+  - Declarative `BaseWall` + `Flange` workbench supporting L-brackets, U-channels, chained reverse-bend Z-brackets, acute/obtuse bends, custom neutral-axis K-factors, and 4-wall trays with corner relief margins.
+  - Exact closed-form bend allowance (`BA = angle_rad * (R + K * t)`), outside setback (`OSSB`), and bend deduction (`BD`), generating BOTH a watertight Euler=2 folded 3D solid AND a laser-cut 2D unfolded flat pattern (solid cut outline + dashed UP/DOWN bend centerlines) exported to DXF R12 and SVG (`freecad-rs sheetmetal`).
+- **3D Printing Plane-Mesh Slicer & Deterministic G-Code Estimator** (`freecad_rs_core::slicer`):
+  - Exact symbolic-perturbation Z-plane mesh slicing (`slice_mesh`, `slice_mesh_at_z`) producing clean closed CCW outer + CW inner-hole contours per layer, Riemann-sum volume convergence verification, build-volume / filament length & mass / print-time estimation, and deterministic FDM perimeter G-code generation (`freecad-rs slice`).
+- **Cross-Section Structural Engineering Analyzer** (`freecad_rs_core::section`):
+  - Arbitrary axis-aligned or oblique 3D cut-plane extraction (`analyze_mesh_section`) and Green's-theorem structural section properties: area `A`, centroid `(cx, cy)`, second moments of area (`Ix`, `Iy`, `Ixy`), polar moment `J = Ix + Iy`, Mohr principal moments (`I_max`, `I_min`, angle), elastic section moduli (`Sx`, `Sy`), radii of gyration (`rx`, `ry`), and 2D SVG section plots (`freecad-rs section`).
+- **Parallel Parametric Document DAG Engine** (`freecad_rs_core::dag`).
 
 ## CLI Usage
 
@@ -88,28 +97,41 @@ freecad-rs check-assembly assembly.json --tol 1e-4
 
 # Geometric parity diff between any two STL / OBJ / STEP / .FCStd files
 freecad-rs diff a.stl b.step --tol 0.01
+
+# Generate true HLR 3-view + isometric technical drawings with ISO A4 title block (SVG or DXF R12)
+freecad-rs drawing model.json -o drawing.svg --title "BRACKET REV A"
+freecad-rs drawing part.stl -o drawing.dxf --json
+
+# Build a sheet-metal part: folded 3D solid + laser-cut 2D unfolded flat pattern with dashed bend lines
+freecad-rs sheetmetal bracket_sm.json --folded bracket.stl --flat bracket_flat.dxf
+
+# Slice a 3D solid at 0.2 mm layers with Riemann-sum volume convergence, print estimator, and G-code
+freecad-rs slice part.stl --layer-height 0.2 -o part.gcode --json
+
+# Compute exact cross-section structural properties (A, centroid, Ix, Iy, Ixy, polar J, Sx/Sy)
+freecad-rs section beam.stl --plane z=50 --svg section.svg --json
 ```
 
 ## Parity & Stability Verification Harness
 
 Every feature in this repository is gated by a **differential parity harness** (`crates/freecad_rs-parity`) and **property-based stability tests** (`proptest`, `#![forbid(unsafe_code)]`, zero `.unwrap()`/`.expect()` in `freecad_rs-core`):
 
-- **Current Scoreboard:** `62/62` (`100.0%`) passing across 20 categories (`primitives`, `sketch_solver`, `features_pad`, `features_revolve`, `features_engineering`, `features_mechanical`, `boolean_csg`, `parametric_dag`, `parametric_expressions`, `dxf_import`, `file_io`, `export_gltf_3mf`, `step_interchange`, `fcstd_archive`, `drawings_2d`, `nurbs_geometry`, `assembly_mates`, `mass_diagnostics`, `security_hardening`, `benchmark`).
+- **Current Scoreboard:** `82/82` (`100.0%`) passing across 25 categories (`primitives`, `sketch_solver`, `features_pad`, `features_revolve`, `features_engineering`, `features_mechanical`, `boolean_csg`, `parametric_dag`, `parametric_expressions`, `dxf_import`, `file_io`, `export_gltf_3mf`, `step_interchange`, `fcstd_archive`, `drawings_2d`, `drawings_hlr`, `sheet_metal`, `slicer_gcode`, `structural_section`, `manufacturing_e2e`, `nurbs_geometry`, `assembly_mates`, `mass_diagnostics`, `security_hardening`, `benchmark`).
 - **Measured Performance (`--release` via `./scripts/bench.sh`):**
-  - Full 62-fixture geometric parity corpus: **1801.02 ms/iter** (`36020.46 ms` for 20 iterations / 1,240 evaluations; single release verify: `1921.84 ms`).
-  - 53-feature Spreadsheet/VarSet mechanical assembly (`62_bench_50_feature_mechanical_assembly`): full sequential `147.73 ms`, parallel `80.27 ms` (**1.84x**), single-cell Spreadsheet incremental partial recompute `488 µs` (**302.7x speedup**, 50/53 untouched nodes skipped, bit-for-bit volume match).
-  - 2D DXF R12 (`LINE`+`ARC`+`CIRCLE`) -> 3D genus-1 Pad (`Euler=0`): **35.81 ms**; DXF R2000 `LWPOLYLINE` with bulge -> 360° Revolve (`Euler=0`): **8.56 ms**.
-  - Mechanical features: `Helix` coil spring (6,956 tris): **16.32 ms**; ISO 68-1 M10x1.5 `Thread` (11,616 tris): **16.04 ms**; `Draft` tapered pad: **86 µs**; `Pocket` + `Rib`: **2.19 ms**; `Groove` O-ring cut: **15.80 ms**.
-  - Multi-format round-trip: binary GLB (`55 KB`) + ASCII glTF 2.0 (`74 KB`): **41.39 ms** (`hd=1.07e-6 mm`, `Euler=0`); 3MF OPC ZIP (`5.8 KB`): **20.11 ms** (`hd=5.15e-9 mm`, `Euler=2`).
-  - Bidirectional STEP AP214/AP242 round-trip: box (`229` ents, **2.95 ms**, `hd=4.44e-15 mm`); analytical `CYLINDRICAL_SURFACE` (**25.21 ms**, `hd=4.07e-9 mm`); analytical `CONICAL_SURFACE` + `SPHERICAL_SURFACE` + `TOROIDAL_SURFACE` + round-trip (**971.0 ms**); `B_SPLINE_SURFACE_WITH_KNOTS` + multi-shell assembly occurrences (**10.07 ms**).
-  - Exact Cox–de Boor NURBS circle (`rad_err=1.78e-15`), periodic cubic B-spline (`seam=0.00e0`), & NURBS surface tessellation: **181 µs**; 3D cubic NURBS `Sweep`/`Pipe`: **575 µs**.
-  - 3D `Assembly` solver (`max_res=7.85e-17`): **220 µs**; broadphase+narrowphase CSG interference (`600.000 mm³`): **339 µs**.
-  - Analytical mass properties & inertia tensor (`Ixx..Iyz`): **51 µs**; scrambled/inverted mesh winding repair: **383 µs**.
-  - Security guards: cyclic STEP & entity-limit rejection (**84 µs**); deeply nested STEP/expression parens & malformed GLB/DXF rejection (**38 µs**); `.FCStd` zip-bomb & `../` path-traversal rejection (**1.78 ms**).
+  - Full 82-fixture geometric parity corpus: **2,164.47 ms/iter** (`43,289.31 ms` for 20 iterations / 1,640 evaluations; single release verify: `2,673.67 ms`).
+  - True HLR 3-view + isometric drawing (SVG + DXF R12 + ISO A4 title block): stepped block **4.91 ms** (`56` vis / `19` hid), perforated plate **21.33 ms** (`446` vis / `68` hid), pocketed bracket **4.00 ms** (`81` vis / `17` hid).
+  - Sheet Metal fold + K-factor bend-allowance unfolding (DXF + SVG + watertight Euler=2 solid): L-bracket **342 µs** (`vol err=0.006%`), Z-bracket **553 µs** (`vol err=0.007%`), 4-wall tray **867 µs** (`vol err=0.018%`).
+  - 3D Print plane-mesh slicer & G-code estimator: 50-layer box (`0.2 mm`) **242 µs** (`riemann_vol=6000.00`, `err=0.000%`); 60-layer cone frustum **4.08 ms** (`err=0.002%`); 100-layer U-chassis + 37.7 KB G-code (`82_bench_manufacturing_pipeline`): **2.35 ms**.
+  - Cross-Section structural engineering analyzer (`A`, centroid, `Ix`, `Iy`, `Ixy`, `J`, `Sx`, `Sy`): rectangular beam **61 µs**, I-beam **86 µs**, asymmetric L-beam + 45° oblique cut **57 µs** (`oblique45_A=565.69` exact).
+  - 53-feature Spreadsheet/VarSet mechanical assembly (`62_bench_50_feature_mechanical_assembly`): full sequential `204.40 ms`, parallel `120.64 ms`, single-cell Spreadsheet incremental partial recompute `482 µs` (**424.1x speedup**, 50/53 untouched nodes skipped, bit-for-bit volume match).
+  - 2D DXF R12 (`LINE`+`ARC`+`CIRCLE`) -> 3D genus-1 Pad (`Euler=0`) & DXF R2000 `LWPOLYLINE` with bulge -> 360° Revolve (`Euler=0`): exact analytical conservation.
+  - Mechanical features: `Helix` coil spring (6,956 tris), ISO 68-1 M10x1.5 `Thread` (11,616 tris), `Draft` tapered pad, `Pocket` + `Rib`, `Groove` O-ring cut, `Hole` counterbore/countersink.
+  - Multi-format round-trip: binary GLB + ASCII glTF 2.0 (`hd=1.07e-6 mm`, `Euler=0`), 3MF OPC ZIP (`hd=5.15e-9 mm`, `Euler=2`), bidirectional STEP AP214/AP242 (`PLANE`, `CYLINDRICAL`, `CONICAL`, `SPHERICAL`, `TOROIDAL`, `B_SPLINE_SURFACE`, multi-shell assemblies).
+  - Exact Cox–de Boor NURBS (`rad_err=1.78e-15`), 3D `Assembly` mate solver (`max_res=7.85e-17`) + CSG interference, analytical mass/inertia tensor, mesh winding repair, and adversarial security guards (cyclic STEP, nesting depth, `.FCStd` zip-bomb & path traversal, degenerate zero-thickness/invalid slicer/section/sheetmetal inputs).
 - **Modes:**
-  - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all 62 recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
+  - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all 82 recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
   - `cargo run -p freecad_rs-parity -- verify --live-oracle` — runs both the upstream oracle and the Rust binary side-by-side and diffs outputs/side-effects directly.
-  - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, 66 unit + `proptest` + CLI integration tests, 62-fixture parity harness, release binary build).
+  - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, 74 unit + `proptest` + CLI integration tests, 82-fixture parity harness, release binary build).
   - `./scripts/bench.sh` — reproducible release throughput benchmark across the full parity corpus.
 
 ### Parity Matrix Targets
@@ -123,7 +145,10 @@ Every feature in this repository is gated by a **differential parity harness** (
 - [x] 3D Assembly mate solver (`Rigid`, `Coaxial`, `Coplanar`, `Distance`) + broadphase AABB & narrowphase triangle-mesh collision / CSG interference volume check
 - [x] Engineering mass properties (`COM`, `Ixx..Iyz` inertia tensor), mesh diagnostics, and outward-normal winding repair
 - [x] Hardened `.FCStd` ZIP archive reader/writer (zip-bomb byte/ratio guard + path-traversal confinement)
-- [x] 2D constraint-based sketch solver, parallel parametric DAG engine, and 2D SVG / AutoCAD DXF R12 orthographic drawings
+- [x] 2D constraint-based sketch solver, parallel parametric DAG engine, and true HLR 3-view + isometric SVG / AutoCAD DXF R12 technical drawings with ISO A4 title block
+- [x] Sheet Metal Workbench (`BaseWall`, `Flange`, exact K-factor bend-allowance unfolding to laser-cut DXF/SVG + watertight 3D folded solid)
+- [x] 3D Print exact plane-mesh slicer (multi-loop CCW outer + CW holes, Riemann-sum volume convergence, filament & print-time estimator, deterministic G-code)
+- [x] Cross-Section structural engineering analyzer (`A`, centroid, `Ix`, `Iy`, `Ixy`, polar `J`, Mohr principal moments, section moduli `Sx`/`Sy`, oblique planes, SVG plots)
 - [ ] STEP trimmed NURBS surface face trimming (`PCURVE` UV-domain trimming), interactive GPU viewport
 
 See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
@@ -133,11 +158,11 @@ See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
 ```text
 freecad-rs/
 ├── crates/
-│   ├── freecad_rs-core/     # Pure Rust CAD kernel (Spreadsheet/VarSet, DXF, STEP, glTF/GLB/3MF, NURBS, Assembly, .FCStd, CSG, Sketch, Drawings, Mass/Repair, Parallel DAG) + 65 unit & proptest tests
-│   ├── freecad_rs-cli/      # CLI binary (`freecad-rs build|import-step|import-dxf|inspect|repair|check-assembly|diff`) + integration tests
+│   ├── freecad_rs-core/     # Pure Rust CAD kernel (Spreadsheet/VarSet, Sheet Metal, HLR Drawings, Slicer/G-code, Cross-Section Ix/Iy, DXF, STEP, glTF/GLB/3MF, NURBS, Assembly, .FCStd, CSG, Sketch, Mass/Repair, Parallel DAG) + 73 unit & proptest tests
+│   ├── freecad_rs-cli/      # CLI binary (`freecad-rs build|drawing|sheetmetal|slice|section|import-step|import-dxf|inspect|repair|check-assembly|diff`) + integration tests
 │   └── freecad_rs-parity/   # Differential parity harness, benchmark runner, PARITY.md generator
 ├── parity/
-│   ├── manifest.json          # 62-fixture registry across 20 CAD categories
+│   ├── manifest.json          # 82-fixture registry across 25 CAD categories
 │   ├── parity-report.json     # Auto-generated JSON parity metrics
 │   └── fixtures/              # Realistic parametric CAD & security fixtures
 ├── scripts/

@@ -25,8 +25,8 @@ impl ProjectionView {
         }
     }
 
-    /// Returns `(right_axis, up_axis, view_dir_toward_camera)` orthonormal basis.
-    fn basis(self) -> (Vec3, Vec3, Vec3) {
+    /// Returns `(right_axis, up_axis, view_dir_toward_camera)` right-handed orthonormal basis.
+    pub fn basis(self) -> (Vec3, Vec3, Vec3) {
         match self {
             ProjectionView::Top => (
                 Vec3(1.0, 0.0, 0.0),
@@ -116,6 +116,7 @@ pub struct SvgValidationReport {
     pub dimension_lines: usize,
     pub text_elements: usize,
     pub views_found: Vec<String>,
+    pub has_iso_a4_title_block: bool,
 }
 
 /// Validation report for exported AutoCAD DXF R12 technical drawings.
@@ -128,19 +129,23 @@ pub struct DxfValidationReport {
     pub line_count: usize,
     pub visible_line_count: usize,
     pub hidden_line_count: usize,
+    pub dimension_line_count: usize,
     pub text_count: usize,
+    pub has_iso_a4_title_block: bool,
     pub bbox_min: [f64; 2],
     pub bbox_max: [f64; 2],
 }
 
 #[derive(Clone, Copy)]
 struct ProjectedTri {
+    verts: [usize; 3],
     a: Vec2,
     b: Vec2,
     c: Vec2,
     za: f64,
     zb: f64,
     zc: f64,
+    det: f64,
     min_x: f64,
     max_x: f64,
     min_y: f64,
@@ -148,8 +153,88 @@ struct ProjectedTri {
     max_z: f64,
 }
 
+impl ProjectedTri {
+    fn shares_edge(&self, u: usize, v: usize) -> bool {
+        let has_u = self.verts[0] == u || self.verts[1] == u || self.verts[2] == u;
+        let has_v = self.verts[0] == v || self.verts[1] == v || self.verts[2] == v;
+        has_u && has_v
+    }
+}
+
+const DEPTH_EPS: f64 = 1e-4;
+const GRID_RES: usize = 24;
+
+struct TriGrid2D {
+    min_x: f64,
+    min_y: f64,
+    inv_cell_x: f64,
+    inv_cell_y: f64,
+    cells: Vec<Vec<usize>>,
+}
+
+impl TriGrid2D {
+    fn build(tris: &[ProjectedTri], min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> Self {
+        let span_x = (max_x - min_x).max(1e-6);
+        let span_y = (max_y - min_y).max(1e-6);
+        let inv_cell_x = (GRID_RES as f64) / span_x;
+        let inv_cell_y = (GRID_RES as f64) / span_y;
+        let mut cells = vec![Vec::new(); GRID_RES * GRID_RES];
+        for (idx, t) in tris.iter().enumerate() {
+            let ix0 = (((t.min_x - min_x) * inv_cell_x).floor() as isize)
+                .clamp(0, (GRID_RES - 1) as isize) as usize;
+            let ix1 = (((t.max_x - min_x) * inv_cell_x).floor() as isize)
+                .clamp(0, (GRID_RES - 1) as isize) as usize;
+            let iy0 = (((t.min_y - min_y) * inv_cell_y).floor() as isize)
+                .clamp(0, (GRID_RES - 1) as isize) as usize;
+            let iy1 = (((t.max_y - min_y) * inv_cell_y).floor() as isize)
+                .clamp(0, (GRID_RES - 1) as isize) as usize;
+            for iy in iy0..=iy1 {
+                for ix in ix0..=ix1 {
+                    if let Some(cell) = cells.get_mut(iy * GRID_RES + ix) {
+                        cell.push(idx);
+                    }
+                }
+            }
+        }
+        Self {
+            min_x,
+            min_y,
+            inv_cell_x,
+            inv_cell_y,
+            cells,
+        }
+    }
+
+    fn query_aabb(&self, aabb: [f64; 4], stamp: u32, visited: &mut [u32], out: &mut Vec<usize>) {
+        let [q_min_x, q_max_x, q_min_y, q_max_y] = aabb;
+        out.clear();
+        let ix0 = (((q_min_x - self.min_x) * self.inv_cell_x).floor() as isize)
+            .clamp(0, (GRID_RES - 1) as isize) as usize;
+        let ix1 = (((q_max_x - self.min_x) * self.inv_cell_x).floor() as isize)
+            .clamp(0, (GRID_RES - 1) as isize) as usize;
+        let iy0 = (((q_min_y - self.min_y) * self.inv_cell_y).floor() as isize)
+            .clamp(0, (GRID_RES - 1) as isize) as usize;
+        let iy1 = (((q_max_y - self.min_y) * self.inv_cell_y).floor() as isize)
+            .clamp(0, (GRID_RES - 1) as isize) as usize;
+        for iy in iy0..=iy1 {
+            for ix in ix0..=ix1 {
+                if let Some(cell) = self.cells.get(iy * GRID_RES + ix) {
+                    for &tri_idx in cell {
+                        if let Some(slot) = visited.get_mut(tri_idx) {
+                            if *slot != stamp {
+                                *slot = stamp;
+                                out.push(tri_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Check if 2D point `p` lies strictly inside projected triangle and return its interpolated depth.
-fn projected_tri_depth_at(tri: &ProjectedTri, p: Vec2) -> Option<f64> {
+fn projected_tri_depth_strict(tri: &ProjectedTri, p: Vec2) -> Option<f64> {
     if p.0 < tri.min_x - 1e-9
         || p.0 > tri.max_x + 1e-9
         || p.1 < tri.min_y - 1e-9
@@ -160,12 +245,8 @@ fn projected_tri_depth_at(tri: &ProjectedTri, p: Vec2) -> Option<f64> {
     let v0 = tri.b.sub(tri.a);
     let v1 = tri.c.sub(tri.a);
     let v2 = p.sub(tri.a);
-    let det = v0.cross(v1);
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let u = v2.cross(v1) / det;
-    let v = v0.cross(v2) / det;
+    let u = v2.cross(v1) / tri.det;
+    let v = v0.cross(v2) / tri.det;
     let w = 1.0 - u - v;
     let eps = 1e-6;
     if u > eps && v > eps && w > eps {
@@ -175,8 +256,145 @@ fn projected_tri_depth_at(tri: &ProjectedTri, p: Vec2) -> Option<f64> {
     }
 }
 
-/// Project a 3D `TriangleMesh` onto a single orthographic or isometric view, extracting
-/// visible silhouette/crease edges and optionally hidden lines.
+/// Collect exact 2D segment-segment intersection parameter `t in (0, 1)` along `p0 -> p1`
+/// against triangle edge `e0 -> e1`.
+fn collect_edge_splits(p0: Vec2, p1: Vec2, e0: Vec2, e1: Vec2, splits: &mut Vec<f64>) {
+    let r = p1.sub(p0);
+    let s = e1.sub(e0);
+    let denom = r.cross(s);
+    let qp = e0.sub(p0);
+    if denom.abs() > 1e-12 {
+        let t = qp.cross(s) / denom;
+        let u = qp.cross(r) / denom;
+        if t > 1e-6 && t < 1.0 - 1e-6 && (-1e-6..=1.0 + 1e-6).contains(&u) {
+            splits.push(t);
+        }
+    } else {
+        // Collinear/parallel: split at endpoints of e0..e1 that lie on p0..p1
+        let r_len_sq = r.norm_sq();
+        if r_len_sq > 1e-14 {
+            let perp = qp.cross(r).abs() / r_len_sq.sqrt();
+            if perp < 1e-5 {
+                for ep in [e0, e1] {
+                    let t = ep.sub(p0).dot(r) / r_len_sq;
+                    if t > 1e-6 && t < 1.0 - 1e-6 {
+                        splits.push(t);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Determine whether a 2D sample `(sp, sz)` along a feature edge with unit perpendicular `perp`
+/// is occluded by any candidate triangle in `candidates`.
+fn is_point_occluded(
+    sp: Vec2,
+    sz: f64,
+    perp: Vec2,
+    proj_tris: &[ProjectedTri],
+    candidates: &[usize],
+) -> bool {
+    let strictly_occluded = |pt: Vec2| -> bool {
+        for &ti in candidates {
+            let Some(tri) = proj_tris.get(ti) else {
+                continue;
+            };
+            if tri.max_z <= sz + DEPTH_EPS {
+                continue;
+            }
+            if let Some(tz) = projected_tri_depth_strict(tri, pt) {
+                if tz > sz + DEPTH_EPS {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    if strictly_occluded(sp) {
+        return true;
+    }
+
+    // Handle hidden segments running right along an internal shared diagonal of two front triangles:
+    // if BOTH sides of a tiny perpendicular nudge are strictly occluded, the edge lies inside
+    // the front surface and is genuinely hidden.
+    let delta = 1e-4;
+    let p_plus = Vec2(sp.0 + perp.0 * delta, sp.1 + perp.1 * delta);
+    let p_minus = Vec2(sp.0 - perp.0 * delta, sp.1 - perp.1 * delta);
+    strictly_occluded(p_plus) && strictly_occluded(p_minus)
+}
+
+/// Subtract any 2D collinear overlapping portions covered by visible segments from a hidden segment.
+fn trim_hidden_against_visible(
+    start: Vec2,
+    end: Vec2,
+    visible_edges: &[ProjectedEdge2D],
+) -> Vec<(Vec2, Vec2)> {
+    let d = end.sub(start);
+    let len = d.norm();
+    if len < 1e-5 {
+        return Vec::new();
+    }
+    let dir = Vec2(d.0 / len, d.1 / len);
+    let mut covered: Vec<(f64, f64)> = Vec::new();
+    let tol_perp = 1e-3;
+
+    for ve in visible_edges {
+        let va = ve.start.sub(start);
+        let vb = ve.end.sub(start);
+        if va.cross(dir).abs() > tol_perp || vb.cross(dir).abs() > tol_perp {
+            continue;
+        }
+        let t0 = (va.dot(dir) / len).clamp(0.0, 1.0);
+        let t1 = (vb.dot(dir) / len).clamp(0.0, 1.0);
+        let lo = t0.min(t1);
+        let hi = t0.max(t1);
+        if hi - lo > 1e-5 {
+            covered.push((lo, hi));
+        }
+    }
+
+    if covered.is_empty() {
+        return vec![(start, end)];
+    }
+
+    covered.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (lo, hi) in covered {
+        if let Some(last) = merged.last_mut() {
+            if lo <= last.1 + 1e-5 {
+                last.1 = last.1.max(hi);
+                continue;
+            }
+        }
+        merged.push((lo, hi));
+    }
+
+    let mut out = Vec::new();
+    let mut cursor = 0.0_f64;
+    for (lo, hi) in merged {
+        if lo > cursor + 1e-4 {
+            let p0 = Vec2(start.0 + d.0 * cursor, start.1 + d.1 * cursor);
+            let p1 = Vec2(start.0 + d.0 * lo, start.1 + d.1 * lo);
+            if p1.sub(p0).norm() > 1e-4 {
+                out.push((p0, p1));
+            }
+        }
+        cursor = cursor.max(hi);
+    }
+    if 1.0 > cursor + 1e-4 {
+        let p0 = Vec2(start.0 + d.0 * cursor, start.1 + d.1 * cursor);
+        if end.sub(p0).norm() > 1e-4 {
+            out.push((p0, end));
+        }
+    }
+    out
+}
+
+/// Project a 3D `TriangleMesh` onto a single orthographic or isometric view using exact
+/// segment-splitting ray/triangle Hidden-Line Removal (HLR), classifying every visible
+/// silhouette/crease edge and occluded hidden edge deterministically.
 pub fn project_mesh_view(
     mesh: &TriangleMesh,
     view: ProjectionView,
@@ -188,9 +406,15 @@ pub fn project_mesh_view(
             "cannot project empty mesh to 2D drawing".to_string(),
         ));
     }
+    if !crease_angle_deg.is_finite() || !(0.0..=180.0).contains(&crease_angle_deg) {
+        return Err(CadError::InvalidParameter {
+            name: "crease_angle_deg".to_string(),
+            reason: "must be finite in [0, 180]".to_string(),
+        });
+    }
+
     let (right, up, view_dir) = view.basis();
     let cos_crease = crease_angle_deg.to_radians().cos();
-
     let project_pt = |p: Vec3| -> (Vec2, f64) { (Vec2(p.dot(right), p.dot(up)), p.dot(view_dir)) };
 
     // Map undirected edge -> adjacent triangle normals
@@ -204,10 +428,12 @@ pub fn project_mesh_view(
 
     for v in &mesh.vertices {
         let (p2, _) = project_pt(*v);
-        min_x = min_x.min(p2.0);
-        min_y = min_y.min(p2.1);
-        max_x = max_x.max(p2.0);
-        max_y = max_y.max(p2.1);
+        if p2.is_finite() {
+            min_x = min_x.min(p2.0);
+            min_y = min_y.min(p2.1);
+            max_x = max_x.max(p2.0);
+            max_y = max_y.max(p2.1);
+        }
     }
 
     for &[i0, i1, i2] in &mesh.triangles {
@@ -232,13 +458,20 @@ pub fn project_mesh_view(
         let (pa, za) = project_pt(a);
         let (pb, zb) = project_pt(b);
         let (pc, zc) = project_pt(c);
+        let det = pb.sub(pa).cross(pc.sub(pa));
+        if det.abs() < 1e-12 {
+            // Edge-on triangle has zero 2D area and cannot occlude anything
+            continue;
+        }
         proj_tris.push(ProjectedTri {
+            verts: [i0, i1, i2],
             a: pa,
             b: pb,
             c: pc,
             za,
             zb,
             zc,
+            det,
             min_x: pa.0.min(pb.0).min(pc.0),
             max_x: pa.0.max(pb.0).max(pc.0),
             min_y: pa.1.min(pb.1).min(pc.1),
@@ -247,11 +480,25 @@ pub fn project_mesh_view(
         });
     }
 
-    // Deduplicate 2D projected edges deterministically (key = quantized sorted endpoints)
+    if !min_x.is_finite() {
+        return Err(CadError::InvalidGeometry(
+            "mesh contains no finite projected coordinates".to_string(),
+        ));
+    }
+
+    let grid = TriGrid2D::build(&proj_tris, min_x, max_x, min_y, max_y);
+    let mut visited = vec![0u32; proj_tris.len()];
+    let mut stamp = 0u32;
+    let mut raw_candidates: Vec<usize> = Vec::new();
+    let mut active_candidates: Vec<usize> = Vec::new();
+    let mut splits: Vec<f64> = Vec::new();
+
+    // Quantized deterministic deduplication maps for visible and hidden segments
     type QuantKey = ((i64, i64), (i64, i64));
-    let mut dedup: BTreeMap<QuantKey, ProjectedEdge2D> = BTreeMap::new();
     let quant =
         |p: Vec2| -> (i64, i64) { ((p.0 * 1e4).round() as i64, (p.1 * 1e4).round() as i64) };
+    let mut visible_map: BTreeMap<QuantKey, ProjectedEdge2D> = BTreeMap::new();
+    let mut raw_hidden: Vec<(Vec2, Vec2)> = Vec::new();
 
     for ((u, v), normals) in edge_faces {
         let is_feature = match normals.as_slice() {
@@ -274,74 +521,169 @@ pub fn project_mesh_view(
         };
         let (q0, z0) = project_pt(p0);
         let (q1, z1) = project_pt(p1);
-        if q1.sub(q0).norm() < 1e-5 {
+        let seg_vec = q1.sub(q0);
+        let seg_len = seg_vec.norm();
+        if seg_len < 1e-5 {
+            continue;
+        }
+        let perp = Vec2(-seg_vec.1 / seg_len, seg_vec.0 / seg_len);
+
+        let e_min_x = q0.0.min(q1.0);
+        let e_max_x = q0.0.max(q1.0);
+        let e_min_y = q0.1.min(q1.1);
+        let e_max_y = q0.1.max(q1.1);
+        let e_min_z = z0.min(z1);
+
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            visited.fill(0);
+            stamp = 1;
+        }
+        grid.query_aabb(
+            [e_min_x, e_max_x, e_min_y, e_max_y],
+            stamp,
+            &mut visited,
+            &mut raw_candidates,
+        );
+
+        active_candidates.clear();
+        splits.clear();
+        splits.push(0.0);
+        splits.push(1.0);
+
+        for &ti in &raw_candidates {
+            let Some(tri) = proj_tris.get(ti) else {
+                continue;
+            };
+            if tri.max_z <= e_min_z + DEPTH_EPS {
+                continue;
+            }
+            if tri.max_x < e_min_x - 1e-6
+                || tri.min_x > e_max_x + 1e-6
+                || tri.max_y < e_min_y - 1e-6
+                || tri.min_y > e_max_y + 1e-6
+            {
+                continue;
+            }
+            if tri.shares_edge(u, v) {
+                continue;
+            }
+            active_candidates.push(ti);
+            collect_edge_splits(q0, q1, tri.a, tri.b, &mut splits);
+            collect_edge_splits(q0, q1, tri.b, tri.c, &mut splits);
+            collect_edge_splits(q0, q1, tri.c, tri.a, &mut splits);
+        }
+
+        splits.sort_by(f64::total_cmp);
+        let mut uniq_splits: Vec<f64> = Vec::with_capacity(splits.len());
+        for t in &splits {
+            if uniq_splits
+                .last()
+                .map(|prev| (*t - *prev) > 1e-5)
+                .unwrap_or(true)
+            {
+                uniq_splits.push(*t);
+            }
+        }
+        if uniq_splits.len() < 2 {
             continue;
         }
 
-        // Visibility test at 3 sample points along segment
-        let mut occluded_samples = 0usize;
-        for t in [0.25, 0.5, 0.75] {
-            let sp = Vec2(q0.0 + (q1.0 - q0.0) * t, q0.1 + (q1.1 - q0.1) * t);
-            let sz = z0 + (z1 - z0) * t;
-            let mut occluded = false;
-            for tri in &proj_tris {
-                if tri.max_z <= sz + 1e-4 {
+        // Evaluate exact occlusion per atomic interval and merge adjacent identical intervals
+        let mut runs: Vec<(f64, f64, bool)> = Vec::new();
+        for pair in uniq_splits.windows(2) {
+            let (Some(&ta), Some(&tb)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            if tb - ta < 1e-5 {
+                continue;
+            }
+            let tm = 0.5 * (ta + tb);
+            let sp = Vec2(q0.0 + seg_vec.0 * tm, q0.1 + seg_vec.1 * tm);
+            let sz = z0 + (z1 - z0) * tm;
+            let visible = !is_point_occluded(sp, sz, perp, &proj_tris, &active_candidates);
+            if let Some(last) = runs.last_mut() {
+                if last.2 == visible {
+                    last.1 = tb;
                     continue;
                 }
-                if let Some(tz) = projected_tri_depth_at(tri, sp) {
-                    if tz > sz + 1e-4 {
-                        occluded = true;
-                        break;
-                    }
-                }
             }
-            if occluded {
-                occluded_samples += 1;
-            }
-        }
-        let visible = occluded_samples < 2;
-        if !visible && !include_hidden {
-            continue;
+            runs.push((ta, tb, visible));
         }
 
-        let k0 = quant(q0);
-        let k1 = quant(q1);
-        let (key, edge) = if k0 <= k1 {
-            (
-                (k0, k1),
-                ProjectedEdge2D {
-                    start: q0,
-                    end: q1,
-                    visible,
-                },
-            )
-        } else {
-            (
-                (k1, k0),
-                ProjectedEdge2D {
-                    start: q1,
-                    end: q0,
-                    visible,
-                },
-            )
-        };
-
-        // Visible edge overrides hidden edge if coincident in 2D projection
-        match dedup.get_mut(&key) {
-            Some(existing) => {
-                if visible {
-                    existing.visible = true;
-                }
+        for (ta, tb, visible) in runs {
+            let sa = Vec2(q0.0 + seg_vec.0 * ta, q0.1 + seg_vec.1 * ta);
+            let sb = Vec2(q0.0 + seg_vec.0 * tb, q0.1 + seg_vec.1 * tb);
+            if sb.sub(sa).norm() < 1e-4 {
+                continue;
             }
-            None => {
-                dedup.insert(key, edge);
+            if visible {
+                let k0 = quant(sa);
+                let k1 = quant(sb);
+                let (key, edge) = if k0 <= k1 {
+                    (
+                        (k0, k1),
+                        ProjectedEdge2D {
+                            start: sa,
+                            end: sb,
+                            visible: true,
+                        },
+                    )
+                } else {
+                    (
+                        (k1, k0),
+                        ProjectedEdge2D {
+                            start: sb,
+                            end: sa,
+                            visible: true,
+                        },
+                    )
+                };
+                visible_map.entry(key).or_insert(edge);
+            } else if include_hidden {
+                raw_hidden.push((sa, sb));
             }
         }
     }
 
-    let edges: Vec<ProjectedEdge2D> = dedup.into_values().collect();
-    let visible_count = edges.iter().filter(|e| e.visible).count();
-    let hidden_count = edges.len().saturating_sub(visible_count);
+    let visible_edges: Vec<ProjectedEdge2D> = visible_map.into_values().collect();
+    let mut hidden_map: BTreeMap<QuantKey, ProjectedEdge2D> = BTreeMap::new();
+    if include_hidden {
+        for (ha, hb) in raw_hidden {
+            for (ta, tb) in trim_hidden_against_visible(ha, hb, &visible_edges) {
+                let k0 = quant(ta);
+                let k1 = quant(tb);
+                let (key, edge) = if k0 <= k1 {
+                    (
+                        (k0, k1),
+                        ProjectedEdge2D {
+                            start: ta,
+                            end: tb,
+                            visible: false,
+                        },
+                    )
+                } else {
+                    (
+                        (k1, k0),
+                        ProjectedEdge2D {
+                            start: tb,
+                            end: ta,
+                            visible: false,
+                        },
+                    )
+                };
+                hidden_map.entry(key).or_insert(edge);
+            }
+        }
+    }
+
+    let visible_count = visible_edges.len();
+    let hidden_edges: Vec<ProjectedEdge2D> = hidden_map.into_values().collect();
+    let hidden_count = hidden_edges.len();
+
+    let mut edges = Vec::with_capacity(visible_count + hidden_count);
+    edges.extend(visible_edges);
+    edges.extend(hidden_edges);
 
     Ok(ViewProjection {
         view,
@@ -356,23 +698,17 @@ pub fn project_mesh_view(
     })
 }
 
-fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-/// Export multi-view 2D orthographic/isometric technical drawing as standalone SVG.
-pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadResult<String> {
+/// Project a mesh across all views specified in `DrawingOptions`.
+pub fn project_mesh_views(
+    mesh: &TriangleMesh,
+    options: &DrawingOptions,
+) -> CadResult<Vec<ViewProjection>> {
     if options.views.is_empty() {
         return Err(CadError::InvalidParameter {
             name: "views".to_string(),
             reason: "at least one projection view is required".to_string(),
         });
     }
-    let metrics = analyze_mesh(mesh);
     let mut projections = Vec::with_capacity(options.views.len());
     for &view in &options.views {
         projections.push(project_mesh_view(
@@ -382,45 +718,65 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
             options.include_hidden_lines,
         )?);
     }
+    Ok(projections)
+}
 
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Export multi-view 2D orthographic/isometric technical drawing as standalone ISO A4 SVG
+/// with true visible/hidden HLR edges, overall mm dimensions, and ISO A4 title block.
+pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadResult<String> {
+    let projections = project_mesh_views(mesh, options)?;
+    let metrics = analyze_mesh(mesh);
+
+    // ISO A4 Landscape aspect ratio (297 x 210 mm scaled x3 -> 891 x 630 px)
+    let svg_w = 891.0_f64;
+    let svg_h = 630.0_f64;
+    let margin = 20.0_f64;
+    let title_h = 64.0_f64;
     let cols = if projections.len() == 1 { 1 } else { 2 };
     let rows = projections.len().div_ceil(cols);
-    let cell_w = 360.0;
-    let cell_h = 280.0;
-    let margin = 24.0;
-    let title_h = 56.0;
-    let svg_w = (cols as f64) * cell_w + 2.0 * margin;
-    let svg_h = (rows as f64) * cell_h + 2.0 * margin + title_h;
+    let inner_w = svg_w - 2.0 * margin;
+    let inner_h = svg_h - 2.0 * margin - title_h;
+    let cell_w = inner_w / (cols as f64);
+    let cell_h = inner_h / (rows as f64);
 
     // Unified scale across all views so proportions match across Top/Front/Right/Iso
     let max_span = projections
         .iter()
         .map(|p| p.width.max(p.height))
         .fold(1.0_f64, f64::max);
-    let usable_w = cell_w - 84.0;
-    let usable_h = cell_h - 84.0;
+    let usable_w = (cell_w - 92.0).max(40.0);
+    let usable_h = (cell_h - 86.0).max(40.0);
     let scale = (usable_w.min(usable_h)) / max_span;
 
-    let mut out = String::with_capacity(4096);
+    let mut out = String::with_capacity(8192);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{svg_w:.1}\" height=\"{svg_h:.1}\" viewBox=\"0 0 {svg_w:.1} {svg_h:.1}\">\n"
     ));
     out.push_str("  <style>\n");
     out.push_str("    .bg { fill: #ffffff; }\n");
-    out.push_str("    .border { fill: none; stroke: #222222; stroke-width: 1.5; }\n");
-    out.push_str("    .cell { fill: #fafafa; stroke: #cccccc; stroke-width: 0.8; }\n");
-    out.push_str("    .visible { stroke: #111111; stroke-width: 1.4; stroke-linecap: round; }\n");
-    out.push_str("    .hidden { stroke: #777777; stroke-width: 0.9; stroke-dasharray: 4 3; stroke-linecap: round; }\n");
+    out.push_str("    .border { fill: none; stroke: #000000; stroke-width: 1.5; }\n");
+    out.push_str("    .cell { fill: #fcfcfc; stroke: #d0d0d0; stroke-width: 0.7; }\n");
+    out.push_str("    .visible { stroke: #000000; stroke-width: 1.4; stroke-linecap: round; }\n");
+    out.push_str("    .hidden { stroke: #555555; stroke-width: 0.9; stroke-dasharray: 5 3; stroke-linecap: round; }\n");
     out.push_str("    .dim { stroke: #0055aa; stroke-width: 0.8; }\n");
-    out.push_str("    .label { font-family: monospace; font-size: 11px; fill: #111111; }\n");
+    out.push_str("    .ext { stroke: #0055aa; stroke-width: 0.6; stroke-opacity: 0.75; }\n");
+    out.push_str("    .label { font-family: monospace; font-size: 11px; fill: #000000; }\n");
+    out.push_str("    .titlebold { font-family: monospace; font-size: 12px; font-weight: bold; fill: #000000; }\n");
     out.push_str("    .dimtext { font-family: monospace; font-size: 10px; fill: #0055aa; }\n");
     out.push_str("  </style>\n");
     out.push_str(&format!(
         "  <rect class=\"bg\" x=\"0\" y=\"0\" width=\"{svg_w:.1}\" height=\"{svg_h:.1}\"/>\n"
     ));
     out.push_str(&format!(
-        "  <rect class=\"border\" x=\"{margin:.1}\" y=\"{margin:.1}\" width=\"{:.1}\" height=\"{:.1}\"/>\n",
-        svg_w - 2.0 * margin,
+        "  <rect class=\"border\" x=\"{margin:.1}\" y=\"{margin:.1}\" width=\"{inner_w:.1}\" height=\"{:.1}\"/>\n",
         svg_h - 2.0 * margin
     ));
 
@@ -440,14 +796,14 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
         out.push_str(&format!(
             "    <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">{}</text>\n",
             cx + 10.0,
-            cy + 18.0,
+            cy + 16.0,
             escape_xml(&proj.label)
         ));
 
         let mid_x = 0.5 * (proj.bbox_min.0 + proj.bbox_max.0);
         let mid_y = 0.5 * (proj.bbox_min.1 + proj.bbox_max.1);
-        let center_sx = cx + cell_w * 0.5;
-        let center_sy = cy + cell_h * 0.5 + 4.0;
+        let center_sx = cx + cell_w * 0.46;
+        let center_sy = cy + cell_h * 0.48 + 4.0;
 
         let map_pt = |p: Vec2| -> (f64, f64) {
             (
@@ -456,7 +812,7 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
             )
         };
 
-        // Emit hidden edges first, then visible edges on top
+        // Emit hidden dashed edges first, then visible solid black edges on top
         for e in proj.edges.iter().filter(|e| !e.visible) {
             let (x1, y1) = map_pt(e.start);
             let (x2, y2) = map_pt(e.end);
@@ -475,7 +831,18 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
         if options.include_dimensions {
             let (lx, by) = map_pt(Vec2(proj.bbox_min.0, proj.bbox_min.1));
             let (rx, ty) = map_pt(Vec2(proj.bbox_max.0, proj.bbox_max.1));
+            // Horizontal overall dimension with extension lines
             let dim_y = by + 16.0;
+            out.push_str(&format!(
+                "    <line class=\"ext\" x1=\"{lx:.2}\" y1=\"{:.2}\" x2=\"{lx:.2}\" y2=\"{:.2}\"/>\n",
+                by + 3.0,
+                dim_y + 4.0
+            ));
+            out.push_str(&format!(
+                "    <line class=\"ext\" x1=\"{rx:.2}\" y1=\"{:.2}\" x2=\"{rx:.2}\" y2=\"{:.2}\"/>\n",
+                by + 3.0,
+                dim_y + 4.0
+            ));
             out.push_str(&format!(
                 "    <line class=\"dim\" x1=\"{lx:.2}\" y1=\"{dim_y:.2}\" x2=\"{rx:.2}\" y2=\"{dim_y:.2}\"/>\n"
             ));
@@ -485,13 +852,24 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
                 dim_y + 12.0,
                 proj.width
             ));
+            // Vertical overall dimension with extension lines
             let dim_x = rx + 16.0;
+            out.push_str(&format!(
+                "    <line class=\"ext\" x1=\"{:.2}\" y1=\"{ty:.2}\" x2=\"{:.2}\" y2=\"{ty:.2}\"/>\n",
+                rx + 3.0,
+                dim_x + 4.0
+            ));
+            out.push_str(&format!(
+                "    <line class=\"ext\" x1=\"{:.2}\" y1=\"{by:.2}\" x2=\"{:.2}\" y2=\"{by:.2}\"/>\n",
+                rx + 3.0,
+                dim_x + 4.0
+            ));
             out.push_str(&format!(
                 "    <line class=\"dim\" x1=\"{dim_x:.2}\" y1=\"{ty:.2}\" x2=\"{dim_x:.2}\" y2=\"{by:.2}\"/>\n"
             ));
             out.push_str(&format!(
                 "    <text class=\"dimtext\" x=\"{:.2}\" y=\"{:.2}\">{:.2} mm</text>\n",
-                dim_x + 4.0,
+                dim_x + 5.0,
                 0.5 * (ty + by) + 3.0,
                 proj.height
             ));
@@ -500,65 +878,91 @@ pub fn export_drawing_svg(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
         out.push_str("  </g>\n");
     }
 
-    // Engineering title block
-    let tb_y = margin + (rows as f64) * cell_h;
+    // ISO A4 Engineering Title Block
+    let tb_y = margin + inner_h;
     let dx = metrics.bbox_max[0] - metrics.bbox_min[0];
     let dy = metrics.bbox_max[1] - metrics.bbox_min[1];
     let dz = metrics.bbox_max[2] - metrics.bbox_min[2];
+    let split_x1 = margin + inner_w * 0.45;
+    let split_x2 = margin + inner_w * 0.78;
+    let mid_tb_y = tb_y + title_h * 0.5;
+
+    out.push_str("  <g data-titleblock=\"ISO-A4\">\n");
     out.push_str(&format!(
-        "  <rect class=\"border\" x=\"{margin:.1}\" y=\"{tb_y:.1}\" width=\"{:.1}\" height=\"{title_h:.1}\"/>\n",
-        svg_w - 2.0 * margin
+        "    <rect class=\"border\" x=\"{margin:.1}\" y=\"{tb_y:.1}\" width=\"{inner_w:.1}\" height=\"{title_h:.1}\"/>\n"
     ));
     out.push_str(&format!(
-        "  <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">TITLE: {} | SCALE: {:.3}:1 | UNITS: mm</text>\n",
-        margin + 10.0,
-        tb_y + 20.0,
-        escape_xml(&options.title),
-        scale
+        "    <line class=\"border\" x1=\"{split_x1:.1}\" y1=\"{tb_y:.1}\" x2=\"{split_x1:.1}\" y2=\"{:.1}\"/>\n",
+        tb_y + title_h
     ));
     out.push_str(&format!(
-        "  <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">ENVELOPE: {:.2} x {:.2} x {:.2} mm | VOLUME: {:.2} mm^3 | AREA: {:.2} mm^2</text>\n",
+        "    <line class=\"border\" x1=\"{split_x2:.1}\" y1=\"{tb_y:.1}\" x2=\"{split_x2:.1}\" y2=\"{:.1}\"/>\n",
+        tb_y + title_h
+    ));
+    out.push_str(&format!(
+        "    <line class=\"border\" x1=\"{margin:.1}\" y1=\"{mid_tb_y:.1}\" x2=\"{:.1}\" y2=\"{mid_tb_y:.1}\"/>\n",
+        margin + inner_w
+    ));
+    out.push_str(&format!(
+        "    <text class=\"titlebold\" x=\"{:.1}\" y=\"{:.1}\">TITLE: {}</text>\n",
         margin + 10.0,
-        tb_y + 40.0,
+        tb_y + 21.0,
+        escape_xml(&options.title)
+    ));
+    out.push_str(&format!(
+        "    <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">ENVELOPE: {:.2} x {:.2} x {:.2} mm</text>\n",
+        margin + 10.0,
+        mid_tb_y + 21.0,
         dx,
         dy,
-        dz,
+        dz
+    ));
+    out.push_str(&format!(
+        "    <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">VOLUME: {:.2} mm^3 | AREA: {:.2} mm^2</text>\n",
+        split_x1 + 10.0,
+        tb_y + 21.0,
         metrics.volume,
         metrics.surface_area
     ));
+    out.push_str(&format!(
+        "    <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">SCALE: {:.3}:1 | UNITS: mm | HLR: EXACT</text>\n",
+        split_x1 + 10.0,
+        mid_tb_y + 21.0,
+        scale
+    ));
+    out.push_str(&format!(
+        "    <text class=\"titlebold\" x=\"{:.1}\" y=\"{:.1}\">SHEET: ISO A4 (297x210)</text>\n",
+        split_x2 + 10.0,
+        tb_y + 21.0
+    ));
+    out.push_str(&format!(
+        "    <text class=\"label\" x=\"{:.1}\" y=\"{:.1}\">FREECAD-RS | 1/1</text>\n",
+        split_x2 + 10.0,
+        mid_tb_y + 21.0
+    ));
+    out.push_str("  </g>\n");
     out.push_str("</svg>\n");
     Ok(out)
 }
 
-/// Export multi-view 2D orthographic/isometric technical drawing as AutoCAD DXF R12 (`AC1009`).
+/// Export multi-view 2D orthographic/isometric technical drawing as AutoCAD DXF R12 (`AC1009`)
+/// with `VISIBLE` (CONTINUOUS), `HIDDEN` (DASHED), `DIMENSIONS`, `BORDER`, and `TITLE` layers
+/// plus an ISO A4 title block.
 pub fn export_drawing_dxf(mesh: &TriangleMesh, options: &DrawingOptions) -> CadResult<String> {
-    if options.views.is_empty() {
-        return Err(CadError::InvalidParameter {
-            name: "views".to_string(),
-            reason: "at least one projection view is required".to_string(),
-        });
-    }
-    let mut projections = Vec::with_capacity(options.views.len());
-    for &view in &options.views {
-        projections.push(project_mesh_view(
-            mesh,
-            view,
-            options.crease_angle_deg,
-            options.include_hidden_lines,
-        )?);
-    }
+    let projections = project_mesh_views(mesh, options)?;
+    let metrics = analyze_mesh(mesh);
 
     let max_w = projections.iter().map(|p| p.width).fold(10.0_f64, f64::max);
     let max_h = projections
         .iter()
         .map(|p| p.height)
         .fold(10.0_f64, f64::max);
-    let pad = max_w.max(max_h) * 0.4 + 10.0;
+    let pad = max_w.max(max_h) * 0.45 + 12.0;
     let step_x = max_w + pad;
     let step_y = max_h + pad;
     let cols = if projections.len() == 1 { 1 } else { 2 };
+    let rows = projections.len().div_ceil(cols);
 
-    // Collect laid-out entities first so we can write accurate $EXTMIN / $EXTMAX in HEADER
     struct DxfLine {
         layer: &'static str,
         x1: f64,
@@ -579,74 +983,144 @@ pub fn export_drawing_dxf(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
     let mut ext_min = [f64::INFINITY; 2];
     let mut ext_max = [f64::NEG_INFINITY; 2];
 
-    let mut update_ext = |x: f64, y: f64| {
-        ext_min[0] = ext_min[0].min(x);
-        ext_min[1] = ext_min[1].min(y);
-        ext_max[0] = ext_max[0].max(x);
-        ext_max[1] = ext_max[1].max(y);
+    let mut push_line = |layer: &'static str, x1: f64, y1: f64, x2: f64, y2: f64| {
+        ext_min[0] = ext_min[0].min(x1).min(x2);
+        ext_min[1] = ext_min[1].min(y1).min(y2);
+        ext_max[0] = ext_max[0].max(x1).max(x2);
+        ext_max[1] = ext_max[1].max(y1).max(y2);
+        lines.push(DxfLine {
+            layer,
+            x1,
+            y1,
+            x2,
+            y2,
+        });
     };
 
-    let text_h = (max_w.max(max_h) * 0.06).clamp(1.5, 10.0);
+    let text_h = (max_w.max(max_h) * 0.055).clamp(1.5, 10.0);
 
     for (idx, proj) in projections.iter().enumerate() {
         let col = idx % cols;
         let row = idx / cols;
-        let ox = (col as f64) * step_x - proj.bbox_min.0;
-        let oy = -((row as f64) * step_y) - proj.bbox_min.1;
+        let vx0 = (col as f64) * step_x;
+        let vy0 = -((row as f64) * step_y);
+        let ox = vx0 - proj.bbox_min.0;
+        let oy = vy0 - proj.bbox_min.1;
 
         for e in &proj.edges {
-            let x1 = e.start.0 + ox;
-            let y1 = e.start.1 + oy;
-            let x2 = e.end.0 + ox;
-            let y2 = e.end.1 + oy;
-            update_ext(x1, y1);
-            update_ext(x2, y2);
-            lines.push(DxfLine {
-                layer: if e.visible { "VISIBLE" } else { "HIDDEN" },
-                x1,
-                y1,
-                x2,
-                y2,
-            });
+            push_line(
+                if e.visible { "VISIBLE" } else { "HIDDEN" },
+                e.start.0 + ox,
+                e.start.1 + oy,
+                e.end.0 + ox,
+                e.end.1 + oy,
+            );
         }
 
         texts.push(DxfText {
             layer: "TITLE",
-            x: (col as f64) * step_x,
-            y: -((row as f64) * step_y) + proj.height + text_h * 1.4,
+            x: vx0,
+            y: vy0 + proj.height + text_h * 1.3,
             height: text_h,
             text: proj.label.clone(),
         });
 
         if options.include_dimensions {
-            let dim_y = -((row as f64) * step_y) - text_h * 1.8;
-            let x0 = (col as f64) * step_x;
-            let x1 = x0 + proj.width;
-            update_ext(x0, dim_y);
-            update_ext(x1, dim_y);
-            lines.push(DxfLine {
-                layer: "DIMENSIONS",
-                x1: x0,
-                y1: dim_y,
-                x2: x1,
-                y2: dim_y,
-            });
+            // Horizontal overall width dimension
+            let dim_y = vy0 - text_h * 1.8;
+            let vx1 = vx0 + proj.width;
+            push_line(
+                "DIMENSIONS",
+                vx0,
+                vy0 - text_h * 0.3,
+                vx0,
+                dim_y - text_h * 0.4,
+            );
+            push_line(
+                "DIMENSIONS",
+                vx1,
+                vy0 - text_h * 0.3,
+                vx1,
+                dim_y - text_h * 0.4,
+            );
+            push_line("DIMENSIONS", vx0, dim_y, vx1, dim_y);
             texts.push(DxfText {
                 layer: "DIMENSIONS",
-                x: x0 + proj.width * 0.35,
+                x: vx0 + proj.width * 0.35,
                 y: dim_y - text_h * 1.2,
                 height: text_h * 0.85,
                 text: format!("{:.2} mm", proj.width),
             });
+
+            // Vertical overall height dimension
+            let dim_x = vx1 + text_h * 1.8;
+            let vy1 = vy0 + proj.height;
+            push_line(
+                "DIMENSIONS",
+                vx1 + text_h * 0.3,
+                vy0,
+                dim_x + text_h * 0.4,
+                vy0,
+            );
+            push_line(
+                "DIMENSIONS",
+                vx1 + text_h * 0.3,
+                vy1,
+                dim_x + text_h * 0.4,
+                vy1,
+            );
+            push_line("DIMENSIONS", dim_x, vy0, dim_x, vy1);
+            texts.push(DxfText {
+                layer: "DIMENSIONS",
+                x: dim_x + text_h * 0.5,
+                y: vy0 + proj.height * 0.45,
+                height: text_h * 0.85,
+                text: format!("{:.2} mm", proj.height),
+            });
         }
     }
+
+    // ISO A4 Drawing Frame & Title Block
+    let frame_x0 = -pad * 0.35;
+    let frame_x1 = (cols as f64) * step_x + pad * 0.1;
+    let frame_y_top = max_h + text_h * 3.5;
+    let tb_h = text_h * 4.5;
+    let tb_y_top = -(((rows.saturating_sub(1)) as f64) * step_y) - text_h * 4.0;
+    let tb_y_bot = tb_y_top - tb_h;
+
+    push_line("BORDER", frame_x0, tb_y_bot, frame_x1, tb_y_bot);
+    push_line("BORDER", frame_x1, tb_y_bot, frame_x1, frame_y_top);
+    push_line("BORDER", frame_x1, frame_y_top, frame_x0, frame_y_top);
+    push_line("BORDER", frame_x0, frame_y_top, frame_x0, tb_y_bot);
+    push_line("BORDER", frame_x0, tb_y_top, frame_x1, tb_y_top);
+
+    let dx = metrics.bbox_max[0] - metrics.bbox_min[0];
+    let dy = metrics.bbox_max[1] - metrics.bbox_min[1];
+    let dz = metrics.bbox_max[2] - metrics.bbox_min[2];
+    texts.push(DxfText {
+        layer: "TITLE",
+        x: frame_x0 + text_h,
+        y: tb_y_top - text_h * 1.6,
+        height: text_h,
+        text: format!("TITLE: {} | SHEET: ISO A4 (297x210 mm)", options.title),
+    });
+    texts.push(DxfText {
+        layer: "TITLE",
+        x: frame_x0 + text_h,
+        y: tb_y_bot + text_h * 0.8,
+        height: text_h * 0.85,
+        text: format!(
+            "ENVELOPE: {:.2}x{:.2}x{:.2} mm | VOL: {:.2} mm^3 | AREA: {:.2} mm^2 | UNITS: mm",
+            dx, dy, dz, metrics.volume, metrics.surface_area
+        ),
+    });
 
     if !ext_min[0].is_finite() {
         ext_min = [0.0, 0.0];
         ext_max = [0.0, 0.0];
     }
 
-    let mut out = String::with_capacity(lines.len() * 96 + 1024);
+    let mut out = String::with_capacity(lines.len() * 96 + 1536);
     // HEADER
     out.push_str("0\nSECTION\n2\nHEADER\n");
     out.push_str("9\n$ACADVER\n1\nAC1009\n");
@@ -661,14 +1135,21 @@ pub fn export_drawing_dxf(mesh: &TriangleMesh, options: &DrawingOptions) -> CadR
     ));
     out.push_str("0\nENDSEC\n");
 
-    // TABLES (LAYER definitions)
+    // TABLES (LTYPE + LAYER definitions)
     out.push_str("0\nSECTION\n2\nTABLES\n");
-    out.push_str("0\nTABLE\n2\nLAYER\n70\n4\n");
+    out.push_str("0\nTABLE\n2\nLTYPE\n70\n2\n");
+    out.push_str("0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n");
+    out.push_str(
+        "0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed hidden line\n72\n65\n73\n2\n40\n4.5\n49\n3.0\n49\n-1.5\n",
+    );
+    out.push_str("0\nENDTAB\n");
+    out.push_str("0\nTABLE\n2\nLAYER\n70\n5\n");
     for (name, color, ltype) in [
         ("VISIBLE", 7, "CONTINUOUS"),
         ("HIDDEN", 8, "DASHED"),
         ("DIMENSIONS", 5, "CONTINUOUS"),
         ("TITLE", 7, "CONTINUOUS"),
+        ("BORDER", 7, "CONTINUOUS"),
     ] {
         out.push_str(&format!(
             "0\nLAYER\n2\n{name}\n70\n0\n62\n{color}\n6\n{ltype}\n"
@@ -706,6 +1187,8 @@ pub fn validate_svg_drawing(svg: &str) -> CadResult<SvgValidationReport> {
     let hidden_lines = svg.matches("class=\"hidden\"").count();
     let dimension_lines = svg.matches("class=\"dim\"").count();
     let text_elements = svg.matches("<text ").count();
+    let has_iso_a4_title_block =
+        svg.contains("data-titleblock=\"ISO-A4\"") && svg.contains("ISO A4");
 
     let mut views_found = Vec::new();
     let mut rest = svg;
@@ -729,6 +1212,7 @@ pub fn validate_svg_drawing(svg: &str) -> CadResult<SvgValidationReport> {
         dimension_lines,
         text_elements,
         views_found,
+        has_iso_a4_title_block,
     })
 }
 
@@ -747,7 +1231,9 @@ pub fn validate_dxf_r12(dxf: &str) -> CadResult<DxfValidationReport> {
     let mut line_count = 0usize;
     let mut visible_line_count = 0usize;
     let mut hidden_line_count = 0usize;
+    let mut dimension_line_count = 0usize;
     let mut text_count = 0usize;
+    let mut has_iso_a4_title_block = false;
     let mut bbox_min = [f64::INFINITY; 2];
     let mut bbox_max = [f64::NEG_INFINITY; 2];
     let mut saw_eof = false;
@@ -796,6 +1282,11 @@ pub fn validate_dxf_r12(dxf: &str) -> CadResult<DxfValidationReport> {
                     _ => {}
                 }
             }
+            1 if in_entity == "TEXT" => {
+                if val.contains("ISO A4") {
+                    has_iso_a4_title_block = true;
+                }
+            }
             2 => {
                 if in_section && current_section.is_empty() {
                     current_section = val.to_string();
@@ -807,13 +1298,12 @@ pub fn validate_dxf_r12(dxf: &str) -> CadResult<DxfValidationReport> {
             9 if val == "$ACADVER" => {
                 expect_acadver = true;
             }
-            8 if in_entity == "LINE" => {
-                if val == "VISIBLE" {
-                    visible_line_count += 1;
-                } else if val == "HIDDEN" {
-                    hidden_line_count += 1;
-                }
-            }
+            8 if in_entity == "LINE" => match val {
+                "VISIBLE" => visible_line_count += 1,
+                "HIDDEN" => hidden_line_count += 1,
+                "DIMENSIONS" => dimension_line_count += 1,
+                _ => {}
+            },
             10 | 11 if in_entity == "LINE" => {
                 if let Ok(x) = val.parse::<f64>() {
                     if x.is_finite() {
@@ -855,7 +1345,9 @@ pub fn validate_dxf_r12(dxf: &str) -> CadResult<DxfValidationReport> {
         line_count,
         visible_line_count,
         hidden_line_count,
+        dimension_line_count,
         text_count,
+        has_iso_a4_title_block,
         bbox_min,
         bbox_max,
     })

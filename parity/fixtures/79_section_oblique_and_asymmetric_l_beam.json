@@ -1,0 +1,29 @@
+{
+  "kind": "structural_section",
+  "plane": { "type": "xy", "z": 25.0 },
+  "expected_area": 384.0,
+  "expected_centroid": [8.625, 13.625],
+  "expected_ixy": -22950.0,
+  "check_mohr_invariants": true,
+  "check_oblique_45_box": true,
+  "rel_tol_pct": 0.05,
+  "document": {
+    "name": "asymmetric_l_beam",
+    "features": [
+      {
+        "id": "lbeam",
+        "op": "pad",
+        "profile": [
+          [0.0, 0.0],
+          [30.0, 0.0],
+          [30.0, 6.0],
+          [6.0, 6.0],
+          [6.0, 40.0],
+          [0.0, 40.0]
+        ],
+        "height": 50.0
+      }
+    ],
+    "output": "lbeam"
+  }
+}
