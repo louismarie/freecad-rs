@@ -1,0 +1,60 @@
+{
+  "kind": "e2e_bracket_cad_cae_cam",
+  "document": {
+    "name": "parametric_cnc_bracket",
+    "spreadsheets": [
+      {
+        "name": "Design",
+        "cells": {
+          "B1": { "value": "120 mm", "alias": "len" },
+          "B2": { "value": "50 mm", "alias": "wid" },
+          "B3": { "value": "10 mm", "alias": "thk" },
+          "B4": { "value": "5 mm", "alias": "bolt_d" }
+        }
+      }
+    ],
+    "features": [
+      { "id": "body", "op": "box", "sx": "Design.len", "sy": "Design.wid", "sz": "Design.thk" },
+      {
+        "id": "hole_l",
+        "op": "hole",
+        "input": "body",
+        "origin": [15.0, 25.0, 10.0],
+        "direction": [0.0, 0.0, -1.0],
+        "diameter": "Design.bolt_d",
+        "segments": 24
+      },
+      {
+        "id": "hole_r",
+        "op": "hole",
+        "input": "hole_l",
+        "origin": [105.0, 25.0, 10.0],
+        "direction": [0.0, 0.0, -1.0],
+        "diameter": "Design.bolt_d",
+        "segments": 24
+      },
+      {
+        "id": "slot_box",
+        "op": "box",
+        "sx": 40.0,
+        "sy": 20.0,
+        "sz": 14.0
+      },
+      {
+        "id": "slot_t",
+        "op": "translate",
+        "input": "slot_box",
+        "dx": 40.0,
+        "dy": 15.0,
+        "dz": -2.0
+      },
+      {
+        "id": "bracket",
+        "op": "boolean_cut",
+        "base": "hole_r",
+        "tool": "slot_t"
+      }
+    ],
+    "output": "bracket"
+  }
+}

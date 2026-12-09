@@ -1,0 +1,26 @@
+{
+  "kind": "beam_stress",
+  "plane": { "type": "xy", "z": 100.0 },
+  "material": "Al_6061_T6",
+  "load_spec": {
+    "support": "cantilever_tip_load",
+    "load_value": 1000.0,
+    "axial_load_n": 0.0,
+    "bending_axis": "x",
+    "required_safety_factor": 1.5
+  },
+  "expected_m_max": 200000.0,
+  "expected_sigma_bending": 37.5,
+  "expected_sigma_max": 37.5,
+  "expected_delta_max": 0.36284470246734397,
+  "expected_sf_yield": 7.36,
+  "expected_passes_yield": true,
+  "rel_tol_pct": 0.01,
+  "document": {
+    "name": "cantilever_rect_al6061",
+    "features": [
+      { "id": "beam", "op": "box", "sx": 20.0, "sy": 40.0, "sz": 200.0 }
+    ],
+    "output": "beam"
+  }
+}

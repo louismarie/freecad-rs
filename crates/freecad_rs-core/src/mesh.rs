@@ -1070,3 +1070,808 @@ pub fn repair_mesh(mesh: &TriangleMesh, weld_tol: f64) -> (TriangleMesh, MeshRep
     };
     (repaired, report)
 }
+
+/// Maximum permitted Loop subdivision iterations (memory/DoS guard).
+pub const MAX_SUBDIV_ITERATIONS: usize = 6;
+/// Maximum permitted triangle count after Loop subdivision (memory/DoS guard).
+pub const MAX_SUBDIV_TRIANGLES: usize = 500_000;
+
+/// Summary report returned by `subdivide_loop`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SubdivisionReport {
+    pub iterations: usize,
+    pub before_vertices: usize,
+    pub before_triangles: usize,
+    pub after_vertices: usize,
+    pub after_triangles: usize,
+    pub before_volume: f64,
+    pub after_volume: f64,
+    pub volume_rel_change: f64,
+    pub bbox_max_err: f64,
+    pub watertight: bool,
+    pub euler_characteristic: i64,
+}
+
+/// Summary report returned by QEM or vertex-clustering mesh decimation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DecimationReport {
+    pub method: String,
+    pub before_vertices: usize,
+    pub before_triangles: usize,
+    pub after_vertices: usize,
+    pub after_triangles: usize,
+    pub reduction_ratio: f64,
+    pub before_volume: f64,
+    pub after_volume: f64,
+    pub volume_abs_err: f64,
+    pub volume_rel_err: f64,
+    pub bbox_max_err: f64,
+    pub watertight: bool,
+    pub euler_characteristic: i64,
+}
+
+fn max_bbox_err(a_min: [f64; 3], a_max: [f64; 3], b_min: [f64; 3], b_max: [f64; 3]) -> f64 {
+    let mut err = 0.0_f64;
+    for i in 0..3 {
+        err = err.max((a_min[i] - b_min[i]).abs());
+        err = err.max((a_max[i] - b_max[i]).abs());
+    }
+    err
+}
+
+/// Charles Loop (1987) C^2 triangle mesh subdivision.
+/// Strictly preserves watertight manifold topology (`F' = 4*F`, `V' = V + E`, invariant Euler
+/// characteristic `V - E + F`) and deterministic output ordering.
+pub fn subdivide_loop(
+    mesh: &TriangleMesh,
+    iterations: usize,
+) -> CadResult<(TriangleMesh, SubdivisionReport)> {
+    if iterations > MAX_SUBDIV_ITERATIONS {
+        return Err(CadError::InvalidParameter {
+            name: "iterations".to_string(),
+            reason: format!(
+                "subdivision iterations ({iterations}) exceeds MAX_SUBDIV_ITERATIONS ({MAX_SUBDIV_ITERATIONS})"
+            ),
+        });
+    }
+
+    let mut cur = weld_vertices(mesh, 1e-9);
+    if cur.vertices.is_empty() || cur.triangles.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot subdivide an empty mesh".to_string(),
+        ));
+    }
+
+    let before_metrics = analyze_mesh(&cur);
+    let projected_tris = cur
+        .triangles
+        .len()
+        .saturating_mul(4usize.saturating_pow(iterations as u32));
+    if projected_tris > MAX_SUBDIV_TRIANGLES {
+        return Err(CadError::InvalidParameter {
+            name: "iterations".to_string(),
+            reason: format!(
+                "subdivision would produce {projected_tris} triangles, exceeding MAX_SUBDIV_TRIANGLES ({MAX_SUBDIV_TRIANGLES})"
+            ),
+        });
+    }
+
+    for _ in 0..iterations {
+        let n_verts = cur.vertices.len();
+        let mut edge_opps: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        let mut vert_neighbors: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_verts];
+
+        for &[i0, i1, i2] in &cur.triangles {
+            for (u, v, opp) in [(i0, i1, i2), (i1, i2, i0), (i2, i0, i1)] {
+                let key = (u.min(v), u.max(v));
+                edge_opps.entry(key).or_default().push(opp);
+                if let Some(s) = vert_neighbors.get_mut(u) {
+                    s.insert(v);
+                }
+                if let Some(s) = vert_neighbors.get_mut(v) {
+                    s.insert(u);
+                }
+            }
+        }
+
+        let mut boundary_neighbors: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_verts];
+        for (&(u, v), opps) in &edge_opps {
+            if opps.len() == 1 {
+                if let Some(s) = boundary_neighbors.get_mut(u) {
+                    s.insert(v);
+                }
+                if let Some(s) = boundary_neighbors.get_mut(v) {
+                    s.insert(u);
+                }
+            }
+        }
+
+        // 1. Update even (original) vertices using Loop weights
+        let mut next_verts: Vec<Vec3> = Vec::with_capacity(n_verts + edge_opps.len());
+        for (i, &v) in cur.vertices.iter().enumerate() {
+            let b_nbs = boundary_neighbors.get(i);
+            let is_boundary = b_nbs.map(|s| s.len() >= 2).unwrap_or(false);
+            if is_boundary {
+                let mut iter = b_nbs.into_iter().flat_map(|s| s.iter().copied());
+                let b0 = iter
+                    .next()
+                    .and_then(|idx| cur.vertices.get(idx).copied())
+                    .unwrap_or(v);
+                let b1 = iter
+                    .next()
+                    .and_then(|idx| cur.vertices.get(idx).copied())
+                    .unwrap_or(v);
+                next_verts.push(v.scale(0.75).add(b0.add(b1).scale(0.125)));
+            } else {
+                let nbs = vert_neighbors.get(i);
+                let valence = nbs.map(|s| s.len()).unwrap_or(0);
+                if valence == 0 {
+                    next_verts.push(v);
+                } else {
+                    let nf = valence as f64;
+                    let beta = if valence == 3 {
+                        3.0 / 16.0
+                    } else {
+                        let c = 3.0 / 8.0 + 0.25 * (2.0 * std::f64::consts::PI / nf).cos();
+                        (5.0 / 8.0 - c * c) / nf
+                    };
+                    let mut sum = Vec3::ZERO;
+                    if let Some(set) = nbs {
+                        for &nb_idx in set {
+                            if let Some(&nb_v) = cur.vertices.get(nb_idx) {
+                                sum = sum.add(nb_v);
+                            }
+                        }
+                    }
+                    next_verts.push(v.scale(1.0 - nf * beta).add(sum.scale(beta)));
+                }
+            }
+        }
+
+        // 2. Create odd (edge midpoint) vertices in deterministic sorted edge order
+        let mut edge_mid_idx: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for (&(u, v), opps) in &edge_opps {
+            let vu = cur.vertices.get(u).copied().unwrap_or(Vec3::ZERO);
+            let vv = cur.vertices.get(v).copied().unwrap_or(Vec3::ZERO);
+            let pos = if opps.len() == 2 {
+                let o0 = opps
+                    .first()
+                    .and_then(|&idx| cur.vertices.get(idx).copied())
+                    .unwrap_or(vu);
+                let o1 = opps
+                    .get(1)
+                    .and_then(|&idx| cur.vertices.get(idx).copied())
+                    .unwrap_or(vv);
+                vu.add(vv).scale(3.0 / 8.0).add(o0.add(o1).scale(1.0 / 8.0))
+            } else {
+                vu.add(vv).scale(0.5)
+            };
+            let mid_idx = next_verts.len();
+            next_verts.push(pos);
+            edge_mid_idx.insert((u, v), mid_idx);
+        }
+
+        // 3. Split each triangle into 4 consistently wound sub-triangles
+        let mut next_tris: Vec<[usize; 3]> = Vec::with_capacity(cur.triangles.len() * 4);
+        for &[i0, i1, i2] in &cur.triangles {
+            let m01 = edge_mid_idx
+                .get(&(i0.min(i1), i0.max(i1)))
+                .copied()
+                .unwrap_or(i0);
+            let m12 = edge_mid_idx
+                .get(&(i1.min(i2), i1.max(i2)))
+                .copied()
+                .unwrap_or(i1);
+            let m20 = edge_mid_idx
+                .get(&(i2.min(i0), i2.max(i0)))
+                .copied()
+                .unwrap_or(i2);
+            next_tris.push([i0, m01, m20]);
+            next_tris.push([m01, i1, m12]);
+            next_tris.push([m20, m12, i2]);
+            next_tris.push([m01, m12, m20]);
+        }
+
+        cur = TriangleMesh {
+            vertices: next_verts,
+            triangles: next_tris,
+        };
+    }
+
+    let after_metrics = analyze_mesh(&cur);
+    let vol_rel = if before_metrics.volume.abs() > 1e-12 {
+        (after_metrics.volume - before_metrics.volume).abs() / before_metrics.volume.abs()
+    } else {
+        0.0
+    };
+    let bbox_err = max_bbox_err(
+        before_metrics.bbox_min,
+        before_metrics.bbox_max,
+        after_metrics.bbox_min,
+        after_metrics.bbox_max,
+    );
+
+    let report = SubdivisionReport {
+        iterations,
+        before_vertices: before_metrics.vertex_count,
+        before_triangles: before_metrics.triangle_count,
+        after_vertices: after_metrics.vertex_count,
+        after_triangles: after_metrics.triangle_count,
+        before_volume: before_metrics.volume,
+        after_volume: after_metrics.volume,
+        volume_rel_change: vol_rel,
+        bbox_max_err: bbox_err,
+        watertight: after_metrics.watertight,
+        euler_characteristic: after_metrics.euler_characteristic,
+    };
+
+    Ok((cur, report))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Quadric {
+    // Symmetric 4x4 matrix upper triangle:
+    // [a00 a01 a02 a03; _ a11 a12 a13; _ _ a22 a23; _ _ _ a33]
+    q: [f64; 10],
+}
+
+impl Quadric {
+    fn from_plane(a: f64, b: f64, c: f64, d: f64) -> Self {
+        Self {
+            q: [
+                a * a,
+                a * b,
+                a * c,
+                a * d,
+                b * b,
+                b * c,
+                b * d,
+                c * c,
+                c * d,
+                d * d,
+            ],
+        }
+    }
+
+    fn add_assign(&mut self, other: Self) {
+        for i in 0..10 {
+            self.q[i] += other.q[i];
+        }
+    }
+
+    fn sum(self, other: Self) -> Self {
+        let mut out = self;
+        out.add_assign(other);
+        out
+    }
+
+    fn eval(self, v: Vec3) -> f64 {
+        let [q00, q01, q02, q03, q11, q12, q13, q22, q23, q33] = self.q;
+        let (x, y, z) = (v.0, v.1, v.2);
+        let val = q00 * x * x
+            + 2.0 * q01 * x * y
+            + 2.0 * q02 * x * z
+            + 2.0 * q03 * x
+            + q11 * y * y
+            + 2.0 * q12 * y * z
+            + 2.0 * q13 * y
+            + q22 * z * z
+            + 2.0 * q23 * z
+            + q33;
+        if val.is_finite() {
+            val.max(0.0)
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// Solve optimal collapse position minimizing `v^T Q v`, falling back to best of
+    /// `{vu, vv, midpoint}` when the 3x3 upper block is near-singular or extrapolates too far.
+    fn optimal_position(self, vu: Vec3, vv: Vec3) -> (Vec3, f64) {
+        let mid = vu.add(vv).scale(0.5);
+        let edge_len = vv.sub(vu).norm().max(1e-6);
+
+        let [a00, a01, a02, b0, a11, a12, b1, a22, b2, _] = self.q;
+        let det = a00 * (a11 * a22 - a12 * a12) - a01 * (a01 * a22 - a12 * a02)
+            + a02 * (a01 * a12 - a11 * a02);
+
+        if det.is_finite() && det.abs() > 1e-10 {
+            let rhs = [-b0, -b1, -b2];
+            let dx = rhs[0] * (a11 * a22 - a12 * a12) - a01 * (rhs[1] * a22 - a12 * rhs[2])
+                + a02 * (rhs[1] * a12 - a11 * rhs[2]);
+            let dy = a00 * (rhs[1] * a22 - a12 * rhs[2]) - rhs[0] * (a01 * a22 - a12 * a02)
+                + a02 * (a01 * rhs[2] - rhs[1] * a02);
+            let dz = a00 * (a11 * rhs[2] - rhs[1] * a12) - a01 * (a01 * rhs[2] - rhs[1] * a02)
+                + rhs[0] * (a01 * a12 - a11 * a02);
+            let cand = Vec3(dx / det, dy / det, dz / det);
+            if cand.is_finite() && cand.sub(mid).norm() <= 1.5 * edge_len {
+                let err = self.eval(cand);
+                if err.is_finite() {
+                    return (cand, err);
+                }
+            }
+        }
+
+        let mut best_pos = mid;
+        let mut best_err = self.eval(mid);
+        for cand in [vu, vv] {
+            let e = self.eval(cand);
+            if e < best_err {
+                best_err = e;
+                best_pos = cand;
+            }
+        }
+        (best_pos, best_err)
+    }
+}
+
+#[inline]
+fn f64_nonneg_key(v: f64) -> u64 {
+    let clean = if !v.is_finite() || v < 0.0 { 0.0 } else { v };
+    if clean == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        clean.to_bits()
+    }
+}
+
+/// Garland-Heckbert Quadric Error Metrics (QEM) topology-preserving edge-collapse decimation.
+/// Reduces triangle count toward `target_ratio` (`0.0 < target_ratio <= 1.0`) while enforcing the
+/// topological link condition and normal-flip rejection to preserve closed manifold watertightness.
+pub fn decimate_mesh_qem(
+    mesh: &TriangleMesh,
+    target_ratio: f64,
+) -> CadResult<(TriangleMesh, DecimationReport)> {
+    if !target_ratio.is_finite() || target_ratio <= 0.0 || target_ratio > 1.0 {
+        return Err(CadError::InvalidParameter {
+            name: "target_ratio".to_string(),
+            reason: "must be finite and in (0.0, 1.0]".to_string(),
+        });
+    }
+    let clean = weld_vertices(mesh, 1e-9);
+    if clean.vertices.is_empty() || clean.triangles.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot decimate an empty mesh".to_string(),
+        ));
+    }
+    let target_tris = ((clean.triangles.len() as f64) * target_ratio)
+        .round()
+        .max(4.0) as usize;
+    decimate_mesh_qem_target(&clean, target_tris)
+}
+
+/// Garland-Heckbert QEM edge-collapse decimation targeting an explicit triangle count
+/// (`target_triangles >= 4`).
+pub fn decimate_mesh_qem_target(
+    mesh: &TriangleMesh,
+    target_triangles: usize,
+) -> CadResult<(TriangleMesh, DecimationReport)> {
+    if target_triangles < 4 {
+        return Err(CadError::InvalidParameter {
+            name: "target_triangles".to_string(),
+            reason: "target_triangles must be >= 4 for a closed 3D mesh".to_string(),
+        });
+    }
+    let clean = weld_vertices(mesh, 1e-9);
+    if clean.vertices.is_empty() || clean.triangles.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot decimate an empty mesh".to_string(),
+        ));
+    }
+    let before_metrics = analyze_mesh(&clean);
+
+    let n_verts = clean.vertices.len();
+    let n_tris = clean.triangles.len();
+    let mut verts = clean.vertices;
+    let mut tris = clean.triangles;
+    let mut vert_alive = vec![true; n_verts];
+    let mut tri_alive = vec![true; n_tris];
+    let mut vert_tris: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n_verts];
+    let mut quadrics = vec![Quadric::default(); n_verts];
+
+    // Accumulate per-vertex plane quadrics
+    for (t_idx, &[i0, i1, i2]) in tris.iter().enumerate() {
+        for v_idx in [i0, i1, i2] {
+            if let Some(set) = vert_tris.get_mut(v_idx) {
+                set.insert(t_idx);
+            }
+        }
+        if let (Some(&a), Some(&b), Some(&c)) = (verts.get(i0), verts.get(i1), verts.get(i2)) {
+            if let Some(n) = b.sub(a).cross(c.sub(a)).normalized() {
+                let d = -n.dot(a);
+                let qf = Quadric::from_plane(n.0, n.1, n.2, d);
+                for v_idx in [i0, i1, i2] {
+                    if let Some(qv) = quadrics.get_mut(v_idx) {
+                        qv.add_assign(qf);
+                    }
+                }
+            }
+        }
+    }
+
+    // Seed deterministic priority queue with all unique edges
+    let mut initial_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for &[i0, i1, i2] in &tris {
+        for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+            if u != v {
+                initial_edges.insert((u.min(v), u.max(v)));
+            }
+        }
+    }
+
+    let mut queue: BTreeSet<(u64, usize, usize)> = BTreeSet::new();
+    for (u, v) in initial_edges {
+        if let (Some(&vu), Some(&vv), Some(&qu), Some(&qv)) =
+            (verts.get(u), verts.get(v), quadrics.get(u), quadrics.get(v))
+        {
+            let (_, err) = qu.sum(qv).optimal_position(vu, vv);
+            queue.insert((f64_nonneg_key(err), u, v));
+        }
+    }
+
+    let mut live_tris = n_tris;
+
+    while live_tris > target_triangles {
+        let Some(&(cost_bits, u, v)) = queue.iter().next() else {
+            break;
+        };
+        queue.remove(&(cost_bits, u, v));
+
+        if u == v
+            || !vert_alive.get(u).copied().unwrap_or(false)
+            || !vert_alive.get(v).copied().unwrap_or(false)
+        {
+            continue;
+        }
+
+        // Collect live incident triangles for u and v and shared triangles containing both (u, v)
+        let Some(u_set) = vert_tris.get(u) else {
+            continue;
+        };
+        let Some(v_set) = vert_tris.get(v) else {
+            continue;
+        };
+
+        let mut shared_tris: Vec<usize> = Vec::new();
+        for &t_idx in u_set {
+            if tri_alive.get(t_idx).copied().unwrap_or(false) && v_set.contains(&t_idx) {
+                shared_tris.push(t_idx);
+            }
+        }
+        // Only collapse manifold interior edges (2 shared tris) or clean boundary edges (1 shared tri)
+        if shared_tris.is_empty() || shared_tris.len() > 2 {
+            continue;
+        }
+        if live_tris.saturating_sub(shared_tris.len()) < 4 {
+            break;
+        }
+
+        // Topological link condition: |N(u) ∩ N(v)| must equal number of shared triangles
+        let mut n_u: BTreeSet<usize> = BTreeSet::new();
+        for &t_idx in u_set {
+            if tri_alive.get(t_idx).copied().unwrap_or(false) {
+                if let Some(&tri) = tris.get(t_idx) {
+                    for w in tri {
+                        if w != u {
+                            n_u.insert(w);
+                        }
+                    }
+                }
+            }
+        }
+        let mut n_v: BTreeSet<usize> = BTreeSet::new();
+        for &t_idx in v_set {
+            if tri_alive.get(t_idx).copied().unwrap_or(false) {
+                if let Some(&tri) = tris.get(t_idx) {
+                    for w in tri {
+                        if w != v {
+                            n_v.insert(w);
+                        }
+                    }
+                }
+            }
+        }
+        let common_neighbors = n_u.intersection(&n_v).count();
+        if common_neighbors != shared_tris.len() {
+            continue;
+        }
+
+        // Recompute optimal collapse position with current quadrics
+        let (Some(&vu), Some(&vv), Some(&qu), Some(&qv)) =
+            (verts.get(u), verts.get(v), quadrics.get(u), quadrics.get(v))
+        else {
+            continue;
+        };
+        let q_sum = qu.sum(qv);
+        let (new_pos, cur_err) = q_sum.optimal_position(vu, vv);
+        let cur_bits = f64_nonneg_key(cur_err);
+        if cur_bits > cost_bits {
+            // Stale priority queue entry: re-insert with updated cost
+            queue.insert((cur_bits, u, v));
+            continue;
+        }
+
+        // Reject collapses that flip or collapse any remaining incident triangle
+        let mut flips = false;
+        for &t_idx in u_set.union(v_set) {
+            if !tri_alive.get(t_idx).copied().unwrap_or(false) || shared_tris.contains(&t_idx) {
+                continue;
+            }
+            let Some(&[i0, i1, i2]) = tris.get(t_idx) else {
+                continue;
+            };
+            let (Some(&a), Some(&b), Some(&c)) = (verts.get(i0), verts.get(i1), verts.get(i2))
+            else {
+                flips = true;
+                break;
+            };
+            let Some(old_n) = b.sub(a).cross(c.sub(a)).normalized() else {
+                flips = true;
+                break;
+            };
+            let na = if i0 == u || i0 == v { new_pos } else { a };
+            let nb = if i1 == u || i1 == v { new_pos } else { b };
+            let nc = if i2 == u || i2 == v { new_pos } else { c };
+            let new_cross = nb.sub(na).cross(nc.sub(na));
+            let Some(new_n) = new_cross.normalized() else {
+                flips = true;
+                break;
+            };
+            if old_n.dot(new_n) <= 0.25 {
+                flips = true;
+                break;
+            }
+        }
+        if flips {
+            continue;
+        }
+
+        // Execute collapse: merge v into u
+        if let Some(slot) = verts.get_mut(u) {
+            *slot = new_pos;
+        }
+        if let Some(slot) = quadrics.get_mut(u) {
+            *slot = q_sum;
+        }
+        if let Some(slot) = vert_alive.get_mut(v) {
+            *slot = false;
+        }
+
+        let v_incident: Vec<usize> = vert_tris
+            .get(v)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default();
+        if let Some(set) = vert_tris.get_mut(v) {
+            set.clear();
+        }
+
+        for t_idx in v_incident {
+            if !tri_alive.get(t_idx).copied().unwrap_or(false) {
+                continue;
+            }
+            if shared_tris.contains(&t_idx) {
+                if let Some(slot) = tri_alive.get_mut(t_idx) {
+                    *slot = false;
+                }
+                live_tris = live_tris.saturating_sub(1);
+                if let Some(&tri) = tris.get(t_idx) {
+                    for w in tri {
+                        if let Some(set) = vert_tris.get_mut(w) {
+                            set.remove(&t_idx);
+                        }
+                    }
+                }
+            } else {
+                if let Some(tri) = tris.get_mut(t_idx) {
+                    for slot in tri.iter_mut() {
+                        if *slot == v {
+                            *slot = u;
+                        }
+                    }
+                }
+                if let Some(set) = vert_tris.get_mut(u) {
+                    set.insert(t_idx);
+                }
+            }
+        }
+
+        // Re-enqueue all edges incident to u with updated quadric costs
+        let mut updated_neighbors: BTreeSet<usize> = BTreeSet::new();
+        if let Some(u_tris) = vert_tris.get(u) {
+            for &t_idx in u_tris {
+                if tri_alive.get(t_idx).copied().unwrap_or(false) {
+                    if let Some(&tri) = tris.get(t_idx) {
+                        for w in tri {
+                            if w != u && vert_alive.get(w).copied().unwrap_or(false) {
+                                updated_neighbors.insert(w);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for w in updated_neighbors {
+            let (e0, e1) = (u.min(w), u.max(w));
+            if let (Some(&ve0), Some(&ve1), Some(&qe0), Some(&qe1)) = (
+                verts.get(e0),
+                verts.get(e1),
+                quadrics.get(e0),
+                quadrics.get(e1),
+            ) {
+                let (_, err) = qe0.sum(qe1).optimal_position(ve0, ve1);
+                queue.insert((f64_nonneg_key(err), e0, e1));
+            }
+        }
+    }
+
+    let kept_tris: Vec<[usize; 3]> = tris
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, tri)| {
+            if tri_alive.get(idx).copied().unwrap_or(false) {
+                Some(tri)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let out = compact_mesh(&TriangleMesh {
+        vertices: verts,
+        triangles: kept_tris,
+    });
+    let after_metrics = analyze_mesh(&out);
+    let reduction_ratio = if before_metrics.triangle_count > 0 {
+        1.0 - (after_metrics.triangle_count as f64) / (before_metrics.triangle_count as f64)
+    } else {
+        0.0
+    };
+    let vol_abs = (after_metrics.volume - before_metrics.volume).abs();
+    let vol_rel = if before_metrics.volume.abs() > 1e-12 {
+        vol_abs / before_metrics.volume.abs()
+    } else {
+        0.0
+    };
+    let bbox_err = max_bbox_err(
+        before_metrics.bbox_min,
+        before_metrics.bbox_max,
+        after_metrics.bbox_min,
+        after_metrics.bbox_max,
+    );
+
+    let report = DecimationReport {
+        method: "qem".to_string(),
+        before_vertices: before_metrics.vertex_count,
+        before_triangles: before_metrics.triangle_count,
+        after_vertices: after_metrics.vertex_count,
+        after_triangles: after_metrics.triangle_count,
+        reduction_ratio,
+        before_volume: before_metrics.volume,
+        after_volume: after_metrics.volume,
+        volume_abs_err: vol_abs,
+        volume_rel_err: vol_rel,
+        bbox_max_err: bbox_err,
+        watertight: after_metrics.watertight,
+        euler_characteristic: after_metrics.euler_characteristic,
+    };
+
+    Ok((out, report))
+}
+
+/// Deterministic 3D uniform-grid vertex-clustering mesh decimation with explicit volume and
+/// bounding-box error reporting.
+pub fn decimate_mesh_clustering(
+    mesh: &TriangleMesh,
+    cell_size: f64,
+) -> CadResult<(TriangleMesh, DecimationReport)> {
+    if !cell_size.is_finite() || cell_size <= 0.0 {
+        return Err(CadError::InvalidParameter {
+            name: "cell_size".to_string(),
+            reason: "cell_size must be finite and > 0".to_string(),
+        });
+    }
+    let clean = weld_vertices(mesh, 1e-9);
+    if clean.vertices.is_empty() || clean.triangles.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot decimate an empty mesh".to_string(),
+        ));
+    }
+    let before_metrics = analyze_mesh(&clean);
+    let min_b = before_metrics.bbox_min;
+
+    let mut cells: BTreeMap<(i64, i64, i64), Vec<usize>> = BTreeMap::new();
+    for (idx, &v) in clean.vertices.iter().enumerate() {
+        let key = (
+            ((v.0 - min_b[0]) / cell_size).floor() as i64,
+            ((v.1 - min_b[1]) / cell_size).floor() as i64,
+            ((v.2 - min_b[2]) / cell_size).floor() as i64,
+        );
+        cells.entry(key).or_default().push(idx);
+    }
+
+    let mut new_verts: Vec<Vec3> = Vec::with_capacity(cells.len());
+    let mut old_to_new: Vec<usize> = vec![0; clean.vertices.len()];
+
+    for indices in cells.values() {
+        let new_idx = new_verts.len();
+        let mut sum = Vec3::ZERO;
+        let mut count = 0usize;
+        for &old_idx in indices {
+            if let Some(&v) = clean.vertices.get(old_idx) {
+                sum = sum.add(v);
+                count += 1;
+            }
+            if let Some(slot) = old_to_new.get_mut(old_idx) {
+                *slot = new_idx;
+            }
+        }
+        let inv = if count > 0 { 1.0 / (count as f64) } else { 0.0 };
+        new_verts.push(sum.scale(inv));
+    }
+
+    let mut seen_tris: BTreeSet<[usize; 3]> = BTreeSet::new();
+    let mut new_tris: Vec<[usize; 3]> = Vec::new();
+    for &[i0, i1, i2] in &clean.triangles {
+        let (Some(&n0), Some(&n1), Some(&n2)) =
+            (old_to_new.get(i0), old_to_new.get(i1), old_to_new.get(i2))
+        else {
+            continue;
+        };
+        if n0 == n1 || n1 == n2 || n2 == n0 {
+            continue;
+        }
+        let mut key = [n0, n1, n2];
+        key.sort_unstable();
+        if seen_tris.insert(key) {
+            new_tris.push([n0, n1, n2]);
+        }
+    }
+
+    if new_tris.is_empty() {
+        return Err(CadError::InvalidParameter {
+            name: "cell_size".to_string(),
+            reason: "cell_size is too large and collapsed all triangles".to_string(),
+        });
+    }
+
+    let out = compact_mesh(&TriangleMesh {
+        vertices: new_verts,
+        triangles: new_tris,
+    });
+    let after_metrics = analyze_mesh(&out);
+    let reduction_ratio = if before_metrics.triangle_count > 0 {
+        1.0 - (after_metrics.triangle_count as f64) / (before_metrics.triangle_count as f64)
+    } else {
+        0.0
+    };
+    let vol_abs = (after_metrics.volume - before_metrics.volume).abs();
+    let vol_rel = if before_metrics.volume.abs() > 1e-12 {
+        vol_abs / before_metrics.volume.abs()
+    } else {
+        0.0
+    };
+    let bbox_err = max_bbox_err(
+        before_metrics.bbox_min,
+        before_metrics.bbox_max,
+        after_metrics.bbox_min,
+        after_metrics.bbox_max,
+    );
+
+    let report = DecimationReport {
+        method: "vertex_clustering".to_string(),
+        before_vertices: before_metrics.vertex_count,
+        before_triangles: before_metrics.triangle_count,
+        after_vertices: after_metrics.vertex_count,
+        after_triangles: after_metrics.triangle_count,
+        reduction_ratio,
+        before_volume: before_metrics.volume,
+        after_volume: after_metrics.volume,
+        volume_abs_err: vol_abs,
+        volume_rel_err: vol_rel,
+        bbox_max_err: bbox_err,
+        watertight: after_metrics.watertight,
+        euler_characteristic: after_metrics.euler_characteristic,
+    };
+
+    Ok((out, report))
+}

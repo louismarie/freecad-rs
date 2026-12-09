@@ -2703,4 +2703,391 @@ proptest! {
         prop_assert_eq!(drep.visible_line_count, rep.visible_lines);
         prop_assert_eq!(drep.hidden_line_count, rep.hidden_lines);
     }
+
+    #[test]
+    fn prop_cam_profile_and_pocket_zero_gouge_and_deterministic(
+        w in 25.0f64..120.0,
+        h in 25.0f64..120.0,
+        tool_d in 2.0f64..8.0,
+        stepover_frac in 0.3f64..0.75,
+        depth in 1.0f64..10.0,
+        stepdown in 1.0f64..4.0,
+    ) {
+        let stepover = (tool_d * stepover_frac).max(0.5);
+        let tool = CamToolParams {
+            tool_diameter: tool_d,
+            stepdown,
+            stepover,
+            feed_rate: 800.0,
+            plunge_rate: 250.0,
+            spindle_rpm: 12_000,
+            safe_z: 10.0,
+            retract_z: 2.0,
+            ..CamToolParams::default()
+        };
+        let contour = vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+        let job = CamJobSpec {
+            name: "prop_cam".into(),
+            tool,
+            operations: vec![
+                CamOperation::Pocket {
+                    name: "p".into(),
+                    boundary: contour.clone(),
+                    depth,
+                    stepover: None,
+                    finish_allowance: 0.0,
+                },
+                CamOperation::Profile {
+                    name: "outer".into(),
+                    contour,
+                    depth,
+                    side: ProfileSide::Outside,
+                    tabs: Some(HoldingTabs { count: 4, width: 4.0, height: 1.0 }),
+                    climb_milling: true,
+                },
+            ],
+        };
+        let r1 = generate_cam_toolpaths(&job).unwrap();
+        let r2 = generate_cam_toolpaths(&job).unwrap();
+        prop_assert_eq!(&r1.gcode, &r2.gcode);
+        prop_assert!(r1.zero_gouge_verified, "max_gouge={}", r1.max_gouge_mm);
+        prop_assert!(r1.max_gouge_mm <= 1e-3);
+        prop_assert!(r1.estimated_time_s > 0.0);
+        // Outside profile expected XY cut length = z_passes * 2*((w+tool_d)+(h+tool_d))
+        let z_passes = (depth / stepdown).ceil().max(1.0);
+        let exp_outer_cut = z_passes * 2.0 * ((w + tool_d) + (h + tool_d));
+        let outer_op = &r1.operations[1];
+        prop_assert!(
+            (outer_op.cutting_distance_mm - exp_outer_cut).abs() < 1e-3,
+            "got {} exp {}",
+            outer_op.cutting_distance_mm,
+            exp_outer_cut
+        );
+    }
+
+    #[test]
+    fn prop_beam_stress_all_four_cases_exact(
+        b in 6.0f64..50.0,
+        h in 6.0f64..50.0,
+        len in 60.0f64..400.0,
+        load in 10.0f64..2000.0,
+        axial in -500.0f64..500.0,
+        case_idx in 0usize..4,
+    ) {
+        let beam = make_box(b, h, len, false);
+        let mat = material_by_name("Al_6061_T6").unwrap();
+        let support = match case_idx {
+            0 => BeamSupportCase::CantileverTipLoad,
+            1 => BeamSupportCase::CantileverUdl,
+            2 => BeamSupportCase::SimplySupportedMidpoint,
+            _ => BeamSupportCase::SimplySupportedUdl,
+        };
+        let load_val = if matches!(support, BeamSupportCase::CantileverUdl | BeamSupportCase::SimplySupportedUdl) {
+            load / len
+        } else {
+            load
+        };
+        let rep = analyze_mesh_beam_stress(
+            &beam,
+            &SectionPlane::Xy { z: 0.5 * len },
+            &mat,
+            &BeamLoadSpec {
+                support,
+                span_length_mm: None,
+                load_value: load_val,
+                axial_load_n: axial,
+                bending_axis: BendingAxis::X,
+                required_safety_factor: 1.5,
+            },
+        )
+        .unwrap();
+
+        let ix = b * h * h * h / 12.0;
+        let sx = b * h * h / 6.0;
+        let ei = mat.youngs_modulus_mpa * ix;
+        let (exp_m, exp_d) = match support {
+            BeamSupportCase::CantileverTipLoad => (load_val * len, load_val * len.powi(3) / (3.0 * ei)),
+            BeamSupportCase::CantileverUdl => (0.5 * load_val * len.powi(2), load_val * len.powi(4) / (8.0 * ei)),
+            BeamSupportCase::SimplySupportedMidpoint => (0.25 * load_val * len, load_val * len.powi(3) / (48.0 * ei)),
+            BeamSupportCase::SimplySupportedUdl => (load_val * len.powi(2) / 8.0, 5.0 * load_val * len.powi(4) / (384.0 * ei)),
+        };
+        let exp_sb = exp_m / sx;
+        let exp_sa = axial / (b * h);
+        let exp_smax = exp_sb + exp_sa.abs();
+        let exp_sf = mat.yield_strength_mpa / exp_smax;
+
+        prop_assert!((rep.max_bending_moment_n_mm - exp_m).abs() / exp_m.max(1e-9) < 1e-6);
+        prop_assert!((rep.max_bending_stress_mpa - exp_sb).abs() / exp_sb.max(1e-9) < 1e-6);
+        prop_assert!((rep.axial_stress_mpa - exp_sa).abs() < 1e-6);
+        prop_assert!((rep.max_combined_stress_mpa - exp_smax).abs() / exp_smax.max(1e-9) < 1e-6);
+        prop_assert!((rep.max_deflection_mm - exp_d).abs() / exp_d.max(1e-9) < 1e-6);
+        prop_assert!((rep.safety_factor_yield - exp_sf).abs() / exp_sf.max(1e-9) < 1e-6);
+    }
+
+    #[test]
+    fn prop_assembly_bom_global_com_and_explode_exact(
+        s1 in 10.0f64..40.0,
+        s2 in 10.0f64..40.0,
+        gap in 2.0f64..30.0,
+        explode_factor in 0.2f64..2.0,
+    ) {
+        let mut asm = Assembly::new("prop_bom");
+        asm.add_part_with_meta(
+            "p1",
+            make_box(s1, s1, s1, false),
+            true,
+            Transform3D::identity(),
+            "Al_6061_T6".into(),
+            2.70,
+            1,
+            None,
+        )
+        .unwrap();
+        asm.add_part_with_meta(
+            "p2",
+            make_box(s2, s2, s2, false),
+            false,
+            Transform3D::identity(),
+            "Steel_1018".into(),
+            7.87,
+            1,
+            None,
+        )
+        .unwrap();
+        asm.add_mate(Mate::Rigid {
+            part_a: "p1".into(),
+            part_b: "p2".into(),
+            offset: [s1 + gap, 0.0, 0.0],
+            rotation_deg: [0.0, 0.0, 0.0],
+        })
+        .unwrap();
+
+        let (exploded, bom) = asm.explode(1e-4, explode_factor).unwrap();
+        let m1 = s1.powi(3) * 2.70 * 1e-3;
+        let m2 = s2.powi(3) * 7.87 * 1e-3;
+        let m_tot = m1 + m2;
+        let exp_com_x = (m1 * (0.5 * s1) + m2 * (s1 + gap + 0.5 * s2)) / m_tot;
+        prop_assert!((bom.total_mass_g - m_tot).abs() / m_tot < 1e-6);
+        prop_assert!((bom.global_center_of_mass[0] - exp_com_x).abs() < 1e-5);
+        prop_assert!(!bom.has_interference);
+        let exp_m = analyze_mesh(&exploded.combined_mesh);
+        prop_assert!(
+            (exp_m.bbox_max[0] - exp_m.bbox_min[0]) > (bom.assembly_bbox_max[0] - bom.assembly_bbox_min[0])
+        );
+    }
+
+    #[test]
+    fn prop_loop_subdivision_and_qem_preserve_watertight_manifold(
+        sx in 6.0f64..40.0,
+        sy in 6.0f64..40.0,
+        sz in 6.0f64..40.0,
+    ) {
+        let bx = make_box(sx, sy, sz, true);
+        let (s1, r1) = subdivide_loop(&bx, 1).unwrap();
+        prop_assert!(r1.watertight);
+        prop_assert_eq!(r1.euler_characteristic, 2);
+        prop_assert_eq!(r1.after_triangles, 48);
+
+        let (s2, r2) = subdivide_loop(&bx, 2).unwrap();
+        prop_assert!(r2.watertight);
+        prop_assert_eq!(r2.euler_characteristic, 2);
+        prop_assert_eq!(r2.after_triangles, 192);
+        prop_assert_eq!(s1.triangles.len(), 48);
+
+        let (_, dr) = decimate_mesh_qem(&s2, 0.5).unwrap();
+        prop_assert!(dr.watertight);
+        prop_assert_eq!(dr.euler_characteristic, 2);
+        prop_assert!(dr.after_triangles < r2.after_triangles);
+    }
+}
+
+// =============================================================================
+// 11. Pass 6 Unit Tests: CNC 2.5D CAM, Beam Stress, Assembly BOM/Explode, Mesh Ops
+// =============================================================================
+
+#[test]
+fn cam_25d_profile_tabs_pocket_and_peck_drill_exact() {
+    let spec = CamJobSpec {
+        name: "unit_cam_part".into(),
+        tool: CamToolParams {
+            tool_diameter: 6.0,
+            stepdown: 2.0,
+            stepover: 2.5,
+            feed_rate: 800.0,
+            plunge_rate: 240.0,
+            spindle_rpm: 12_000,
+            safe_z: 10.0,
+            retract_z: 2.0,
+            ..CamToolParams::default()
+        },
+        operations: vec![
+            CamOperation::Drill {
+                name: "spot".into(),
+                holes: vec![[10.0, 10.0], [50.0, 10.0]],
+                depth: 3.0,
+                peck_depth: None,
+                retract_z: None,
+            },
+            CamOperation::Drill {
+                name: "peck".into(),
+                holes: vec![[10.0, 30.0], [50.0, 30.0]],
+                depth: 9.0,
+                peck_depth: Some(3.0),
+                retract_z: None,
+            },
+            CamOperation::Pocket {
+                name: "cavity".into(),
+                boundary: vec![[15.0, 10.0], [45.0, 10.0], [45.0, 30.0], [15.0, 30.0]],
+                depth: 4.0,
+                stepover: None,
+                finish_allowance: 0.0,
+            },
+            CamOperation::Profile {
+                name: "cutout".into(),
+                contour: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]],
+                depth: 6.0,
+                side: ProfileSide::Outside,
+                tabs: Some(HoldingTabs {
+                    count: 4,
+                    width: 6.0,
+                    height: 2.0,
+                }),
+                climb_milling: true,
+            },
+        ],
+    };
+
+    let res = generate_cam_toolpaths(&spec).unwrap();
+    assert!(res.zero_gouge_verified);
+    assert!(res.max_gouge_mm <= 1e-6);
+    assert_eq!(res.total_drill_holes, 4);
+    assert_eq!(res.total_tab_count, 4);
+    assert!(res.gcode.contains("G81 "));
+    assert!(res.gcode.contains("G83 "));
+    assert!(res.gcode.contains("Q3.0000"));
+    assert!(res.gcode.contains("G80"));
+    assert!(res.estimated_time_s > 0.0);
+
+    let svg = export_cam_svg(&spec, &res).unwrap();
+    assert!(svg.contains("<svg") && svg.contains("id=\"tabs\"") && svg.contains("id=\"drills\""));
+}
+
+#[test]
+fn beam_stress_builtin_materials_and_all_support_cases() {
+    let mats = builtin_materials();
+    assert_eq!(mats.len(), 7);
+    let beam = make_box(20.0, 40.0, 200.0, false);
+    let al = material_by_name("Al_6061_T6").unwrap();
+    let rep = analyze_mesh_beam_stress(
+        &beam,
+        &SectionPlane::Xy { z: 100.0 },
+        &al,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: None,
+            load_value: 1000.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 1.5,
+        },
+    )
+    .unwrap();
+    assert!((rep.max_bending_moment_n_mm - 200_000.0).abs() < 1e-6);
+    assert!((rep.max_bending_stress_mpa - 37.5).abs() < 1e-6);
+    assert!((rep.safety_factor_yield - 7.36).abs() < 1e-6);
+    assert!(rep.passes_yield);
+}
+
+#[test]
+fn assembly_bom_and_exploded_glb_svg_roundtrip() {
+    let mut asm = Assembly::new("unit_bom_asm");
+    asm.add_part_with_meta(
+        "base",
+        make_box(40.0, 40.0, 10.0, false),
+        true,
+        Transform3D::identity(),
+        "Al_6061_T6".into(),
+        2.70,
+        1,
+        Some("BASE-01".into()),
+    )
+    .unwrap();
+    asm.add_part_with_meta(
+        "pin_a",
+        make_cylinder(4.0, 20.0, 24),
+        false,
+        Transform3D::identity(),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        Some("PIN-M8".into()),
+    )
+    .unwrap();
+    asm.add_part_with_meta(
+        "pin_b",
+        make_cylinder(4.0, 20.0, 24),
+        false,
+        Transform3D::identity(),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        Some("PIN-M8".into()),
+    )
+    .unwrap();
+    asm.add_mate(Mate::Rigid {
+        part_a: "base".into(),
+        part_b: "pin_a".into(),
+        offset: [10.0, 20.0, 10.0],
+        rotation_deg: [0.0, 0.0, 0.0],
+    })
+    .unwrap();
+    asm.add_mate(Mate::Rigid {
+        part_a: "base".into(),
+        part_b: "pin_b".into(),
+        offset: [30.0, 20.0, 10.0],
+        rotation_deg: [0.0, 0.0, 0.0],
+    })
+    .unwrap();
+
+    let (exp, bom) = asm.explode(1e-4, 0.8).unwrap();
+    assert_eq!(bom.unique_part_count, 2);
+    assert_eq!(bom.total_part_instances, 3);
+    assert!(!bom.has_interference);
+    assert!(export_bom_csv(&bom).contains("PIN-M8"));
+    assert!(export_bom_markdown(&bom).contains("# Bill of Materials"));
+    assert!(export_bom_json(&bom)
+        .unwrap()
+        .contains("global_center_of_mass"));
+
+    let glb = export_exploded_glb(&exp).unwrap();
+    let (mesh, rep) = read_glb(&glb).unwrap();
+    assert!(rep.valid);
+    assert_eq!(mesh.triangles.len(), exp.combined_mesh.triangles.len());
+    let svg = export_exploded_svg(&exp, &bom).unwrap();
+    assert!(svg.contains("EXPLODED VIEW:") && svg.contains("explosion-leaders"));
+}
+
+#[test]
+fn mesh_subdivision_and_decimation_algorithms() {
+    let cube = make_box(20.0, 20.0, 20.0, true);
+    let (sub2, srep) = subdivide_loop(&cube, 2).unwrap();
+    assert_eq!(srep.after_triangles, 192);
+    assert!(srep.watertight);
+    assert_eq!(srep.euler_characteristic, 2);
+
+    let sphere = make_sphere(20.0, 20, 14).unwrap();
+    let (_, qrep) = decimate_mesh_qem(&sphere, 0.5).unwrap();
+    assert!(qrep.watertight);
+    assert_eq!(qrep.euler_characteristic, 2);
+    assert!(qrep.reduction_ratio >= 0.35);
+    assert!(qrep.volume_rel_err < 0.05);
+
+    let (_, crep) = decimate_mesh_clustering(&sphere, 4.5).unwrap();
+    assert!(
+        crep.reduction_ratio > 0.2,
+        "clustering reduction={}",
+        crep.reduction_ratio
+    );
+    assert!(crep.bbox_max_err <= 4.5 + 1e-6);
+    assert!(sub2.triangles.len() == 192);
 }

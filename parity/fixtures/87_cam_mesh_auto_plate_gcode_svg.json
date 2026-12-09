@@ -1,0 +1,62 @@
+{
+  "kind": "cam_mesh_auto",
+  "min_ops": 3,
+  "expected_drill_holes": 2,
+  "tool": {
+    "tool_diameter": 5.0,
+    "stepdown": 2.0,
+    "stepover": 2.0,
+    "feed_rate": 850.0,
+    "plunge_rate": 240.0,
+    "spindle_rpm": 12000,
+    "safe_z": 10.0,
+    "retract_z": 2.0
+  },
+  "tabs": { "count": 4, "width": 6.0, "height": 2.0 },
+  "document": {
+    "name": "cnc_mounting_plate",
+    "features": [
+      { "id": "stock", "op": "box", "sx": 100.0, "sy": 60.0, "sz": 8.0 },
+      {
+        "id": "h1",
+        "op": "hole",
+        "input": "stock",
+        "origin": [15.0, 30.0, 8.0],
+        "direction": [0.0, 0.0, -1.0],
+        "diameter": 5.0,
+        "segments": 24
+      },
+      {
+        "id": "h2",
+        "op": "hole",
+        "input": "h1",
+        "origin": [85.0, 30.0, 8.0],
+        "direction": [0.0, 0.0, -1.0],
+        "diameter": 5.0,
+        "segments": 24
+      },
+      {
+        "id": "cutout",
+        "op": "box",
+        "sx": 30.0,
+        "sy": 24.0,
+        "sz": 12.0
+      },
+      {
+        "id": "cutout_t",
+        "op": "translate",
+        "input": "cutout",
+        "dx": 35.0,
+        "dy": 18.0,
+        "dz": -2.0
+      },
+      {
+        "id": "plate",
+        "op": "boolean_cut",
+        "base": "h2",
+        "tool": "cutout_t"
+      }
+    ],
+    "output": "plate"
+  }
+}

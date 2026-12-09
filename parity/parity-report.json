@@ -1,18 +1,18 @@
 {
   "repo": "freecad-rs",
   "upstream": "FreeCAD/FreeCAD (C++/OpenCASCADE + Python)",
-  "passed": 82,
-  "total": 82,
+  "passed": 102,
+  "total": 102,
   "pass_rate_pct": 100.0,
   "live_oracle": false,
-  "total_elapsed_us": 2673666,
+  "total_elapsed_us": 1895259,
   "cases": [
     {
       "id": "01_extruded_box",
       "category": "primitives",
       "description": "Parametric box primitive 10x20x30 mm exact volume, area, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 60,
+      "elapsed_us": 78,
       "detail": "tris=12 vol=6000.000 area=2200.000 wt=true euler=2"
     },
     {
@@ -20,7 +20,7 @@
       "category": "primitives",
       "description": "Cylinder r=5 h=10 translated by (10,0,0), analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 313,
+      "elapsed_us": 261,
       "detail": "tris=256 vol=784.137 area=470.861 wt=true euler=2"
     },
     {
@@ -28,7 +28,7 @@
       "category": "primitives",
       "description": "UV sphere r=10 mm analytical volume and surface area within 1%, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 6198,
+      "elapsed_us": 4827,
       "detail": "tris=3968 vol=4171.996 area=1254.115 wt=true euler=2"
     },
     {
@@ -36,7 +36,7 @@
       "category": "primitives",
       "description": "Truncated cone frustum r_bottom=8 r_top=3 h=12 analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 278,
+      "elapsed_us": 210,
       "detail": "tris=256 vol=1216.981 area=677.955 wt=true euler=2"
     },
     {
@@ -44,7 +44,7 @@
       "category": "primitives",
       "description": "Torus R=16 r=4 analytical volume and area, watertight genus-1 manifold Euler=0",
       "passed": true,
-      "elapsed_us": 12517,
+      "elapsed_us": 3917,
       "detail": "tris=4096 vol=5012.769 area=2520.031 wt=true euler=0"
     },
     {
@@ -52,7 +52,7 @@
       "category": "sketch_solver",
       "description": "2D constraint solver: 3-4-5 right triangle (Fixed, Horizontal, Distance, Perpendicular)",
       "passed": true,
-      "elapsed_us": 103,
+      "elapsed_us": 64,
       "detail": "res=1.04e-12 iters=5 dof=0 status=FullyConstrained"
     },
     {
@@ -60,7 +60,7 @@
       "category": "sketch_solver",
       "description": "2D constraint solver: constrained L-bracket (H/V/Parallel/EqualLength) padded to 3D",
       "passed": true,
-      "elapsed_us": 94,
+      "elapsed_us": 63,
       "detail": "res=6.73e-10 iters=3 dof=0 status=FullyConstrained | pad: tris=20 vol=3200.000 area=1600.000 wt=true euler=2"
     },
     {
@@ -68,7 +68,7 @@
       "category": "sketch_solver",
       "description": "2D constraint solver: concentric circles & arc (Fixed, Coincident, Radius)",
       "passed": true,
-      "elapsed_us": 57,
+      "elapsed_us": 43,
       "detail": "res=8.02e-10 iters=3 dof=0 status=FullyConstrained"
     },
     {
@@ -76,7 +76,7 @@
       "category": "features_pad",
       "description": "Pad extrusion of concave L-shape 2D polygon with ear-clipping triangulation",
       "passed": true,
-      "elapsed_us": 111,
+      "elapsed_us": 66,
       "detail": "tris=20 vol=3840.000 area=1712.000 wt=true euler=2"
     },
     {
@@ -84,7 +84,7 @@
       "category": "features_pad",
       "description": "Symmetric Pad of regular hexagon centered on Z=0 with exact volume and AABB",
       "passed": true,
-      "elapsed_us": 39,
+      "elapsed_us": 26,
       "detail": "tris=20 vol=3117.691 area=1239.615 wt=true euler=2"
     },
     {
@@ -92,7 +92,7 @@
       "category": "features_revolve",
       "description": "360-degree Revolve of axis-touching rectangle profile matching cylinder volume",
       "passed": true,
-      "elapsed_us": 733,
+      "elapsed_us": 387,
       "detail": "tris=256 vol=1693.736 area=791.091 wt=true euler=2"
     },
     {
@@ -100,7 +100,7 @@
       "category": "features_revolve",
       "description": "360-degree Revolve of multi-segment vase profile matching analytical frustum-sum volume",
       "passed": true,
-      "elapsed_us": 883,
+      "elapsed_us": 574,
       "detail": "tris=384 vol=1356.034 area=626.617 wt=true euler=2"
     },
     {
@@ -108,7 +108,7 @@
       "category": "features_revolve",
       "description": "360-degree Revolve of off-axis square section producing genus-1 ring (Euler=0)",
       "passed": true,
-      "elapsed_us": 1147,
+      "elapsed_us": 798,
       "detail": "tris=512 vol=1003.696 area=1004.301 wt=true euler=0"
     },
     {
@@ -116,7 +116,7 @@
       "category": "boolean_csg",
       "description": "Boolean Cut: 40x40x10 plate minus r=6 cylinder verifying V_plate - V_hole, watertight, Euler=0",
       "passed": true,
-      "elapsed_us": 6270,
+      "elapsed_us": 3116,
       "detail": "tris=476 vol=14876.280 area=4951.642 wt=true euler=0"
     },
     {
@@ -124,7 +124,7 @@
       "category": "boolean_csg",
       "description": "Boolean Union: two overlapping boxes verifying V_a + V_b - V_overlap, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 292,
+      "elapsed_us": 228,
       "detail": "tris=28 vol=1500.000 area=800.000 wt=true euler=2"
     },
     {
@@ -132,7 +132,7 @@
       "category": "boolean_csg",
       "description": "Boolean Common: two overlapping boxes verifying exact intersection volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 254,
+      "elapsed_us": 175,
       "detail": "tris=26 vol=336.000 area=292.000 wt=true euler=2"
     },
     {
@@ -140,7 +140,7 @@
       "category": "parametric_dag",
       "description": "Parametric DAG expressions + incremental dirty-node recomputation skipping untouched branch",
       "passed": true,
-      "elapsed_us": 1234,
+      "elapsed_us": 825,
       "detail": "init_eval=4 mut_eval=3 mut_skip=1 vol1=5680.00 vol2=5520.00 wt=true"
     },
     {
@@ -148,7 +148,7 @@
       "category": "file_io",
       "description": "Binary STL, ASCII STL, Wavefront OBJ, and STEP summary round-trip within Hausdorff 1e-4",
       "passed": true,
-      "elapsed_us": 3424,
+      "elapsed_us": 2431,
       "detail": "hd_bin=3.32e-14 hd_ascii=5.30e-14 hd_obj=4.78e-14 step_faces=68 euler=2"
     },
     {
@@ -156,15 +156,15 @@
       "category": "benchmark",
       "description": "50-feature parametric DAG full and incremental single-parameter recompute benchmark",
       "passed": true,
-      "elapsed_us": 581,
-      "detail": "nodes=50 full=191us inc=83us(eval=2,skip=48) vol1=640.0 vol2=1280.0"
+      "elapsed_us": 469,
+      "detail": "nodes=50 full=157us inc=47us(eval=2,skip=48) vol1=640.0 vol2=1280.0"
     },
     {
       "id": "20_step_ap214_brep_roundtrip",
       "category": "step_interchange",
       "description": "ISO-10303-21 STEP AP214 full B-Rep export, structural #ref validation, and round-trip geometry",
       "passed": true,
-      "elapsed_us": 3659,
+      "elapsed_us": 2239,
       "detail": "schema=AUTOMOTIVE_DESIGN ents=773 dangling=0 faces=44 verts=24 hd=4.49e-15 vol=2874.67 euler=2"
     },
     {
@@ -172,7 +172,7 @@
       "category": "step_interchange",
       "description": "ISO-10303-21 STEP AP242 B-Rep export & validator on genus-1 CSG perforated plate",
       "passed": true,
-      "elapsed_us": 64564,
+      "elapsed_us": 30297,
       "detail": "schema=AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF ents=6141 dangling=0 faces=360 verts=180 hd=5.75e-9 vol=8223.54 euler=0"
     },
     {
@@ -180,7 +180,7 @@
       "category": "fcstd_archive",
       "description": ".FCStd ZIP archive write/read/recompute round-trip with expressions and parameter mutation",
       "passed": true,
-      "elapsed_us": 69478,
+      "elapsed_us": 31444,
       "detail": "zip=7813B objs=4 vol=11216.84 hd=2.12e-9 wt=true mut_vol=14216.84 mut_eval=3"
     },
     {
@@ -188,7 +188,7 @@
       "category": "fcstd_archive",
       "description": ".FCStd native FreeCAD XML load (Sketcher::SketchObject + PartDesign::Pad + Part::Box + Part::Fuse)",
       "passed": true,
-      "elapsed_us": 700,
+      "elapsed_us": 617,
       "detail": "fcstd_objs=4 schema=4 | tris=40 vol=2000.000 area=1040.000 wt=true euler=2"
     },
     {
@@ -196,7 +196,7 @@
       "category": "features_engineering",
       "description": "All-12-edge box Chamfer verifying exact analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 106,
+      "elapsed_us": 81,
       "detail": "tris=44 vol=2874.667 area=1132.379 wt=true euler=2"
     },
     {
@@ -204,7 +204,7 @@
       "category": "features_engineering",
       "description": "Vertical-edge box Chamfer verifying exact V_box - 4*(0.5*d^2*H), watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 71,
+      "elapsed_us": 49,
       "detail": "tris=28 vol=6984.000 area=2279.647 wt=true euler=2"
     },
     {
@@ -212,7 +212,7 @@
       "category": "features_engineering",
       "description": "Multi-segment smooth all-12-edge Fillet verifying Steiner analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 7586,
+      "elapsed_us": 4000,
       "detail": "tris=3468 vol=5766.915 area=1792.147 wt=true euler=2"
     },
     {
@@ -220,7 +220,7 @@
       "category": "features_engineering",
       "description": "Loft between two 2D cross-sections verifying exact analytical frustum volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 89,
+      "elapsed_us": 61,
       "detail": "tris=12 vol=3500.000 area=1448.683 wt=true euler=2"
     },
     {
@@ -228,7 +228,7 @@
       "category": "features_engineering",
       "description": "6-instance circular PolarPattern + planar Mirror verifying exact volume and watertightness",
       "passed": true,
-      "elapsed_us": 148,
+      "elapsed_us": 121,
       "detail": "tris=72 vol=576.000 area=768.000 wt=true euler=12"
     },
     {
@@ -236,7 +236,7 @@
       "category": "features_engineering",
       "description": "Open-top thin-wall Shell/Hollow enclosure verifying exact wall-offset volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 76,
+      "elapsed_us": 53,
       "detail": "tris=28 vol=3592.000 area=3792.000 wt=true euler=2"
     },
     {
@@ -244,7 +244,7 @@
       "category": "drawings_2d",
       "description": "4-view orthographic/isometric SVG technical drawing with visible/hidden edges and dimensions",
       "passed": true,
-      "elapsed_us": 701,
+      "elapsed_us": 437,
       "detail": "views=4 visible=42 hidden=3 dims=8 bytes=8227"
     },
     {
@@ -252,7 +252,7 @@
       "category": "drawings_2d",
       "description": "AutoCAD DXF R12 (AC1009) 2D orthographic projection export and structural validation",
       "passed": true,
-      "elapsed_us": 629,
+      "elapsed_us": 538,
       "detail": "ver=AC1009 layers=5 lines=72(vis=36) texts=14 bytes=7829"
     },
     {
@@ -260,7 +260,7 @@
       "category": "sketch_solver",
       "description": "2D constraint solver: Angle (30 deg) + Symmetric + Line-Circle Tangent constraints (DOF=0)",
       "passed": true,
-      "elapsed_us": 88,
+      "elapsed_us": 61,
       "detail": "res=6.41e-11 iters=4 dof=0 status=FullyConstrained"
     },
     {
@@ -268,15 +268,15 @@
       "category": "benchmark",
       "description": "101-node multi-branch assembly sequential vs std::thread::scope parallel DAG recompute benchmark",
       "passed": true,
-      "elapsed_us": 145065,
-      "detail": "nodes=101 seq=87521us par=37069us speedup=2.36x tris=7440 vol=46727.61 exact_match=true"
+      "elapsed_us": 77574,
+      "detail": "nodes=101 seq=42719us par=16401us speedup=2.60x tris=7440 vol=46727.61 exact_match=true"
     },
     {
       "id": "34_step_roundtrip_box",
       "category": "step_interchange",
       "description": "Bidirectional STEP AP214 round-trip conservation on box (volume, area, AABB, watertight, Euler=2)",
       "passed": true,
-      "elapsed_us": 1346,
+      "elapsed_us": 1758,
       "detail": "schema=AUTOMOTIVE_DESIGN ents=229 vol=3750.000 vol_rel=0.00e0 area_rel=0.00e0 bbox_err=0.00e0 hd=4.44e-15 wt=true euler=2"
     },
     {
@@ -284,7 +284,7 @@
       "category": "step_interchange",
       "description": "Analytical STEP AP242 CYLINDRICAL_SURFACE + CIRCLE + PLANE import and bidirectional round-trip conservation",
       "passed": true,
-      "elapsed_us": 16082,
+      "elapsed_us": 18107,
       "detail": "analytical_ents=35 rt_ents=3221 hd=4.07e-9 vol_rel=1.18e-10 | tris=188 vol=2255.493 area=978.993 wt=true euler=2"
     },
     {
@@ -292,7 +292,7 @@
       "category": "step_interchange",
       "description": "Bidirectional STEP AP242 round-trip conservation on CSG union+cut genus-1 solid (Euler=0)",
       "passed": true,
-      "elapsed_us": 112431,
+      "elapsed_us": 100246,
       "detail": "schema=AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF ents=7943 vol=5503.067 vol_rel=2.20e-11 area_rel=4.70e-11 bbox_err=0.00e0 hd=6.71e-9 wt=true euler=0"
     },
     {
@@ -300,7 +300,7 @@
       "category": "step_interchange",
       "description": "Bidirectional STEP AP214 round-trip conservation on L-bracket with through-hole",
       "passed": true,
-      "elapsed_us": 130569,
+      "elapsed_us": 83462,
       "detail": "schema=AUTOMOTIVE_DESIGN ents=7637 vol=3844.709 vol_rel=2.81e-11 area_rel=4.04e-13 bbox_err=0.00e0 hd=6.95e-9 wt=true euler=0"
     },
     {
@@ -308,7 +308,7 @@
       "category": "nurbs_geometry",
       "description": "Exact Cox-de Boor rational NURBS circle, periodic cubic B-spline continuity, and bicubic surface normal/tessellation",
       "passed": true,
-      "elapsed_us": 330,
+      "elapsed_us": 240,
       "detail": "circle_rad_err=1.78e-15 len_rel=2.53e-5 seam=0.00e0 dome_z=2.000 tris=128"
     },
     {
@@ -316,7 +316,7 @@
       "category": "features_engineering",
       "description": "Sweep/Pipe 2D profile along 3D cubic NURBS S-curve with Bishop parallel-transport frame (zero twist, watertight, Euler=2)",
       "passed": true,
-      "elapsed_us": 832,
+      "elapsed_us": 610,
       "detail": "tris=324 vol=305.861 area=425.897 wt=true euler=2"
     },
     {
@@ -324,7 +324,7 @@
       "category": "features_engineering",
       "description": "Mirror + 4-instance LinearPattern parametric feature verifying exact volume, AABB, and outward winding",
       "passed": true,
-      "elapsed_us": 210,
+      "elapsed_us": 187,
       "detail": "tris=96 vol=960.000 area=1184.000 wt=true euler=16"
     },
     {
@@ -332,7 +332,7 @@
       "category": "features_engineering",
       "description": "Blind Counterbore + Through Countersink Hole features verifying exact analytical removed volume, watertight, Euler=0",
       "passed": true,
-      "elapsed_us": 46328,
+      "elapsed_us": 34843,
       "detail": "tris=2620 vol=18297.464 area=5484.849 wt=true euler=0"
     },
     {
@@ -340,7 +340,7 @@
       "category": "assembly_mates",
       "description": "3D Assembly solver with Rigid, Coaxial, Coplanar, and Distance mates verifying convergence and zero interference",
       "passed": true,
-      "elapsed_us": 265,
+      "elapsed_us": 171,
       "detail": "parts=4 mates=4 max_res=7.85e-17 iters=1 bp=0 inter=false inter_vol=0.000"
     },
     {
@@ -348,7 +348,7 @@
       "category": "assembly_mates",
       "description": "3D Assembly broadphase AABB + narrowphase collision & exact CSG interference volume detection (600 mm^3)",
       "passed": true,
-      "elapsed_us": 276,
+      "elapsed_us": 192,
       "detail": "parts=2 mates=1 max_res=0.00e0 iters=1 bp=1 inter=true inter_vol=600.000"
     },
     {
@@ -356,7 +356,7 @@
       "category": "mass_diagnostics",
       "description": "Exact shift-stabilized center of mass, volume, mass, and inertia tensor (Ixx..Iyz) vs closed-form analytical formulas",
       "passed": true,
-      "elapsed_us": 48,
+      "elapsed_us": 29,
       "detail": "vol=6000.00 mass=16200.00 com=[105.00,-40.00,35.00] I=[1755000.00,1350000.00,675000.00]"
     },
     {
@@ -364,7 +364,7 @@
       "category": "mass_diagnostics",
       "description": "Mesh diagnostics & outward-normal winding repair restoring scrambled/inverted/duplicated mesh to watertight Euler=2",
       "passed": true,
-      "elapsed_us": 481,
+      "elapsed_us": 310,
       "detail": "wt:false->true svol:0.0->3498.7 flipped=22 dup_drop=0 euler=2"
     },
     {
@@ -372,7 +372,7 @@
       "category": "security_hardening",
       "description": "Adversarial cyclic #id STEP reference graph and excessive entity count limit rejection (zero stack overflow)",
       "passed": true,
-      "elapsed_us": 135,
+      "elapsed_us": 80,
       "detail": "cyclic_rejected=true limit_rejected=true"
     },
     {
@@ -380,7 +380,7 @@
       "category": "security_hardening",
       "description": "Adversarial .FCStd ZIP decompression zip-bomb and ../ path-traversal rejection",
       "passed": true,
-      "elapsed_us": 2398,
+      "elapsed_us": 1195,
       "detail": "traversal_rejected=true zipbomb_rejected=true"
     },
     {
@@ -388,7 +388,7 @@
       "category": "parametric_expressions",
       "description": "Spreadsheet/VarSet expressions with unit conversions (mm/cm/m/in/deg/rad), trig/min/max/sqrt driving sketch, pad, hole diameter & pattern count",
       "passed": true,
-      "elapsed_us": 9320,
+      "elapsed_us": 7155,
       "detail": "params=22 init_eval=6 vol1=14831.84 cyc_err=true mut_eval=2 mut_skip=4 vol2=14956.84"
     },
     {
@@ -396,7 +396,7 @@
       "category": "parametric_expressions",
       "description": "Spreadsheet cyclic cell reference rejection (A -> B -> A) and incremental single-cell DAG recomputation skipping untouched branch",
       "passed": true,
-      "elapsed_us": 345,
+      "elapsed_us": 308,
       "detail": "params=12 init_eval=5 vol1=3000.00 cyc_err=true mut_eval=3 mut_skip=2 vol2=5000.00"
     },
     {
@@ -404,7 +404,7 @@
       "category": "dxf_import",
       "description": "2D DXF R12 (AC1009) LINE + ARC rounded flange with CIRCLE bore imported to Sketch and extruded to watertight genus-1 solid (Euler=0)",
       "passed": true,
-      "elapsed_us": 46530,
+      "elapsed_us": 38694,
       "detail": "ver=AC1009 ents=5 loops=2 sk_pts=67 | tris=4746 vol=5307.761 area=2350.374 wt=true euler=0"
     },
     {
@@ -412,7 +412,7 @@
       "category": "dxf_import",
       "description": "2D DXF R2000 (AC1015) closed LWPOLYLINE with bulge arc imported and revolved 360 deg matching Pappus analytical volume (Euler=0)",
       "passed": true,
-      "elapsed_us": 10447,
+      "elapsed_us": 6593,
       "detail": "ver=AC1015 ents=1 loops=1 sk_pts=29 | tris=3712 vol=6420.341 area=3067.252 wt=true euler=0"
     },
     {
@@ -420,7 +420,7 @@
       "category": "features_mechanical",
       "description": "3D Helical sweep (Helix) of circular wire cross-section verifying analytical coil spring volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 22380,
+      "elapsed_us": 13991,
       "detail": "tris=6956 vol=1584.050 area=2147.894 wt=true euler=2"
     },
     {
@@ -428,7 +428,7 @@
       "category": "features_mechanical",
       "description": "ISO 68-1 metric M10x1.5 threaded shaft (Thread) verifying major/minor radii, analytical Cavalieri volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 27467,
+      "elapsed_us": 11245,
       "detail": "tris=11616 vol=970.365 area=791.365 wt=true euler=2"
     },
     {
@@ -436,7 +436,7 @@
       "category": "features_mechanical",
       "description": "Draft-angled Tapered Pad (5 deg) verifying exact analytical frustum volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 78,
+      "elapsed_us": 61,
       "detail": "tris=12 vol=16656.498 area=4252.144 wt=true euler=2"
     },
     {
@@ -444,7 +444,7 @@
       "category": "features_mechanical",
       "description": "Subtractive Pocket cavity + additive reinforcing Rib gusset on mounting block verifying exact volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 2944,
+      "elapsed_us": 1414,
       "detail": "tris=186 vol=15938.000 area=5583.225 wt=true euler=2"
     },
     {
@@ -452,7 +452,7 @@
       "category": "features_mechanical",
       "description": "Subtractive Groove (360-deg revolve cut) forming O-ring channel around shaft verifying analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 22231,
+      "elapsed_us": 9454,
       "detail": "tris=960 vol=10152.849 area=2984.433 wt=true euler=2"
     },
     {
@@ -460,7 +460,7 @@
       "category": "export_gltf_3mf",
       "description": "Binary GLB and ASCII glTF 2.0 export (positions, normals, indices, bounding min/max) and geometric round-trip conservation",
       "passed": true,
-      "elapsed_us": 78161,
+      "elapsed_us": 31034,
       "detail": "glb=55196B gltf=74080B verts=1938 norms=1938 hd_glb=1.07e-6 hd_gltf=1.07e-6 euler=0"
     },
     {
@@ -468,7 +468,7 @@
       "category": "export_gltf_3mf",
       "description": "3MF OPC ZIP package export ([Content_Types].xml, _rels/.rels, 3D/3dmodel.model) and geometric round-trip conservation",
       "passed": true,
-      "elapsed_us": 26838,
+      "elapsed_us": 20579,
       "detail": "3mf=5869B unit=millimeter objs=1 tris=588 hd=5.15e-9 wt=true euler=2"
     },
     {
@@ -476,7 +476,7 @@
       "category": "step_interchange",
       "description": "Analytical STEP AP242 CONICAL_SURFACE, SPHERICAL_SURFACE, and TOROIDAL_SURFACE import with comments, E-notation, and round-trip conservation",
       "passed": true,
-      "elapsed_us": 1270381,
+      "elapsed_us": 720904,
       "detail": "conical_frustum(tris=188,vol=1215.5,ok=true) | spherical_solid(tris=2208,vol=4159.0,ok=true) | toroidal_ring(tris=2304,vol=4670.1,ok=true)"
     },
     {
@@ -484,7 +484,7 @@
       "category": "step_interchange",
       "description": "STEP AP242 B_SPLINE_SURFACE_WITH_KNOTS tessellation and multi-shell assembly (PRODUCT, NEXT_ASSEMBLY_USAGE_OCCURRENCE, ITEM_DEFINED_TRANSFORMATION)",
       "passed": true,
-      "elapsed_us": 12157,
+      "elapsed_us": 6861,
       "detail": "bspline_dome_surface(tris=512,vol=88.2,ok=true) | multishell_assembly_occurrences(tris=1920,vol=1030.5,ok=true)"
     },
     {
@@ -492,7 +492,7 @@
       "category": "security_hardening",
       "description": "Adversarial deeply nested STEP/expression parentheses, unterminated comments/strings, and malformed GLB/DXF rejection",
       "passed": true,
-      "elapsed_us": 47,
+      "elapsed_us": 28,
       "detail": "step_depth=true comment=true str=true expr_depth=true glb=true dxf=true"
     },
     {
@@ -500,15 +500,15 @@
       "category": "benchmark",
       "description": "53-feature Spreadsheet/VarSet parametric mechanical assembly (plates, pockets, holes, ribs, draft boss) full vs parallel vs incremental recompute benchmark",
       "passed": true,
-      "elapsed_us": 400919,
-      "detail": "nodes=53 seq=204401us par=120637us inc=482us(eval=3,skip=50,speedup=424.1x) vol1=58072.6 vol2=61469.4"
+      "elapsed_us": 167035,
+      "detail": "nodes=53 seq=94716us par=29446us inc=453us(eval=3,skip=50,speedup=209.1x) vol1=58072.6 vol2=61469.4"
     },
     {
       "id": "63_hlr_stepped_block_visibility",
       "category": "drawings_hlr",
       "description": "True HLR segment-splitting occlusion on stepped block across 3-view + isometric SVG & DXF R12 with ISO A4 title block",
       "passed": true,
-      "elapsed_us": 4909,
+      "elapsed_us": 2611,
       "detail": "vis=56 hid=19 a4=true [Top:11/0,Front:14/6,Right:11/0,Isometric:20/13] dxf(vis=56,hid=19,dim=24,a4=true)"
     },
     {
@@ -516,7 +516,7 @@
       "category": "drawings_hlr",
       "description": "True HLR ray/triangle occlusion classifying hidden bore silhouettes in Front/Right views of perforated plate (SVG + DXF R12)",
       "passed": true,
-      "elapsed_us": 21326,
+      "elapsed_us": 9891,
       "detail": "vis=446 hid=68 a4=true [Top:120/0,Front:128/2,Right:116/2,Isometric:82/64] dxf(vis=446,hid=68,dim=24,a4=true)"
     },
     {
@@ -524,7 +524,7 @@
       "category": "drawings_hlr",
       "description": "True HLR visibility classification on pocketed bracket across Front, Top, Right, and Isometric projections with mm dimensions",
       "passed": true,
-      "elapsed_us": 4001,
+      "elapsed_us": 2983,
       "detail": "vis=81 hid=17 a4=true [Top:25/0,Front:14/3,Right:13/3,Isometric:29/11] dxf(vis=81,hid=17,dim=24,a4=true)"
     },
     {
@@ -532,7 +532,7 @@
       "category": "drawings_hlr",
       "description": "HLR hidden-line toggle invariance (include_hidden=false yields 0 hidden lines, identical visible lines), ISO A4 title block, and determinism",
       "passed": true,
-      "elapsed_us": 6058,
+      "elapsed_us": 2202,
       "detail": "vis=42 hid=3 a4=true [Top:12/0,Front:7/0,Right:7/0,Isometric:16/3] dxf(vis=42,hid=3,dim=24,a4=true)"
     },
     {
@@ -540,7 +540,7 @@
       "category": "sheet_metal",
       "description": "90-deg Sheet Metal L-bracket (R=3, t=2, K=0.40) verifying exact BA=angle*(R+K*t), flat pattern DXF/SVG, and watertight 3D folded solid",
       "passed": true,
-      "elapsed_us": 342,
+      "elapsed_us": 216,
       "detail": "bends=1 BA=5.969 blank=80.97x40.00 area=3238.8 vol=6502.30(an=6502.65,err=0.006%) wt=true euler=2"
     },
     {
@@ -548,7 +548,7 @@
       "category": "sheet_metal",
       "description": "Sheet Metal U-channel with dual 90-deg flanges verifying double bend allowance, 2 dashed bend centerlines, and analytical volume",
       "passed": true,
-      "elapsed_us": 2287,
+      "elapsed_us": 409,
       "detail": "bends=2 BA=10.493 blank=110.49x35.00 area=3867.3 vol=7769.14(an=7769.69,err=0.007%) wt=true euler=2"
     },
     {
@@ -556,7 +556,7 @@
       "category": "sheet_metal",
       "description": "Sheet Metal Z-bracket with chained +90/-90 deg opposite bends verifying UP/DOWN centerlines, flat-blank conservation, and Euler=2",
       "passed": true,
-      "elapsed_us": 553,
+      "elapsed_us": 371,
       "detail": "bends=2 BA=8.168 blank=88.17x30.00 area=2645.0 vol=3988.49(an=3988.77,err=0.007%) wt=true euler=2"
     },
     {
@@ -564,7 +564,7 @@
       "category": "sheet_metal",
       "description": "Non-90 deg acute (45 deg) and obtuse (135 deg) bends at K=0.50 verifying exact flat_area*t == folded_volume analytical conservation",
       "passed": true,
-      "elapsed_us": 641,
+      "elapsed_us": 427,
       "detail": "bends=2 BA=15.708 blank=90.71x25.00 area=2267.7 vol=4534.83(an=4535.40,err=0.013%) wt=true euler=2"
     },
     {
@@ -572,7 +572,7 @@
       "category": "sheet_metal",
       "description": "4-wall Sheet Metal electronics tray with corner relief margins verifying watertight Euler=2 enclosure and 4-bend DXF/SVG flat pattern",
       "passed": true,
-      "elapsed_us": 867,
+      "elapsed_us": 551,
       "detail": "bends=4 BA=16.336 blank=116.17x96.17 area=9284.8 vol=14012.34(an=14014.92,err=0.018%) wt=true euler=2"
     },
     {
@@ -580,7 +580,7 @@
       "category": "slicer_gcode",
       "description": "Exact Z-plane 3D print slicer (0.2 mm layers) on 20x30x10 box verifying 50 layers, exact area/perimeter, Riemann volume, and G-code",
       "passed": true,
-      "elapsed_us": 242,
+      "elapsed_us": 146,
       "detail": "layers=50 riemann_vol=6000.00 mesh_vol=6000.00 err=0.000% perim=5000.0mm fil=765.0mm time=460.0s"
     },
     {
@@ -588,7 +588,7 @@
       "category": "slicer_gcode",
       "description": "Exact 0.2 mm plane slicer on cone frustum verifying monotonic area decay and Riemann-sum volume convergence within 0.6%",
       "passed": true,
-      "elapsed_us": 4077,
+      "elapsed_us": 2801,
       "detail": "layers=60 riemann_vol=1216.96 mesh_vol=1216.98 err=0.002% perim=2072.6mm fil=211.5mm time=127.3s"
     },
     {
@@ -596,7 +596,7 @@
       "category": "slicer_gcode",
       "description": "Multi-loop plane slicing on genus-1 perforated plate verifying CCW outer + CW hole loops, exact net area, and G-code extrusion",
       "passed": true,
-      "elapsed_us": 10347,
+      "elapsed_us": 7074,
       "detail": "layers=20 riemann_vol=10872.25 mesh_vol=10872.25 err=0.000% perim=3553.4mm fil=1376.8mm time=336.5s"
     },
     {
@@ -604,7 +604,7 @@
       "category": "slicer_gcode",
       "description": "Symbolic-perturbation resilience on coplanar Z step levels (z=0,4,5,10) and byte-for-byte deterministic G-code perimeter output",
       "passed": true,
-      "elapsed_us": 633,
+      "elapsed_us": 424,
       "detail": "layers=10 riemann_vol=3168.00 mesh_vol=3168.00 err=0.000% perim=672.0mm fil=442.2mm time=53.2s"
     },
     {
@@ -612,7 +612,7 @@
       "category": "structural_section",
       "description": "20x40 mm rectangular beam cross-section verifying exact analytical A=bh, Ix=bh^3/12, Iy=hb^3/12, J=Ix+Iy, Sx=bh^2/6, Sy=hb^2/6",
       "passed": true,
-      "elapsed_us": 61,
+      "elapsed_us": 36,
       "detail": "A=800.00 c=[10.00,20.00] Ix=106666.7 Iy=26666.7 Ixy=0.0 J=133333.3 Sx=5333.3"
     },
     {
@@ -620,7 +620,7 @@
       "category": "structural_section",
       "description": "Hollow circular pipe (D=40, d=24 mm) cross-section verifying analytical A=pi/4*(D^2-d^2), Ix=Iy=pi/64*(D^4-d^4), and polar J",
       "passed": true,
-      "elapsed_us": 26432,
+      "elapsed_us": 18438,
       "detail": "A=802.96 c=[-0.00,0.00] Ix=109026.8 Iy=109026.8 Ixy=-0.0 J=218053.6 Sx=5451.3"
     },
     {
@@ -628,7 +628,7 @@
       "category": "structural_section",
       "description": "Structural I-beam (40x60, tf=6, tw=4 mm) cross-section verifying exact analytical A, Ix, Iy, J, Sx, Sy, and centroid (0,0)",
       "passed": true,
-      "elapsed_us": 86,
+      "elapsed_us": 56,
       "detail": "A=672.00 c=[0.00,0.00] Ix=388224.0 Iy=64256.0 Ixy=0.0 J=452480.0 Sx=12940.8"
     },
     {
@@ -636,7 +636,7 @@
       "category": "structural_section",
       "description": "Asymmetric L-beam non-zero Ixy + Mohr principal invariants (I1+I2=J, I1*I2=Ix*Iy-Ixy^2) and 45-deg oblique plane area=A0/cos(45)",
       "passed": true,
-      "elapsed_us": 57,
+      "elapsed_us": 36,
       "detail": "A=384.00 c=[8.62,13.62] Ix=58442.0 Iy=27882.0 Ixy=-22950.0 J=86324.0 Sx=2215.8 oblique45_A=565.69(exp=565.69)"
     },
     {
@@ -644,7 +644,7 @@
       "category": "security_hardening",
       "description": "Degenerate zero-thickness/empty mesh, out-of-bounds plane, invalid layer_height/K-factor/angle/cyclic flange rejection with zero panics",
       "passed": true,
-      "elapsed_us": 14,
+      "elapsed_us": 10,
       "detail": "empty_slice=true zero_h=true bad_lh=true/true miss_sec=true/true bad_sm=true/true/true/true cyc_flange=true"
     },
     {
@@ -652,7 +652,7 @@
       "category": "manufacturing_e2e",
       "description": "End-to-end Sheet Metal U-bracket -> HLR 4-view SVG/DXF -> Flat-pattern DXF/SVG -> 3D Print Slicer + G-code -> Cross-Section Ix/Iy",
       "passed": true,
-      "elapsed_us": 11870,
+      "elapsed_us": 8792,
       "detail": "sm_vol=5912.8 flat=97.9x30.0 hlr_vis/hid=384/46 slices=46 err=0.01% sec_A=197.1 Ix=9452.7"
     },
     {
@@ -660,8 +660,168 @@
       "category": "benchmark",
       "description": "Full manufacturing CAD pipeline benchmark: HLR 4-view drawing + Sheet Metal fold/unfold + 50-layer slicer/G-code + structural section",
       "passed": true,
-      "elapsed_us": 9339,
-      "detail": "sm=344us hlr=6042us slice(100L+gcode)=2350us sec=96us gcode=37712B"
+      "elapsed_us": 9503,
+      "detail": "sm=405us hlr=6156us slice(100L+gcode)=2320us sec=85us gcode=37712B"
+    },
+    {
+      "id": "83_cam_profile_outside_and_holding_tabs",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D outside profile contouring with cutter-radius compensation, 4 holding tabs, GRBL G-code determinism, SVG preview, and zero-gouge proof",
+      "passed": true,
+      "elapsed_us": 175,
+      "detail": "ops=1 passes=3 tabs=4 drills=0 cut=672.00mm rapid=110.21mm est=58.4s gouge=0.00000mm det=true"
+    },
+    {
+      "id": "84_cam_profile_inside_slot_compensation",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D inside aperture profile contouring with inward tool-radius compensation and zero-gouge verification",
+      "passed": true,
+      "elapsed_us": 83,
+      "detail": "ops=1 passes=2 tabs=0 drills=0 cut=472.00mm rapid=31.49mm est=40.5s gouge=0.00000mm det=true"
+    },
+    {
+      "id": "85_cam_pocket_clearing_concentric_zero_gouge",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D concentric inward-offset pocket clearing across Z stepdowns verifying zero gouging outside pocket boundary",
+      "passed": true,
+      "elapsed_us": 475,
+      "detail": "ops=1 passes=21 tabs=0 drills=0 cut=2466.04mm rapid=138.69mm est=171.5s gouge=0.00000mm det=true"
+    },
+    {
+      "id": "86_cam_peck_drilling_g81_g83_cycles",
+      "category": "cam_cnc",
+      "description": "CNC canned drilling cycles (G81 simple drill & G83 peck drill with Q increment and G80 cancel) with exact travel accounting",
+      "passed": true,
+      "elapsed_us": 92,
+      "detail": "ops=2 passes=22 tabs=0 drills=6 cut=0.00mm rapid=653.80mm est=43.1s gouge=0.00000mm det=true"
+    },
+    {
+      "id": "87_cam_mesh_auto_plate_gcode_svg",
+      "category": "cam_cnc",
+      "description": "Automatic 3D-mesh-to-2.5D-CAM derivation on a perforated & pocketed plate producing drill, pocket, and tabbed profile GRBL G-code + SVG",
+      "passed": true,
+      "elapsed_us": 31505,
+      "detail": "auto_ops=3 drills=2 tabs=4 cut=2525.3mm est=210.5s gouge=0.00000mm"
+    },
+    {
+      "id": "88_stress_cantilever_tip_rect_al6061",
+      "category": "beam_stress",
+      "description": "Euler-Bernoulli cantilever tip-load stress, deflection, and yield safety factor on rectangular Al_6061_T6 beam vs closed-form Roark formula",
+      "passed": true,
+      "elapsed_us": 45,
+      "detail": "mat=Al_6061_T6 L=200.0 I=106666.7 M=200000.0 sigma=37.500MPa delta=0.3628mm SF=7.360 max_err=0.0000%"
+    },
+    {
+      "id": "89_stress_cantilever_udl_hollow_pipe_steel4140",
+      "category": "beam_stress",
+      "description": "Euler-Bernoulli cantilever UDL stress & deflection on hollow circular Steel_4140 pipe vs analytical Timoshenko solution",
+      "passed": true,
+      "elapsed_us": 16829,
+      "detail": "mat=Steel_4140 L=500.0 I=109026.8 M=250000.0 sigma=45.860MPa delta=0.6991mm SF=14.283 max_err=0.3218%"
+    },
+    {
+      "id": "90_stress_simply_supported_mid_ibeam_steel1018",
+      "category": "beam_stress",
+      "description": "Simply supported midspan point-load bending stress, deflection, and SF on structural Steel_1018 I-beam",
+      "passed": true,
+      "elapsed_us": 43,
+      "detail": "mat=Steel_1018 L=1000.0 I=388224.0 M=1250000.0 sigma=96.594MPa delta=1.3089mm SF=3.830 max_err=0.0000%"
+    },
+    {
+      "id": "91_stress_simply_supported_udl_ti6al4v_axial",
+      "category": "beam_stress",
+      "description": "Simply supported UDL + combined axial tension stress & yield SF on Ti_6Al_4V structural strut",
+      "passed": true,
+      "elapsed_us": 18,
+      "detail": "mat=Ti_6Al_4V L=800.0 I=312500.0 M=800000.0 sigma=74.000MPa delta=1.4997mm SF=11.892 max_err=0.0000%"
+    },
+    {
+      "id": "92_stress_polymer_pla_petg_abs_yield_check",
+      "category": "beam_stress",
+      "description": "Built-in additive polymer library (PLA, PETG, ABS) comparative deflection stiffness & yield pass/fail verification",
+      "passed": true,
+      "elapsed_us": 20,
+      "detail": "sigma=30.00MPa | PLA(d=4.114 SF=2.00 pass=true) PETG(d=6.857 SF=1.67) ABS(d=6.261 SF=1.33 pass=false)"
+    },
+    {
+      "id": "93_bom_multimaterial_mass_com_rollup",
+      "category": "assembly_bom",
+      "description": "Multi-material mated assembly BOM (Al_6061_T6 + Steel_1018 + Ti_6Al_4V) verifying exact mass rollup, global COM, CSV/MD/JSON export",
+      "passed": true,
+      "elapsed_us": 125,
+      "detail": "unique=3 inst=3 mass=83.540g COM=(20.00,20.00,19.46) int=false csv=325B md=602B"
+    },
+    {
+      "id": "94_bom_hardware_grouping_and_interference",
+      "category": "assembly_bom",
+      "description": "Assembly BOM hardware part-number grouping (4x M6 bolts rolled up into 1 line item) with zero-interference verification",
+      "passed": true,
+      "elapsed_us": 762,
+      "detail": "unique=2 inst=5 mass=77.999g COM=(30.00,20.00,7.12) int=false csv=280B md=535B"
+    },
+    {
+      "id": "95_bom_exploded_view_glb_and_svg",
+      "category": "assembly_bom",
+      "description": "Radial exploded-view 3D binary GLB roundtrip & isometric technical SVG with explosion leader lines and BOM callout bubbles",
+      "passed": true,
+      "elapsed_us": 1196,
+      "detail": "parts=4 moved=4 diag=86.9->131.8mm glb=12076B(tris=132) svg=6498B"
+    },
+    {
+      "id": "96_mesh_loop_subdivision_watertight_cube",
+      "category": "mesh_ops",
+      "description": "Charles Loop C^2 triangle mesh subdivision (1 & 2 iterations) preserving watertight Euler=2 manifold topology & determinism",
+      "passed": true,
+      "elapsed_us": 494,
+      "detail": "tris=12->48->192 verts=8->98 watertight=true euler=2 vol_chg=60.62% det=true"
+    },
+    {
+      "id": "97_mesh_qem_decimation_sphere_and_cylinder",
+      "category": "mesh_ops",
+      "description": "Garland-Heckbert QEM edge-collapse decimation on sphere preserving watertight Euler=2 manifoldness with bounded volume & bbox error",
+      "passed": true,
+      "elapsed_us": 4253,
+      "detail": "method=qem tris=960->432 (55.0% red) vol_err=0.622% bbox_err=0.0019mm wt=true euler=2"
+    },
+    {
+      "id": "98_mesh_vertex_clustering_decimation_bounds",
+      "category": "mesh_ops",
+      "description": "Deterministic uniform-grid vertex-clustering decimation on cylinder with explicit volume & bbox error bounds",
+      "passed": true,
+      "elapsed_us": 567,
+      "detail": "method=vertex_clustering tris=256->152 (40.6% red) vol_err=0.526% bbox_err=0.0433mm wt=true euler=2"
+    },
+    {
+      "id": "99_edge_degenerate_cam_stress_bom_meshops",
+      "category": "security_hardening",
+      "description": "Adversarial & degenerate input rejection across CAM, beam stress, material library, BOM/explode, Loop subdivision, and QEM/clustering",
+      "passed": true,
+      "elapsed_us": 48,
+      "detail": "cam=true/true/true/true stress=true/true/true bom=true/true mesh=true/true/true/true/true"
+    },
+    {
+      "id": "100_e2e_parametric_bracket_step_stress_cam_hlr",
+      "category": "manufacturing_e2e",
+      "description": "Full end-to-end CAD->CAE->CAM->Drawing pipeline: Spreadsheet parametric bracket -> STEP AP242 roundtrip -> Al_6061_T6 beam stress -> CNC G-code/SVG -> HLR 4-view drawing",
+      "passed": true,
+      "elapsed_us": 322974,
+      "detail": "vol=51612 step_ok=true SF=6.90(d=0.5573mm) cam(ops=3 drills=2 cut=3362mm gouge=0.0000) hlr(1171/174)"
+    },
+    {
+      "id": "101_e2e_assembly_bom_explode_stress_subdiv",
+      "category": "manufacturing_e2e",
+      "description": "End-to-end mated assembly BOM + exploded GLB/SVG + Steel_4140 beam stress check + Loop subdivision & QEM decimation verification",
+      "passed": true,
+      "elapsed_us": 2668,
+      "detail": "bom_mass=1436.7g glb=11044B SF=15.48 sub_tris=192 dec_tris=66 wt=true"
+    },
+    {
+      "id": "102_bench_cad_cae_cam_pipeline",
+      "category": "benchmark",
+      "description": "Full Pass-6 CAD/CAE/CAM pipeline benchmark: CNC 2.5D CAM + Euler-Bernoulli stress + Assembly BOM/exploded GLB/SVG + Loop subdiv + QEM decimation",
+      "passed": true,
+      "elapsed_us": 2994,
+      "detail": "cam=212us(3912B) stress=6us bom+exp=819us subdiv2=253us qem=1682us"
     }
   ]
 }

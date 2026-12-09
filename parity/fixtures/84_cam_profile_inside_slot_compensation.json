@@ -1,0 +1,30 @@
+{
+  "kind": "cam_cnc",
+  "expected_cutting_distance_mm": 472.0,
+  "rel_tol_pct": 0.1,
+  "min_total_passes": 2,
+  "required_gcode_tokens": ["G90 G21 G17 G54", "G1 Z-2.5000", "G1 Z-5.0000", "M5"],
+  "job": {
+    "name": "inside_aperture_slot",
+    "tool": {
+      "tool_diameter": 6.0,
+      "stepdown": 2.5,
+      "stepover": 2.5,
+      "feed_rate": 750.0,
+      "plunge_rate": 200.0,
+      "spindle_rpm": 10000,
+      "safe_z": 10.0,
+      "retract_z": 2.0
+    },
+    "operations": [
+      {
+        "type": "profile",
+        "name": "inner_window",
+        "contour": [[0.0, 0.0], [80.0, 0.0], [80.0, 50.0], [0.0, 50.0]],
+        "depth": 5.0,
+        "side": "inside",
+        "climb_milling": true
+      }
+    ]
+  }
+}

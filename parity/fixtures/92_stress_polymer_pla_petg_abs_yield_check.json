@@ -1,0 +1,18 @@
+{
+  "kind": "beam_stress_materials",
+  "plane": { "type": "xy", "z": 60.0 },
+  "load_spec": {
+    "support": "cantilever_tip_load",
+    "load_value": 200.0,
+    "axial_load_n": 0.0,
+    "bending_axis": "x",
+    "required_safety_factor": 1.5
+  },
+  "document": {
+    "name": "polymer_bracket_12x20x120",
+    "features": [
+      { "id": "arm", "op": "box", "sx": 12.0, "sy": 20.0, "sz": 120.0 }
+    ],
+    "output": "arm"
+  }
+}

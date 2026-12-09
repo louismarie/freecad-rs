@@ -1,0 +1,32 @@
+{
+  "kind": "cam_cnc",
+  "expected_cutting_distance_mm": 672.0,
+  "rel_tol_pct": 0.1,
+  "min_total_passes": 3,
+  "expected_tabs": 4,
+  "required_gcode_tokens": ["G90 G21 G17 G54", "M3 S12000", "G1 Z-6.0000", "G1 Z-4.0000", "M5", "M2"],
+  "job": {
+    "name": "bracket_profile_tabs",
+    "tool": {
+      "tool_diameter": 6.0,
+      "stepdown": 2.0,
+      "stepover": 2.5,
+      "feed_rate": 800.0,
+      "plunge_rate": 250.0,
+      "spindle_rpm": 12000,
+      "safe_z": 10.0,
+      "retract_z": 2.0
+    },
+    "operations": [
+      {
+        "type": "profile",
+        "name": "outer_cutout",
+        "contour": [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]],
+        "depth": 6.0,
+        "side": "outside",
+        "tabs": { "count": 4, "width": 6.0, "height": 2.0 },
+        "climb_milling": true
+      }
+    ]
+  }
+}

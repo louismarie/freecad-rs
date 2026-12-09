@@ -1,0 +1,16 @@
+{
+  "kind": "mesh_decimate",
+  "method": "qem",
+  "target_ratio": 0.45,
+  "min_reduction_ratio": 0.4,
+  "max_vol_rel_err": 0.04,
+  "max_bbox_err": 1.0,
+  "require_watertight": true,
+  "document": {
+    "name": "qem_highres_sphere",
+    "features": [
+      { "id": "sp", "op": "sphere", "radius": 20.0, "lon_segments": 24, "lat_segments": 16 }
+    ],
+    "output": "sp"
+  }
+}

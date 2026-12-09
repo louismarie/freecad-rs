@@ -1,0 +1,40 @@
+{
+  "kind": "e2e_assembly_bom_stress_mesh",
+  "assembly": {
+    "name": "cantilever_rig_assembly",
+    "parts": [
+      {
+        "name": "anchor_block",
+        "fixed": true,
+        "material": "Al_6061_T6",
+        "document": {
+          "name": "anchor_block",
+          "features": [{ "id": "b", "op": "box", "sx": 40.0, "sy": 40.0, "sz": 40.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "beam_arm",
+        "material": "Steel_4140",
+        "document": {
+          "name": "beam_arm",
+          "features": [{ "id": "b", "op": "box", "sx": 180.0, "sy": 25.0, "sz": 35.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "tip_weight",
+        "material": "Ti_6Al_4V",
+        "document": {
+          "name": "tip_weight",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 10.0, "height": 20.0, "segments": 24 }],
+          "output": "c"
+        }
+      }
+    ],
+    "mates": [
+      { "type": "rigid", "part_a": "anchor_block", "part_b": "beam_arm", "offset": [40.0, 7.5, 2.5] },
+      { "type": "rigid", "part_a": "beam_arm", "part_b": "tip_weight", "offset": [170.0, 12.5, 35.0] }
+    ]
+  }
+}

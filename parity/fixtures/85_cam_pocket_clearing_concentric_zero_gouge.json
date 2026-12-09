@@ -1,0 +1,28 @@
+{
+  "kind": "cam_cnc",
+  "min_total_passes": 18,
+  "min_pocket_rings": 6,
+  "required_gcode_tokens": ["G90 G21 G17 G54", "POCKET rect_pocket", "G1 Z-6.0000", "M5"],
+  "job": {
+    "name": "concentric_pocket_clearing",
+    "tool": {
+      "tool_diameter": 6.0,
+      "stepdown": 2.0,
+      "stepover": 2.5,
+      "feed_rate": 900.0,
+      "plunge_rate": 250.0,
+      "spindle_rpm": 14000,
+      "safe_z": 10.0,
+      "retract_z": 2.0
+    },
+    "operations": [
+      {
+        "type": "pocket",
+        "name": "rect_pocket",
+        "boundary": [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]],
+        "depth": 6.0,
+        "finish_allowance": 0.2
+      }
+    ]
+  }
+}

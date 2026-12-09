@@ -1,0 +1,51 @@
+{
+  "kind": "assembly_explode",
+  "explode_factor": 0.8,
+  "assembly": {
+    "name": "gearbox_housing_exploded",
+    "parts": [
+      {
+        "name": "base_housing",
+        "fixed": true,
+        "material": "Al_6061_T6",
+        "document": {
+          "name": "base_housing",
+          "features": [{ "id": "b", "op": "box", "sx": 50.0, "sy": 40.0, "sz": 15.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "left_cover",
+        "material": "PLA",
+        "document": {
+          "name": "left_cover",
+          "features": [{ "id": "b", "op": "box", "sx": 8.0, "sy": 40.0, "sz": 15.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "right_cover",
+        "material": "PLA",
+        "document": {
+          "name": "right_cover",
+          "features": [{ "id": "b", "op": "box", "sx": 8.0, "sy": 40.0, "sz": 15.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "top_spindle",
+        "material": "Steel_4140",
+        "document": {
+          "name": "top_spindle",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 6.0, "height": 25.0, "segments": 24 }],
+          "output": "c"
+        }
+      }
+    ],
+    "mates": [
+      { "type": "rigid", "part_a": "base_housing", "part_b": "left_cover", "offset": [-8.0, 0.0, 0.0] },
+      { "type": "rigid", "part_a": "base_housing", "part_b": "right_cover", "offset": [50.0, 0.0, 0.0] },
+      { "type": "rigid", "part_a": "base_housing", "part_b": "top_spindle", "offset": [25.0, 20.0, 15.0] }
+    ]
+  }
+}

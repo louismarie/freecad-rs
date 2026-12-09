@@ -1,0 +1,11 @@
+{
+  "kind": "mesh_subdivide",
+  "iterations": 2,
+  "document": {
+    "name": "loop_subdiv_cube",
+    "features": [
+      { "id": "cube", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 20.0, "center": true }
+    ],
+    "output": "cube"
+  }
+}

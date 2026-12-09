@@ -2,20 +2,25 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, analyze_mesh_section, bend_allowance, build_sheet_metal, compute_mass_properties,
-    diff_meshes, dxf_to_pad, dxf_to_revolve, dxf_to_sketch, eval_expression, export_drawing_dxf,
-    export_drawing_svg, export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg,
-    export_step, generate_gcode, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
-    make_box, pack_fcstd_xml, pad_polygon, parse_and_validate_step,
-    parse_and_validate_step_with_options, parse_step_summary, project_mesh_views, read_3mf_bytes,
-    read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh, slice_mesh,
-    slice_mesh_at_z, validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip,
-    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary,
-    write_stl_ascii, write_stl_binary, Assembly, AssemblySpec, BaseWall, BendDirection, CadError,
-    Document, DocumentSpec, DofStatus, DrawingOptions, DxfImportOptions, ExprValue, FeatureOp,
-    FlangeSpec, HoleHead, MeshMetrics, NurbsCurve, NurbsSurface, ProjectionView, RevolveAxis,
-    SectionPlane, SheetMetalPart, Sketch2D, SliceOptions, Spreadsheet, StepExportOptions,
-    StepImportOptions, StepSchema, TriangleMesh, VarSet, Vec3, WallEdge,
+    analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section, bend_allowance,
+    build_sheet_metal, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
+    decimate_mesh_qem, decimate_mesh_qem_target, diff_meshes, dxf_to_pad, dxf_to_revolve,
+    dxf_to_sketch, eval_expression, export_bom_csv, export_bom_json, export_bom_markdown,
+    export_cam_svg, export_drawing_dxf, export_drawing_svg, export_exploded_glb,
+    export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg,
+    export_step, generate_cam_toolpaths, generate_gcode, import_dxf_2d, import_step_mesh,
+    import_step_mesh_with_options, make_box, make_cylinder, make_sphere, material_by_name,
+    pack_fcstd_xml, pad_polygon, parse_and_validate_step, parse_and_validate_step_with_options,
+    parse_step_summary, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
+    read_obj, read_stl_auto, repair_mesh, slice_mesh, slice_mesh_at_z, subdivide_loop,
+    validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip, write_3mf_bytes,
+    write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary, write_stl_ascii,
+    write_stl_binary, Assembly, AssemblySpec, BaseWall, BeamLoadSpec, BeamSupportCase,
+    BendDirection, BendingAxis, CadError, CamJobSpec, CamOperation, CamToolParams, Document,
+    DocumentSpec, DofStatus, DrawingOptions, DxfImportOptions, ExprValue, FeatureOp, FlangeSpec,
+    HoldingTabs, HoleHead, MeshMetrics, NurbsCurve, NurbsSurface, ProfileSide, ProjectionView,
+    RevolveAxis, SectionPlane, SheetMetalPart, Sketch2D, SliceOptions, Spreadsheet,
+    StepExportOptions, StepImportOptions, StepSchema, TriangleMesh, VarSet, Vec3, WallEdge,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -2716,6 +2721,865 @@ fn eval_bench_manufacturing_pipeline_fixture(
     Ok((ok, detail))
 }
 
+fn eval_cam_cnc_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: CamJobSpec = serde_json::from_value(fixture["job"].clone())?;
+    let res1 = generate_cam_toolpaths(&spec)?;
+    let res2 = generate_cam_toolpaths(&spec)?;
+    let svg = export_cam_svg(&spec, &res1)?;
+
+    let deterministic = res1.gcode == res2.gcode && res1.segments == res2.segments;
+    let mut ok = deterministic
+        && res1.zero_gouge_verified
+        && res1.max_gouge_mm <= 1e-3
+        && res1.estimated_time_s > 0.0
+        && res1.gcode.contains("G90 G21 G17 G54")
+        && res1.gcode.contains("M3 S")
+        && res1.gcode.contains("M5")
+        && svg.contains("<svg")
+        && svg.contains("</svg>");
+
+    if let Some(exp_cut) = fixture
+        .get("expected_cutting_distance_mm")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let tol = fixture
+            .get("rel_tol_pct")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.5);
+        let err = ((res1.total_cutting_distance_mm - exp_cut).abs() / exp_cut.max(1e-9)) * 100.0;
+        ok = ok && err <= tol;
+    }
+    if let Some(min_passes) = fixture
+        .get("min_total_passes")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok = ok && res1.total_pass_count >= min_passes as usize;
+    }
+    if let Some(exp_tabs) = fixture
+        .get("expected_tabs")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok = ok && res1.total_tab_count == exp_tabs as usize;
+    }
+    if let Some(exp_holes) = fixture
+        .get("expected_drill_holes")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok = ok && res1.total_drill_holes == exp_holes as usize;
+    }
+    if let Some(tokens) = fixture
+        .get("required_gcode_tokens")
+        .and_then(serde_json::Value::as_array)
+    {
+        for tok in tokens {
+            if let Some(s) = tok.as_str() {
+                ok = ok && res1.gcode.contains(s);
+            }
+        }
+    }
+    if let Some(min_rings) = fixture
+        .get("min_pocket_rings")
+        .and_then(serde_json::Value::as_u64)
+    {
+        let max_rings = res1
+            .operations
+            .iter()
+            .filter(|o| o.op_type == "pocket")
+            .map(|o| o.xy_passes_per_z)
+            .max()
+            .unwrap_or(0);
+        ok = ok && max_rings >= min_rings as usize;
+    }
+
+    let detail = format!(
+        "ops={} passes={} tabs={} drills={} cut={:.2}mm rapid={:.2}mm est={:.1}s gouge={:.5}mm det={deterministic}",
+        res1.operations.len(),
+        res1.total_pass_count,
+        res1.total_tab_count,
+        res1.total_drill_holes,
+        res1.total_cutting_distance_mm,
+        res1.total_rapid_distance_mm,
+        res1.estimated_time_s,
+        res1.max_gouge_mm
+    );
+    Ok((ok, detail))
+}
+
+fn eval_cam_mesh_auto_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+    let tool: CamToolParams = serde_json::from_value(fixture["tool"].clone())?;
+    let tabs: Option<HoldingTabs> = fixture
+        .get("tabs")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let job = cam_job_from_mesh(mesh, "auto_plate", tool, None, None, tabs)?;
+    let res = generate_cam_toolpaths(&job)?;
+    let svg = export_cam_svg(&job, &res)?;
+
+    let min_ops = fixture
+        .get("min_ops")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(2) as usize;
+    let exp_holes = fixture
+        .get("expected_drill_holes")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as usize;
+
+    let ok = res.zero_gouge_verified
+        && res.operations.len() >= min_ops
+        && res.total_drill_holes >= exp_holes
+        && res.total_cutting_distance_mm > 50.0
+        && svg.contains("<svg")
+        && res.gcode.contains("G90 G21 G17 G54");
+
+    let detail = format!(
+        "auto_ops={} drills={} tabs={} cut={:.1}mm est={:.1}s gouge={:.5}mm",
+        res.operations.len(),
+        res.total_drill_holes,
+        res.total_tab_count,
+        res.total_cutting_distance_mm,
+        res.estimated_time_s,
+        res.max_gouge_mm
+    );
+    Ok((ok, detail))
+}
+
+fn eval_beam_stress_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let plane: SectionPlane = serde_json::from_value(fixture["plane"].clone())?;
+    let mat_name = fixture["material"].as_str().unwrap_or("Al_6061_T6");
+    let mat = material_by_name(mat_name)?;
+    let load_spec: BeamLoadSpec = serde_json::from_value(fixture["load_spec"].clone())?;
+    let rep = analyze_mesh_beam_stress(mesh, &plane, &mat, &load_spec)?;
+
+    let rel_tol = fixture
+        .get("rel_tol_pct")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.5);
+    let rel_err = |got: f64, exp: f64| -> f64 {
+        if exp.abs() < 1e-12 {
+            got.abs() * 100.0
+        } else {
+            ((got - exp).abs() / exp.abs()) * 100.0
+        }
+    };
+
+    let mut ok = true;
+    let mut max_err = 0.0_f64;
+    for (field, got) in [
+        ("expected_m_max", rep.max_bending_moment_n_mm),
+        ("expected_sigma_bending", rep.max_bending_stress_mpa),
+        ("expected_sigma_axial", rep.axial_stress_mpa),
+        ("expected_sigma_max", rep.max_combined_stress_mpa),
+        ("expected_delta_max", rep.max_deflection_mm),
+        ("expected_sf_yield", rep.safety_factor_yield),
+    ] {
+        if let Some(exp) = fixture.get(field).and_then(serde_json::Value::as_f64) {
+            let e = rel_err(got, exp);
+            max_err = max_err.max(e);
+            ok = ok && e <= rel_tol;
+        }
+    }
+    if let Some(exp_pass) = fixture
+        .get("expected_passes_yield")
+        .and_then(serde_json::Value::as_bool)
+    {
+        ok = ok && rep.passes_yield == exp_pass;
+    }
+
+    let detail = format!(
+        "mat={} L={:.1} I={:.1} M={:.1} sigma={:.3}MPa delta={:.4}mm SF={:.3} max_err={:.4}%",
+        rep.material.name,
+        rep.span_length_mm,
+        rep.effective_moment_of_inertia_mm4,
+        rep.max_bending_moment_n_mm,
+        rep.max_combined_stress_mpa,
+        rep.max_deflection_mm,
+        rep.safety_factor_yield,
+        max_err
+    );
+    Ok((ok, detail))
+}
+
+fn eval_beam_stress_materials_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+    let plane: SectionPlane = serde_json::from_value(fixture["plane"].clone())?;
+    let load_spec: BeamLoadSpec = serde_json::from_value(fixture["load_spec"].clone())?;
+
+    let pla = analyze_mesh_beam_stress(mesh, &plane, &material_by_name("PLA")?, &load_spec)?;
+    let petg = analyze_mesh_beam_stress(mesh, &plane, &material_by_name("PETG")?, &load_spec)?;
+    let abs = analyze_mesh_beam_stress(mesh, &plane, &material_by_name("ABS")?, &load_spec)?;
+
+    // Identical geometry + load => identical stress; deflection scales inversely with E;
+    // safety factor scales directly with sigma_yield.
+    let stress_same = (pla.max_bending_stress_mpa - petg.max_bending_stress_mpa).abs() < 1e-9
+        && (pla.max_bending_stress_mpa - abs.max_bending_stress_mpa).abs() < 1e-9;
+    let stiffness_order = pla.max_deflection_mm < abs.max_deflection_mm
+        && abs.max_deflection_mm < petg.max_deflection_mm;
+    let sf_order = pla.safety_factor_yield > petg.safety_factor_yield
+        && petg.safety_factor_yield > abs.safety_factor_yield;
+    let yield_split = pla.passes_yield && !abs.passes_yield;
+
+    let ok = stress_same && stiffness_order && sf_order && yield_split;
+    let detail = format!(
+        "sigma={:.2}MPa | PLA(d={:.3} SF={:.2} pass={}) PETG(d={:.3} SF={:.2}) ABS(d={:.3} SF={:.2} pass={})",
+        pla.max_bending_stress_mpa,
+        pla.max_deflection_mm,
+        pla.safety_factor_yield,
+        pla.passes_yield,
+        petg.max_deflection_mm,
+        petg.safety_factor_yield,
+        abs.max_deflection_mm,
+        abs.safety_factor_yield,
+        abs.passes_yield
+    );
+    Ok((ok, detail))
+}
+
+fn eval_assembly_bom_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: AssemblySpec = serde_json::from_value(fixture["assembly"].clone())?;
+    let asm = Assembly::from_spec(spec)?;
+    let tol = fixture
+        .get("tol")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-4);
+    let (_, bom) = asm.compute_bom(tol)?;
+    let csv = export_bom_csv(&bom);
+    let md = export_bom_markdown(&bom);
+    let json = export_bom_json(&bom)?;
+
+    let rel_tol = fixture
+        .get("rel_tol_pct")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.05);
+
+    let mut ok = bom.mates_satisfied
+        && csv.contains("item_no,part_name")
+        && md.contains("# Bill of Materials")
+        && json.contains("global_center_of_mass");
+
+    if let Some(exp_unique) = fixture
+        .get("expected_unique_parts")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok = ok && bom.unique_part_count == exp_unique as usize;
+    }
+    if let Some(exp_inst) = fixture
+        .get("expected_total_instances")
+        .and_then(serde_json::Value::as_u64)
+    {
+        ok = ok && bom.total_part_instances == exp_inst as usize;
+    }
+    if let Some(exp_mass) = fixture
+        .get("expected_total_mass_g")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let err = ((bom.total_mass_g - exp_mass).abs() / exp_mass.max(1e-9)) * 100.0;
+        ok = ok && err <= rel_tol;
+    }
+    if let Some(exp_com) = fixture
+        .get("expected_global_com")
+        .and_then(serde_json::Value::as_array)
+    {
+        if exp_com.len() == 3 {
+            let ex = exp_com[0].as_f64().unwrap_or(0.0);
+            let ey = exp_com[1].as_f64().unwrap_or(0.0);
+            let ez = exp_com[2].as_f64().unwrap_or(0.0);
+            let d = ((bom.global_center_of_mass[0] - ex).powi(2)
+                + (bom.global_center_of_mass[1] - ey).powi(2)
+                + (bom.global_center_of_mass[2] - ez).powi(2))
+            .sqrt();
+            ok = ok && d <= 0.05;
+        }
+    }
+    if let Some(exp_int) = fixture
+        .get("expected_interference")
+        .and_then(serde_json::Value::as_bool)
+    {
+        ok = ok && bom.has_interference == exp_int;
+    }
+
+    let detail = format!(
+        "unique={} inst={} mass={:.3}g COM=({:.2},{:.2},{:.2}) int={} csv={}B md={}B",
+        bom.unique_part_count,
+        bom.total_part_instances,
+        bom.total_mass_g,
+        bom.global_center_of_mass[0],
+        bom.global_center_of_mass[1],
+        bom.global_center_of_mass[2],
+        bom.has_interference,
+        csv.len(),
+        md.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_assembly_explode_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: AssemblySpec = serde_json::from_value(fixture["assembly"].clone())?;
+    let asm = Assembly::from_spec(spec)?;
+    let factor = fixture
+        .get("explode_factor")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.8);
+
+    let (exploded, bom) = asm.explode(1e-4, factor)?;
+    let glb = export_exploded_glb(&exploded)?;
+    let (glb_mesh, glb_rep) = read_glb(&glb)?;
+    let svg = export_exploded_svg(&exploded, &bom)?;
+
+    let exp_metrics = analyze_mesh(&exploded.combined_mesh);
+    let orig_diag = ((bom.assembly_bbox_max[0] - bom.assembly_bbox_min[0]).powi(2)
+        + (bom.assembly_bbox_max[1] - bom.assembly_bbox_min[1]).powi(2)
+        + (bom.assembly_bbox_max[2] - bom.assembly_bbox_min[2]).powi(2))
+    .sqrt();
+    let exp_diag = ((exp_metrics.bbox_max[0] - exp_metrics.bbox_min[0]).powi(2)
+        + (exp_metrics.bbox_max[1] - exp_metrics.bbox_min[1]).powi(2)
+        + (exp_metrics.bbox_max[2] - exp_metrics.bbox_min[2]).powi(2))
+    .sqrt();
+
+    let moved_parts = exploded
+        .offsets
+        .values()
+        .filter(|o| (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt() > 1e-3)
+        .count();
+
+    let ok = glb_rep.valid
+        && glb_mesh.triangles.len() == exploded.combined_mesh.triangles.len()
+        && exp_diag > orig_diag * 1.15
+        && moved_parts >= 2
+        && svg.contains("<svg")
+        && svg.contains("explosion-leaders")
+        && svg.contains("callouts");
+
+    let detail = format!(
+        "parts={} moved={} diag={:.1}->{:.1}mm glb={}B(tris={}) svg={}B",
+        exploded.exploded_meshes.len(),
+        moved_parts,
+        orig_diag,
+        exp_diag,
+        glb.len(),
+        glb_mesh.triangles.len(),
+        svg.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_mesh_subdivide_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+    let iters = fixture
+        .get("iterations")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(2) as usize;
+
+    let (s1, r1) = subdivide_loop(mesh, 1)?;
+    let (s2, r2) = subdivide_loop(mesh, iters)?;
+    let (s2_again, _) = subdivide_loop(mesh, iters)?;
+
+    let factor = 4usize.pow(iters as u32);
+    let deterministic = s2.vertices == s2_again.vertices && s2.triangles == s2_again.triangles;
+    let ok = r1.watertight
+        && r1.euler_characteristic == 2
+        && r1.after_triangles == r1.before_triangles * 4
+        && r2.watertight
+        && r2.euler_characteristic == 2
+        && r2.after_triangles == r2.before_triangles * factor
+        && s1.triangles.len() == r1.after_triangles
+        && deterministic;
+
+    let detail = format!(
+        "tris={}->{}->{} verts={}->{} watertight={} euler={} vol_chg={:.2}% det={deterministic}",
+        r1.before_triangles,
+        r1.after_triangles,
+        r2.after_triangles,
+        r2.before_vertices,
+        r2.after_vertices,
+        r2.watertight,
+        r2.euler_characteristic,
+        r2.volume_rel_change * 100.0
+    );
+    Ok((ok, detail))
+}
+
+fn eval_mesh_decimate_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+    let method = fixture["method"].as_str().unwrap_or("qem");
+
+    let (dec, rep) = if method == "clustering" {
+        let cell = fixture
+            .get("cell_size")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(2.0);
+        decimate_mesh_clustering(mesh, cell)?
+    } else {
+        let ratio = fixture
+            .get("target_ratio")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.5);
+        decimate_mesh_qem(mesh, ratio)?
+    };
+
+    let min_red = fixture
+        .get("min_reduction_ratio")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.25);
+    let max_vol_err = fixture
+        .get("max_vol_rel_err")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.05);
+    let require_watertight = fixture
+        .get("require_watertight")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+
+    let mut ok = !dec.triangles.is_empty()
+        && rep.reduction_ratio >= min_red
+        && rep.volume_rel_err <= max_vol_err
+        && rep.bbox_max_err.is_finite();
+    if require_watertight {
+        ok = ok && rep.watertight && rep.euler_characteristic == 2;
+    }
+    if let Some(max_bbox_err) = fixture
+        .get("max_bbox_err")
+        .and_then(serde_json::Value::as_f64)
+    {
+        ok = ok && rep.bbox_max_err <= max_bbox_err;
+    }
+
+    let detail = format!(
+        "method={} tris={}->{} ({:.1}% red) vol_err={:.3}% bbox_err={:.4}mm wt={} euler={}",
+        rep.method,
+        rep.before_triangles,
+        rep.after_triangles,
+        rep.reduction_ratio * 100.0,
+        rep.volume_rel_err * 100.0,
+        rep.bbox_max_err,
+        rep.watertight,
+        rep.euler_characteristic
+    );
+    Ok((ok, detail))
+}
+
+fn eval_security_pass6_edges_fixture() -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let empty = TriangleMesh::empty();
+    let box_mesh = make_box(20.0, 20.0, 20.0, false);
+
+    // CAM guards
+    let c1 = generate_cam_toolpaths(&CamJobSpec {
+        name: "empty_ops".into(),
+        tool: CamToolParams::default(),
+        operations: vec![],
+    })
+    .is_err();
+    let c2 = generate_cam_toolpaths(&CamJobSpec {
+        name: "bad_tool".into(),
+        tool: CamToolParams {
+            tool_diameter: -2.0,
+            ..CamToolParams::default()
+        },
+        operations: vec![CamOperation::Drill {
+            name: "d".into(),
+            holes: vec![[0.0, 0.0]],
+            depth: 5.0,
+            peck_depth: None,
+            retract_z: None,
+        }],
+    })
+    .is_err();
+    let c3 = generate_cam_toolpaths(&CamJobSpec {
+        name: "oversized_tool_pocket".into(),
+        tool: CamToolParams {
+            tool_diameter: 20.0,
+            stepover: 5.0,
+            ..CamToolParams::default()
+        },
+        operations: vec![CamOperation::Pocket {
+            name: "tiny".into(),
+            boundary: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            depth: 3.0,
+            stepover: None,
+            finish_allowance: 0.0,
+        }],
+    })
+    .is_err();
+    let c4 = generate_cam_toolpaths(&CamJobSpec {
+        name: "excess_tabs".into(),
+        tool: CamToolParams::default(),
+        operations: vec![CamOperation::Profile {
+            name: "p".into(),
+            contour: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            depth: 4.0,
+            side: ProfileSide::Outside,
+            tabs: Some(HoldingTabs {
+                count: 20,
+                width: 10.0,
+                height: 2.0,
+            }),
+            climb_milling: true,
+        }],
+    })
+    .is_err();
+
+    // Stress & material guards
+    let s1 = material_by_name("Unobtanium_9000").is_err();
+    let s2 = analyze_mesh_beam_stress(
+        &box_mesh,
+        &SectionPlane::Xy { z: 10.0 },
+        &material_by_name("Al_6061_T6")?,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: Some(0.0),
+            load_value: 100.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 1.5,
+        },
+    )
+    .is_err();
+    let s3 = analyze_mesh_beam_stress(
+        &box_mesh,
+        &SectionPlane::Xy { z: 10.0 },
+        &material_by_name("Al_6061_T6")?,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: Some(100.0),
+            load_value: 0.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 1.5,
+        },
+    )
+    .is_err();
+
+    // Assembly BOM / explode guards
+    let a1 = Assembly::new("empty_asm").compute_bom(1e-4).is_err();
+    let mut a_bad = Assembly::new("neg_explode");
+    a_bad.add_part("p1", box_mesh.clone(), true, Default::default())?;
+    let a2 = a_bad.explode(1e-4, -0.5).is_err();
+
+    // Mesh subdivision / decimation guards
+    let m1 = subdivide_loop(&empty, 1).is_err();
+    let m2 = subdivide_loop(&box_mesh, 10).is_err();
+    let m3 = decimate_mesh_qem(&box_mesh, 0.0).is_err();
+    let m4 = decimate_mesh_qem_target(&box_mesh, 2).is_err();
+    let m5 = decimate_mesh_clustering(&box_mesh, 1000.0).is_err();
+
+    let ok = c1 && c2 && c3 && c4 && s1 && s2 && s3 && a1 && a2 && m1 && m2 && m3 && m4 && m5;
+    let detail = format!(
+        "cam={c1}/{c2}/{c3}/{c4} stress={s1}/{s2}/{s3} bom={a1}/{a2} mesh={m1}/{m2}/{m3}/{m4}/{m5}"
+    );
+    Ok((ok, detail))
+}
+
+fn eval_e2e_bracket_cad_cae_cam_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    // 1. Parametric bracket from DocumentSpec with VarSet/Spreadsheet
+    let doc_spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(doc_spec)?;
+    doc.recompute()?;
+    let bracket_mesh = doc.output_mesh()?.clone();
+    let metrics = analyze_mesh(&bracket_mesh);
+
+    // 2. STEP AP242 roundtrip verification
+    let step_opts = StepExportOptions {
+        schema: StepSchema::Ap242,
+        product_name: "parametric_bracket".to_string(),
+        ..StepExportOptions::default()
+    };
+    let step_rt = verify_step_roundtrip(&bracket_mesh, &step_opts, 0.05)?;
+
+    // 3. Structural cantilever beam stress analysis (Al_6061_T6) on YZ cross-section (span along X)
+    let mat = material_by_name("Al_6061_T6")?;
+    let stress_rep = analyze_mesh_beam_stress(
+        &bracket_mesh,
+        &SectionPlane::Yz { x: 15.0 },
+        &mat,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: None, // auto-inferred along X
+            load_value: 250.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 1.5,
+        },
+    )?;
+
+    // 4. Automatic 2.5D CNC CAM (drill holes + pocket + outside profile w/ tabs) -> GRBL G-code + SVG
+    let cam_tool = CamToolParams {
+        tool_diameter: 5.0,
+        stepdown: 2.0,
+        stepover: 2.0,
+        feed_rate: 900.0,
+        plunge_rate: 300.0,
+        spindle_rpm: 14_000,
+        safe_z: 10.0,
+        ..CamToolParams::default()
+    };
+    let cam_job = cam_job_from_mesh(
+        &bracket_mesh,
+        "parametric_bracket_cnc",
+        cam_tool,
+        None,
+        None,
+        Some(HoldingTabs {
+            count: 4,
+            width: 6.0,
+            height: 2.0,
+        }),
+    )?;
+    let cam_res = generate_cam_toolpaths(&cam_job)?;
+    let cam_svg = export_cam_svg(&cam_job, &cam_res)?;
+
+    // 5. True HLR 4-view technical drawing (SVG + DXF R12)
+    let draw_opts = DrawingOptions {
+        title: "PARAMETRIC BRACKET".to_string(),
+        ..DrawingOptions::default()
+    };
+    let hlr_svg = export_drawing_svg(&bracket_mesh, &draw_opts)?;
+    let hlr_dxf = export_drawing_dxf(&bracket_mesh, &draw_opts)?;
+    let svg_rep = validate_svg_drawing(&hlr_svg)?;
+    let dxf_rep = validate_dxf_r12(&hlr_dxf)?;
+
+    let ok = metrics.watertight
+        && step_rt.valid
+        && stress_rep.passes_yield
+        && stress_rep.max_deflection_mm > 0.0
+        && cam_res.zero_gouge_verified
+        && cam_res.total_tab_count == 4
+        && cam_res.gcode.contains("G90 G21 G17 G54")
+        && cam_svg.contains("<svg")
+        && svg_rep.valid
+        && dxf_rep.valid;
+
+    let detail = format!(
+        "vol={:.0} step_ok={} SF={:.2}(d={:.4}mm) cam(ops={} drills={} cut={:.0}mm gouge={:.4}) hlr({}/{})",
+        metrics.volume,
+        step_rt.valid,
+        stress_rep.safety_factor_yield,
+        stress_rep.max_deflection_mm,
+        cam_res.operations.len(),
+        cam_res.total_drill_holes,
+        cam_res.total_cutting_distance_mm,
+        cam_res.max_gouge_mm,
+        svg_rep.visible_lines,
+        svg_rep.hidden_lines
+    );
+    Ok((ok, detail))
+}
+
+fn eval_e2e_assembly_bom_stress_mesh_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: AssemblySpec = serde_json::from_value(fixture["assembly"].clone())?;
+    let asm = Assembly::from_spec(spec)?;
+    let (exploded, bom) = asm.explode(1e-4, 0.75)?;
+    let glb = export_exploded_glb(&exploded)?;
+    let (_, glb_rep) = read_glb(&glb)?;
+    let svg = export_exploded_svg(&exploded, &bom)?;
+
+    // Stress check on the load-bearing beam part from the exploded assembly
+    let arm_mesh = exploded
+        .exploded_meshes
+        .get("beam_arm")
+        .ok_or("missing beam_arm in assembly")?;
+    let arm_m = analyze_mesh(arm_mesh);
+    let mid_x = 0.5 * (arm_m.bbox_min[0] + arm_m.bbox_max[0]);
+    let stress = analyze_mesh_beam_stress(
+        arm_mesh,
+        &SectionPlane::Yz { x: mid_x },
+        &material_by_name("Steel_4140")?,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: None,
+            load_value: 1200.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 2.0,
+        },
+    )?;
+
+    // Subdivide then QEM decimate back down to verify mesh ops roundtrip
+    let (sub, sub_rep) = subdivide_loop(arm_mesh, 2)?;
+    let (_, dec_rep) = decimate_mesh_qem(&sub, 0.35)?;
+
+    let ok = bom.mates_satisfied
+        && !bom.has_interference
+        && bom.total_mass_g > 0.0
+        && glb_rep.valid
+        && svg.contains("<svg")
+        && stress.passes_yield
+        && sub_rep.watertight
+        && dec_rep.watertight
+        && dec_rep.reduction_ratio > 0.5;
+
+    let detail = format!(
+        "bom_mass={:.1}g glb={}B SF={:.2} sub_tris={} dec_tris={} wt={}",
+        bom.total_mass_g,
+        glb.len(),
+        stress.safety_factor_yield,
+        sub_rep.after_triangles,
+        dec_rep.after_triangles,
+        dec_rep.watertight
+    );
+    Ok((ok, detail))
+}
+
+fn eval_bench_cad_cae_cam_pipeline_fixture() -> Result<(bool, String), Box<dyn std::error::Error>> {
+    // 1. CNC 2.5D CAM benchmark: profile + tabs + pocket + peck drill + SVG
+    let cam_spec = CamJobSpec {
+        name: "bench_plate".to_string(),
+        tool: CamToolParams {
+            tool_diameter: 6.0,
+            stepdown: 2.0,
+            stepover: 2.5,
+            feed_rate: 1000.0,
+            plunge_rate: 300.0,
+            spindle_rpm: 15_000,
+            safe_z: 10.0,
+            ..CamToolParams::default()
+        },
+        operations: vec![
+            CamOperation::Drill {
+                name: "mounting_holes".into(),
+                holes: vec![[12.0, 12.0], [88.0, 12.0], [88.0, 58.0], [12.0, 58.0]],
+                depth: 8.0,
+                peck_depth: Some(2.0),
+                retract_z: None,
+            },
+            CamOperation::Pocket {
+                name: "center_pocket".into(),
+                boundary: vec![[25.0, 18.0], [75.0, 18.0], [75.0, 52.0], [25.0, 52.0]],
+                depth: 6.0,
+                stepover: None,
+                finish_allowance: 0.0,
+            },
+            CamOperation::Profile {
+                name: "outer_cutout".into(),
+                contour: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 70.0], [0.0, 70.0]],
+                depth: 8.0,
+                side: ProfileSide::Outside,
+                tabs: Some(HoldingTabs {
+                    count: 4,
+                    width: 8.0,
+                    height: 2.0,
+                }),
+                climb_milling: true,
+            },
+        ],
+    };
+    let t0 = Instant::now();
+    let cam_res = generate_cam_toolpaths(&cam_spec)?;
+    let _cam_svg = export_cam_svg(&cam_spec, &cam_res)?;
+    let cam_us = t0.elapsed().as_micros();
+
+    // 2. Beam stress benchmark (3D cross-section + Euler-Bernoulli solver)
+    let beam = make_box(20.0, 40.0, 250.0, false);
+    let mat = material_by_name("Al_6061_T6")?;
+    let t1 = Instant::now();
+    let stress_rep = analyze_mesh_beam_stress(
+        &beam,
+        &SectionPlane::Xy { z: 125.0 },
+        &mat,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: None,
+            load_value: 800.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 1.5,
+        },
+    )?;
+    let stress_us = t1.elapsed().as_micros();
+
+    // 3. Assembly BOM + Exploded GLB/SVG benchmark
+    let mut asm = Assembly::new("bench_bom_asm");
+    asm.add_part_with_meta(
+        "base",
+        make_box(60.0, 40.0, 10.0, false),
+        true,
+        Default::default(),
+        "Al_6061_T6".into(),
+        2.70,
+        1,
+        None,
+    )?;
+    asm.add_part_with_meta(
+        "shaft",
+        make_cylinder(8.0, 50.0, 24),
+        false,
+        freecad_rs_core::Transform3D::from_translation(Vec3(30.0, 20.0, 10.0)),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        None,
+    )?;
+    let t2 = Instant::now();
+    let (exp, bom) = asm.explode(1e-4, 0.8)?;
+    let _glb = export_exploded_glb(&exp)?;
+    let _exp_svg = export_exploded_svg(&exp, &bom)?;
+    let bom_us = t2.elapsed().as_micros();
+
+    // 4. Loop subdivision (2 iters) + QEM decimation benchmark
+    let sphere = make_sphere(15.0, 16, 12)?;
+    let t3 = Instant::now();
+    let (sub, sub_rep) = subdivide_loop(&make_box(20.0, 20.0, 20.0, false), 2)?;
+    let sub_us = t3.elapsed().as_micros();
+
+    let t4 = Instant::now();
+    let (_, dec_rep) = decimate_mesh_qem(&sphere, 0.5)?;
+    let dec_us = t4.elapsed().as_micros();
+
+    let ok = cam_res.zero_gouge_verified
+        && stress_rep.passes_yield
+        && bom.total_mass_g > 0.0
+        && sub_rep.watertight
+        && sub.triangles.len() == 192
+        && dec_rep.watertight
+        && dec_rep.reduction_ratio > 0.3;
+
+    let detail = format!(
+        "cam={}us({}B) stress={}us bom+exp={}us subdiv2={}us qem={}us",
+        cam_us,
+        cam_res.gcode.len(),
+        stress_us,
+        bom_us,
+        sub_us,
+        dec_us
+    );
+    Ok((ok, detail))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -2750,6 +3614,18 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("security_pass5_edges") => eval_security_pass5_edges_fixture(),
         Some("e2e_manufacturing_pipeline") => eval_e2e_manufacturing_pipeline_fixture(&fixture),
         Some("bench_manufacturing_pipeline") => eval_bench_manufacturing_pipeline_fixture(&fixture),
+        Some("cam_cnc") => eval_cam_cnc_fixture(&fixture),
+        Some("cam_mesh_auto") => eval_cam_mesh_auto_fixture(&fixture),
+        Some("beam_stress") => eval_beam_stress_fixture(&fixture),
+        Some("beam_stress_materials") => eval_beam_stress_materials_fixture(&fixture),
+        Some("assembly_bom") => eval_assembly_bom_fixture(&fixture),
+        Some("assembly_explode") => eval_assembly_explode_fixture(&fixture),
+        Some("mesh_subdivide") => eval_mesh_subdivide_fixture(&fixture),
+        Some("mesh_decimate") => eval_mesh_decimate_fixture(&fixture),
+        Some("security_pass6_edges") => eval_security_pass6_edges_fixture(),
+        Some("e2e_bracket_cad_cae_cam") => eval_e2e_bracket_cad_cae_cam_fixture(&fixture),
+        Some("e2e_assembly_bom_stress_mesh") => eval_e2e_assembly_bom_stress_mesh_fixture(&fixture),
+        Some("bench_cad_cae_cam_pipeline") => eval_bench_cad_cae_cam_pipeline_fixture(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

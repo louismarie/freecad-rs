@@ -521,5 +521,143 @@ fn cli_build_inspect_and_diff_pipeline() {
         .unwrap()
         .contains("<path class=\"section\""));
 
+    // 18. CNC 2.5D CAM CLI (auto-derived from STL -> GRBL G-code + SVG preview)
+    let cam_gcode = dir.join("bracket_cnc.nc");
+    let cam_svg = dir.join("bracket_cnc.svg");
+    let out_cam = Command::new(bin)
+        .args([
+            "cam",
+            stl_path.to_str().unwrap(),
+            "--tool-diameter",
+            "4.0",
+            "--stepdown",
+            "2.0",
+            "--stepover",
+            "1.8",
+            "--tabs",
+            "4",
+            "-o",
+            cam_gcode.to_str().unwrap(),
+            "--svg",
+            cam_svg.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_cam.status.success(),
+        "cam failed: {}",
+        String::from_utf8_lossy(&out_cam.stderr)
+    );
+    let cam_stdout = String::from_utf8_lossy(&out_cam.stdout);
+    assert!(cam_stdout.contains("\"zero_gouge_verified\": true"));
+    assert!(fs::read_to_string(&cam_gcode)
+        .unwrap()
+        .contains("G90 G21 G17 G54"));
+    assert!(fs::read_to_string(&cam_svg).unwrap().contains("<svg"));
+
+    // 19. Euler-Bernoulli Beam Stress CLI
+    let out_stress = Command::new(bin)
+        .args([
+            "stress",
+            stl_path.to_str().unwrap(),
+            "--plane",
+            "z=2.5",
+            "--material",
+            "Al_6061_T6",
+            "--support",
+            "cantilever-tip",
+            "--load",
+            "100",
+            "--length",
+            "100",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_stress.status.success(),
+        "stress failed: {}",
+        String::from_utf8_lossy(&out_stress.stderr)
+    );
+    let stress_stdout = String::from_utf8_lossy(&out_stress.stdout);
+    assert!(stress_stdout.contains("\"safety_factor_yield\""));
+    assert!(stress_stdout.contains("\"max_deflection_mm\""));
+
+    // 20. Assembly BOM + Exploded GLB/SVG CLI
+    let bom_csv = dir.join("bom.csv");
+    let exp_glb = dir.join("exploded.glb");
+    let exp_svg = dir.join("exploded.svg");
+    let out_bom = Command::new(bin)
+        .args([
+            "bom",
+            asm_ok_path.to_str().unwrap(),
+            "--format",
+            "csv",
+            "-o",
+            bom_csv.to_str().unwrap(),
+            "--explode",
+            "0.8",
+            "--exploded-glb",
+            exp_glb.to_str().unwrap(),
+            "--exploded-svg",
+            exp_svg.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_bom.status.success(),
+        "bom failed: {}",
+        String::from_utf8_lossy(&out_bom.stderr)
+    );
+    assert!(fs::read_to_string(&bom_csv)
+        .unwrap()
+        .contains("item_no,part_name"));
+    assert!(fs::read(&exp_glb).unwrap().starts_with(b"glTF"));
+    assert!(fs::read_to_string(&exp_svg)
+        .unwrap()
+        .contains("explosion-leaders"));
+
+    // 21. Loop Subdivision & QEM Decimation CLI
+    let sub_stl = dir.join("subdivided.stl");
+    let dec_stl = dir.join("decimated.stl");
+    let out_sub = Command::new(bin)
+        .args([
+            "subdivide",
+            stl_path.to_str().unwrap(),
+            "-o",
+            sub_stl.to_str().unwrap(),
+            "--iterations",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_sub.status.success(),
+        "subdivide failed: {}",
+        String::from_utf8_lossy(&out_sub.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_sub.stdout).contains("\"watertight\": true"));
+
+    let out_dec = Command::new(bin)
+        .args([
+            "decimate",
+            sub_stl.to_str().unwrap(),
+            "-o",
+            dec_stl.to_str().unwrap(),
+            "--ratio",
+            "0.5",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_dec.status.success(),
+        "decimate failed: {}",
+        String::from_utf8_lossy(&out_dec.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_dec.stdout).contains("\"method\": \"qem\""));
+
     let _ = fs::remove_dir_all(&dir);
 }

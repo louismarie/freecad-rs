@@ -1,0 +1,28 @@
+{
+  "kind": "beam_stress",
+  "plane": { "type": "xy", "z": 250.0 },
+  "material": "Steel_4140",
+  "load_spec": {
+    "support": "cantilever_udl",
+    "load_value": 2.0,
+    "axial_load_n": 0.0,
+    "bending_axis": "x",
+    "required_safety_factor": 2.0
+  },
+  "expected_m_max": 250000.0,
+  "expected_sigma_bending": 45.71316144241625,
+  "expected_delta_max": 0.6968469714138859,
+  "expected_sf_yield": 14.328477406024212,
+  "expected_passes_yield": true,
+  "rel_tol_pct": 0.8,
+  "document": {
+    "name": "hollow_pipe_steel4140",
+    "features": [
+      { "id": "outer", "op": "cylinder", "radius": 20.0, "height": 500.0, "segments": 64 },
+      { "id": "inner", "op": "cylinder", "radius": 12.0, "height": 508.0, "segments": 64 },
+      { "id": "inner_t", "op": "translate", "input": "inner", "dx": 0.0, "dy": 0.0, "dz": -4.0 },
+      { "id": "pipe", "op": "boolean_cut", "base": "outer", "tool": "inner_t" }
+    ],
+    "output": "pipe"
+  }
+}

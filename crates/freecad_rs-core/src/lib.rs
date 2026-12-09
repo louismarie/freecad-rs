@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod assembly;
+pub mod cam;
 pub mod csg;
 pub mod dag;
 pub mod drawing;
@@ -20,11 +21,19 @@ pub mod sketch;
 pub mod slicer;
 pub mod spreadsheet;
 pub mod step;
+pub mod stress;
 
 // Top-level re-exports for ergonomic API and backwards compatibility
 pub use assembly::{
-    Assembly, AssemblyCheckReport, AssemblyPart, AssemblyPartSpec, AssemblySpec, InterferencePair,
-    Mate, MateResidualReport, SolvedPartReport, Transform3D,
+    export_bom_csv, export_bom_json, export_bom_markdown, export_exploded_glb, export_exploded_svg,
+    Assembly, AssemblyBomReport, AssemblyCheckReport, AssemblyPart, AssemblyPartSpec, AssemblySpec,
+    BomLineItem, ExplodedAssembly, InterferencePair, Mate, MateResidualReport, SolvedPartReport,
+    Transform3D,
+};
+pub use cam::{
+    cam_job_from_mesh, export_cam_svg, generate_cam_toolpaths, min_dist_to_polygon_edges,
+    point_in_polygon_2d, CamJobSpec, CamMoveKind, CamOperation, CamOperationSummary, CamResult,
+    CamSegment, CamToolParams, HoldingTabs, ProfileSide, MAX_CAM_POCKET_RINGS, MAX_CAM_Z_PASSES,
 };
 pub use csg::{csg_common, csg_cut, csg_union};
 pub use dag::{
@@ -64,9 +73,11 @@ pub use io::{
 };
 pub use math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 pub use mesh::{
-    analyze_mesh, compact_mesh, compute_mass_properties, diagnose_mesh, diff_meshes,
-    hausdorff_distance, repair_mesh, resolve_t_junctions, weld_vertices, MassProperties,
-    MeshDiagnostics, MeshDiffReport, MeshMetrics, MeshRepairReport, TriangleMesh,
+    analyze_mesh, compact_mesh, compute_mass_properties, decimate_mesh_clustering,
+    decimate_mesh_qem, decimate_mesh_qem_target, diagnose_mesh, diff_meshes, hausdorff_distance,
+    repair_mesh, resolve_t_junctions, subdivide_loop, weld_vertices, DecimationReport,
+    MassProperties, MeshDiagnostics, MeshDiffReport, MeshMetrics, MeshRepairReport,
+    SubdivisionReport, TriangleMesh, MAX_SUBDIV_ITERATIONS, MAX_SUBDIV_TRIANGLES,
 };
 pub use nurbs::{
     clamped_uniform_knots, cox_de_boor_basis, cox_de_boor_basis_ders, find_knot_span,
@@ -104,4 +115,9 @@ pub use step::{
     import_step_mesh_with_options, parse_and_validate_step, parse_and_validate_step_with_options,
     verify_step_roundtrip, StepExportOptions, StepImportOptions, StepRoundTripReport, StepSchema,
     StepValidationReport, MAX_STEP_PAREN_DEPTH,
+};
+pub use stress::{
+    analyze_beam_from_section, analyze_mesh_beam_stress, builtin_materials, material_by_name,
+    BeamLoadSpec, BeamStressReport, BeamSupportCase, BendingAxis, MaterialPreset,
+    MaterialProperties,
 };

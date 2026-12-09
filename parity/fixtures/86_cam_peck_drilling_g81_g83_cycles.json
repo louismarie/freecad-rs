@@ -1,0 +1,33 @@
+{
+  "kind": "cam_cnc",
+  "expected_drill_holes": 6,
+  "required_gcode_tokens": ["G81 X10.0000 Y10.0000 Z-3.0000 R2.0000", "G83 X20.0000 Y15.0000 Z-10.0000 R2.0000 Q2.0000", "G80"],
+  "job": {
+    "name": "drill_g81_and_g83_pattern",
+    "tool": {
+      "tool_diameter": 5.0,
+      "stepdown": 2.0,
+      "stepover": 2.0,
+      "feed_rate": 600.0,
+      "plunge_rate": 180.0,
+      "spindle_rpm": 6000,
+      "safe_z": 12.0,
+      "retract_z": 2.0
+    },
+    "operations": [
+      {
+        "type": "drill",
+        "name": "spot_holes",
+        "holes": [[10.0, 10.0], [50.0, 10.0]],
+        "depth": 3.0
+      },
+      {
+        "type": "drill",
+        "name": "deep_mounting_holes",
+        "holes": [[20.0, 15.0], [80.0, 15.0], [80.0, 45.0], [20.0, 45.0]],
+        "depth": 10.0,
+        "peck_depth": 2.0
+      }
+    ]
+  }
+}

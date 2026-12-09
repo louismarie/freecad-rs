@@ -1,0 +1,16 @@
+{
+  "kind": "mesh_decimate",
+  "method": "clustering",
+  "cell_size": 3.0,
+  "min_reduction_ratio": 0.25,
+  "max_vol_rel_err": 0.15,
+  "max_bbox_err": 3.0,
+  "require_watertight": false,
+  "document": {
+    "name": "cluster_highres_cylinder",
+    "features": [
+      { "id": "cyl", "op": "cylinder", "radius": 18.0, "height": 40.0, "segments": 64 }
+    ],
+    "output": "cyl"
+  }
+}

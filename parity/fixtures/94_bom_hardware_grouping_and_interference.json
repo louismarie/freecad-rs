@@ -1,0 +1,69 @@
+{
+  "kind": "assembly_bom",
+  "tol": 1e-4,
+  "expected_unique_parts": 2,
+  "expected_total_instances": 5,
+  "expected_interference": false,
+  "assembly": {
+    "name": "bolted_plate_hardware_bom",
+    "parts": [
+      {
+        "name": "mount_plate",
+        "fixed": true,
+        "material": "Al_6061_T6",
+        "part_number": "PLT-100",
+        "document": {
+          "name": "mount_plate",
+          "features": [{ "id": "b", "op": "box", "sx": 60.0, "sy": 40.0, "sz": 10.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "bolt_fl",
+        "material": "Steel_1018",
+        "part_number": "ISO4762-M6x15",
+        "document": {
+          "name": "bolt_fl",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 3.0, "height": 15.0, "segments": 24 }],
+          "output": "c"
+        }
+      },
+      {
+        "name": "bolt_fr",
+        "material": "Steel_1018",
+        "part_number": "ISO4762-M6x15",
+        "document": {
+          "name": "bolt_fr",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 3.0, "height": 15.0, "segments": 24 }],
+          "output": "c"
+        }
+      },
+      {
+        "name": "bolt_rl",
+        "material": "Steel_1018",
+        "part_number": "ISO4762-M6x15",
+        "document": {
+          "name": "bolt_rl",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 3.0, "height": 15.0, "segments": 24 }],
+          "output": "c"
+        }
+      },
+      {
+        "name": "bolt_rr",
+        "material": "Steel_1018",
+        "part_number": "ISO4762-M6x15",
+        "document": {
+          "name": "bolt_rr",
+          "features": [{ "id": "c", "op": "cylinder", "radius": 3.0, "height": 15.0, "segments": 24 }],
+          "output": "c"
+        }
+      }
+    ],
+    "mates": [
+      { "type": "rigid", "part_a": "mount_plate", "part_b": "bolt_fl", "offset": [10.0, 10.0, 10.0] },
+      { "type": "rigid", "part_a": "mount_plate", "part_b": "bolt_fr", "offset": [50.0, 10.0, 10.0] },
+      { "type": "rigid", "part_a": "mount_plate", "part_b": "bolt_rl", "offset": [10.0, 30.0, 10.0] },
+      { "type": "rigid", "part_a": "mount_plate", "part_b": "bolt_rr", "offset": [50.0, 30.0, 10.0] }
+    ]
+  }
+}

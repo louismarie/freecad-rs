@@ -494,6 +494,126 @@
       "category": "benchmark",
       "description": "Full manufacturing CAD pipeline benchmark: HLR 4-view drawing + Sheet Metal fold/unfold + 50-layer slicer/G-code + structural section",
       "fixture": "fixtures/82_bench_manufacturing_pipeline.json"
+    },
+    {
+      "id": "83_cam_profile_outside_and_holding_tabs",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D outside profile contouring with cutter-radius compensation, 4 holding tabs, GRBL G-code determinism, SVG preview, and zero-gouge proof",
+      "fixture": "fixtures/83_cam_profile_outside_and_holding_tabs.json"
+    },
+    {
+      "id": "84_cam_profile_inside_slot_compensation",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D inside aperture profile contouring with inward tool-radius compensation and zero-gouge verification",
+      "fixture": "fixtures/84_cam_profile_inside_slot_compensation.json"
+    },
+    {
+      "id": "85_cam_pocket_clearing_concentric_zero_gouge",
+      "category": "cam_cnc",
+      "description": "CNC 2.5D concentric inward-offset pocket clearing across Z stepdowns verifying zero gouging outside pocket boundary",
+      "fixture": "fixtures/85_cam_pocket_clearing_concentric_zero_gouge.json"
+    },
+    {
+      "id": "86_cam_peck_drilling_g81_g83_cycles",
+      "category": "cam_cnc",
+      "description": "CNC canned drilling cycles (G81 simple drill & G83 peck drill with Q increment and G80 cancel) with exact travel accounting",
+      "fixture": "fixtures/86_cam_peck_drilling_g81_g83_cycles.json"
+    },
+    {
+      "id": "87_cam_mesh_auto_plate_gcode_svg",
+      "category": "cam_cnc",
+      "description": "Automatic 3D-mesh-to-2.5D-CAM derivation on a perforated & pocketed plate producing drill, pocket, and tabbed profile GRBL G-code + SVG",
+      "fixture": "fixtures/87_cam_mesh_auto_plate_gcode_svg.json"
+    },
+    {
+      "id": "88_stress_cantilever_tip_rect_al6061",
+      "category": "beam_stress",
+      "description": "Euler-Bernoulli cantilever tip-load stress, deflection, and yield safety factor on rectangular Al_6061_T6 beam vs closed-form Roark formula",
+      "fixture": "fixtures/88_stress_cantilever_tip_rect_al6061.json"
+    },
+    {
+      "id": "89_stress_cantilever_udl_hollow_pipe_steel4140",
+      "category": "beam_stress",
+      "description": "Euler-Bernoulli cantilever UDL stress & deflection on hollow circular Steel_4140 pipe vs analytical Timoshenko solution",
+      "fixture": "fixtures/89_stress_cantilever_udl_hollow_pipe_steel4140.json"
+    },
+    {
+      "id": "90_stress_simply_supported_mid_ibeam_steel1018",
+      "category": "beam_stress",
+      "description": "Simply supported midspan point-load bending stress, deflection, and SF on structural Steel_1018 I-beam",
+      "fixture": "fixtures/90_stress_simply_supported_mid_ibeam_steel1018.json"
+    },
+    {
+      "id": "91_stress_simply_supported_udl_ti6al4v_axial",
+      "category": "beam_stress",
+      "description": "Simply supported UDL + combined axial tension stress & yield SF on Ti_6Al_4V structural strut",
+      "fixture": "fixtures/91_stress_simply_supported_udl_ti6al4v_axial.json"
+    },
+    {
+      "id": "92_stress_polymer_pla_petg_abs_yield_check",
+      "category": "beam_stress",
+      "description": "Built-in additive polymer library (PLA, PETG, ABS) comparative deflection stiffness & yield pass/fail verification",
+      "fixture": "fixtures/92_stress_polymer_pla_petg_abs_yield_check.json"
+    },
+    {
+      "id": "93_bom_multimaterial_mass_com_rollup",
+      "category": "assembly_bom",
+      "description": "Multi-material mated assembly BOM (Al_6061_T6 + Steel_1018 + Ti_6Al_4V) verifying exact mass rollup, global COM, CSV/MD/JSON export",
+      "fixture": "fixtures/93_bom_multimaterial_mass_com_rollup.json"
+    },
+    {
+      "id": "94_bom_hardware_grouping_and_interference",
+      "category": "assembly_bom",
+      "description": "Assembly BOM hardware part-number grouping (4x M6 bolts rolled up into 1 line item) with zero-interference verification",
+      "fixture": "fixtures/94_bom_hardware_grouping_and_interference.json"
+    },
+    {
+      "id": "95_bom_exploded_view_glb_and_svg",
+      "category": "assembly_bom",
+      "description": "Radial exploded-view 3D binary GLB roundtrip & isometric technical SVG with explosion leader lines and BOM callout bubbles",
+      "fixture": "fixtures/95_bom_exploded_view_glb_and_svg.json"
+    },
+    {
+      "id": "96_mesh_loop_subdivision_watertight_cube",
+      "category": "mesh_ops",
+      "description": "Charles Loop C^2 triangle mesh subdivision (1 & 2 iterations) preserving watertight Euler=2 manifold topology & determinism",
+      "fixture": "fixtures/96_mesh_loop_subdivision_watertight_cube.json"
+    },
+    {
+      "id": "97_mesh_qem_decimation_sphere_and_cylinder",
+      "category": "mesh_ops",
+      "description": "Garland-Heckbert QEM edge-collapse decimation on sphere preserving watertight Euler=2 manifoldness with bounded volume & bbox error",
+      "fixture": "fixtures/97_mesh_qem_decimation_sphere_and_cylinder.json"
+    },
+    {
+      "id": "98_mesh_vertex_clustering_decimation_bounds",
+      "category": "mesh_ops",
+      "description": "Deterministic uniform-grid vertex-clustering decimation on cylinder with explicit volume & bbox error bounds",
+      "fixture": "fixtures/98_mesh_vertex_clustering_decimation_bounds.json"
+    },
+    {
+      "id": "99_edge_degenerate_cam_stress_bom_meshops",
+      "category": "security_hardening",
+      "description": "Adversarial & degenerate input rejection across CAM, beam stress, material library, BOM/explode, Loop subdivision, and QEM/clustering",
+      "fixture": "fixtures/99_edge_degenerate_cam_stress_bom_meshops.json"
+    },
+    {
+      "id": "100_e2e_parametric_bracket_step_stress_cam_hlr",
+      "category": "manufacturing_e2e",
+      "description": "Full end-to-end CAD->CAE->CAM->Drawing pipeline: Spreadsheet parametric bracket -> STEP AP242 roundtrip -> Al_6061_T6 beam stress -> CNC G-code/SVG -> HLR 4-view drawing",
+      "fixture": "fixtures/100_e2e_parametric_bracket_step_stress_cam_hlr.json"
+    },
+    {
+      "id": "101_e2e_assembly_bom_explode_stress_subdiv",
+      "category": "manufacturing_e2e",
+      "description": "End-to-end mated assembly BOM + exploded GLB/SVG + Steel_4140 beam stress check + Loop subdivision & QEM decimation verification",
+      "fixture": "fixtures/101_e2e_assembly_bom_explode_stress_subdiv.json"
+    },
+    {
+      "id": "102_bench_cad_cae_cam_pipeline",
+      "category": "benchmark",
+      "description": "Full Pass-6 CAD/CAE/CAM pipeline benchmark: CNC 2.5D CAM + Euler-Bernoulli stress + Assembly BOM/exploded GLB/SVG + Loop subdiv + QEM decimation",
+      "fixture": "fixtures/102_bench_cad_cae_cam_pipeline.json"
     }
   ]
 }

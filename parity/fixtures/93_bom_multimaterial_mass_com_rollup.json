@@ -1,0 +1,59 @@
+{
+  "kind": "assembly_bom",
+  "tol": 1e-4,
+  "expected_unique_parts": 3,
+  "expected_total_instances": 3,
+  "expected_total_mass_g": 83.54,
+  "expected_global_com": [20.0, 20.0, 19.4583433],
+  "expected_interference": false,
+  "rel_tol_pct": 0.05,
+  "assembly": {
+    "name": "multimaterial_column_assembly",
+    "parts": [
+      {
+        "name": "base_plate",
+        "fixed": true,
+        "material": "Al_6061_T6",
+        "document": {
+          "name": "base_plate",
+          "features": [{ "id": "b", "op": "box", "sx": 40.0, "sy": 40.0, "sz": 10.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "steel_post",
+        "material": "Steel_1018",
+        "document": {
+          "name": "steel_post",
+          "features": [{ "id": "p", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 40.0 }],
+          "output": "p"
+        }
+      },
+      {
+        "name": "ti_cap",
+        "material": "Ti_6Al_4V",
+        "document": {
+          "name": "ti_cap",
+          "features": [{ "id": "c", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 5.0 }],
+          "output": "c"
+        }
+      }
+    ],
+    "mates": [
+      {
+        "type": "rigid",
+        "part_a": "base_plate",
+        "part_b": "steel_post",
+        "offset": [15.0, 15.0, 10.0],
+        "rotation_deg": [0.0, 0.0, 0.0]
+      },
+      {
+        "type": "rigid",
+        "part_a": "base_plate",
+        "part_b": "ti_cap",
+        "offset": [10.0, 10.0, 50.0],
+        "rotation_deg": [0.0, 0.0, 0.0]
+      }
+    ]
+  }
+}

@@ -2,16 +2,19 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, analyze_mesh_section, build_sheet_metal, compute_mass_properties, diagnose_mesh,
-    diff_meshes, dxf_to_pad, dxf_to_revolve, export_drawing_dxf, export_drawing_svg,
-    export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg, export_step,
-    generate_gcode, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
-    project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj,
-    read_stl_auto, repair_mesh, slice_mesh, validate_dxf_r12, validate_svg_drawing,
-    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
-    write_stl_binary, Assembly, Document, DrawingOptions, DxfImportOptions, ProjectionView,
-    RevolveAxis, SectionPlane, SheetMetalPart, SliceOptions, StepExportOptions, StepImportOptions,
-    StepSchema, TriangleMesh,
+    analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section, build_sheet_metal,
+    cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering, decimate_mesh_qem,
+    diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve, export_bom_csv, export_bom_json,
+    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
+    export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
+    export_section_svg, export_step, generate_cam_toolpaths, generate_gcode, import_dxf_2d,
+    import_step_mesh, import_step_mesh_with_options, material_by_name, project_mesh_views,
+    read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
+    slice_mesh, subdivide_loop, validate_dxf_r12, validate_svg_drawing, write_3mf_bytes,
+    write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii, write_stl_binary,
+    Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams, Document,
+    DrawingOptions, DxfImportOptions, HoldingTabs, ProjectionView, RevolveAxis, SectionPlane,
+    SheetMetalPart, SliceOptions, StepExportOptions, StepImportOptions, StepSchema, TriangleMesh,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,11 +53,18 @@ impl From<CliRevolveAxis> for RevolveAxis {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliBomFormat {
+    Markdown,
+    Csv,
+    Json,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD kernel, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer & G-code, structural cross-section Ix/Iy analyzer, STEP AP214/AP242, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF, and Assembly mates."
+    about = "Parametric Rust CAD/CAE/CAM kernel: Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer, CNC 2.5D CAM & GRBL G-code, Euler-Bernoulli beam stress & deflection, Assembly BOM & exploded views, Loop subdivision / QEM decimation, STEP AP214/AP242, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -324,6 +334,180 @@ enum Command {
         svg: Option<PathBuf>,
 
         /// Emit machine-readable JSON cross-section properties report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Generate 2.5D CNC milling toolpaths (Profile + holding tabs, Pocket clearing, G81/G83 Peck Drill) and RS-274 / GRBL G-code
+    Cam {
+        /// Input CamJobSpec JSON file OR 3D CAD/mesh file (.json, .fcstd, .stl, .obj, .glb, .3mf, .step/.stp)
+        input: PathBuf,
+
+        /// End-mill / drill cutter diameter in mm (used when deriving from a 3D mesh)
+        #[arg(long, default_value_t = 6.0)]
+        tool_diameter: f64,
+
+        /// Axial stepdown per Z pass in mm
+        #[arg(long, default_value_t = 1.5)]
+        stepdown: f64,
+
+        /// Radial pocket clearing stepover in mm
+        #[arg(long, default_value_t = 2.7)]
+        stepover: f64,
+
+        /// XY cutting feed rate in mm/min
+        #[arg(long, default_value_t = 800.0)]
+        feed_rate: f64,
+
+        /// Z plunging feed rate in mm/min
+        #[arg(long, default_value_t = 250.0)]
+        plunge_rate: f64,
+
+        /// Spindle speed in RPM
+        #[arg(long, default_value_t = 12000)]
+        spindle_rpm: u32,
+
+        /// Safe rapid Z clearance height in mm
+        #[arg(long, default_value_t = 10.0)]
+        safe_z: f64,
+
+        /// Optional Z height to slice a 3D mesh for automatic 2.5D contour extraction
+        #[arg(long)]
+        slice_z: Option<f64>,
+
+        /// Optional cut depth in mm when deriving from a 3D mesh
+        #[arg(long)]
+        depth: Option<f64>,
+
+        /// Optional holding tab count when deriving outside profile from a 3D mesh
+        #[arg(long)]
+        tabs: Option<usize>,
+
+        /// Optional GRBL / RS-274 G-code output path (.nc or .gcode)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Optional 2D SVG toolpath preview output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Emit machine-readable JSON CAM report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Euler-Bernoulli static beam bending & axial stress, deflection, and yield safety-factor calculator
+    Stress {
+        /// Input CAD/mesh/model file (.json, .fcstd, .stl, .obj, .glb, .3mf, or .step/.stp)
+        input: PathBuf,
+
+        /// Cross-section cut plane (`z=50`, `y=0`, `x=10`, or `ox,oy,oz:nx,ny,nz`)
+        #[arg(long, default_value = "z=50")]
+        plane: String,
+
+        /// Engineering material preset (`Al_6061_T6`, `Steel_1018`, `Steel_4140`, `Ti_6Al_4V`, `PLA`, `PETG`, `ABS`)
+        #[arg(long, default_value = "Al_6061_T6")]
+        material: String,
+
+        /// Beam support & load case (`cantilever-tip`, `cantilever-udl`, `simply-supported-mid`, `simply-supported-udl`)
+        #[arg(long, default_value = "cantilever-tip")]
+        support: String,
+
+        /// Applied transverse load (`N` for point tip/midspan loads; `N/mm` for UDL)
+        #[arg(long, default_value_t = 1000.0)]
+        load: f64,
+
+        /// Optional beam span length in mm (auto-inferred along plane normal if omitted)
+        #[arg(long)]
+        length: Option<f64>,
+
+        /// Optional axial force in Newtons (positive = tension, negative = compression)
+        #[arg(long, default_value_t = 0.0)]
+        axial: f64,
+
+        /// Neutral bending axis (`x`, `y`, `major`, `minor`)
+        #[arg(long, default_value = "x")]
+        axis: String,
+
+        /// Minimum required yield safety factor
+        #[arg(long, default_value_t = 1.5)]
+        min_sf: f64,
+
+        /// Emit machine-readable JSON stress report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Compute multi-part Assembly Bill of Materials (BOM), global mass/COM rollup, and radial exploded views (GLB + SVG)
+    Bom {
+        /// Path to declarative assembly JSON specification
+        assembly: PathBuf,
+
+        /// BOM output table format (markdown, csv, json)
+        #[arg(long, value_enum, default_value_t = CliBomFormat::Markdown)]
+        format: CliBomFormat,
+
+        /// Mate constraint residual tolerance (mm)
+        #[arg(long, default_value_t = 1e-4)]
+        tol: f64,
+
+        /// Optional output file for formatted BOM table
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Radial explosion displacement multiplier (e.g. 0.75)
+        #[arg(long, default_value_t = 0.75)]
+        explode: f64,
+
+        /// Optional exploded-view 3D binary GLB output path
+        #[arg(long)]
+        exploded_glb: Option<PathBuf>,
+
+        /// Optional exploded-view isometric SVG output path
+        #[arg(long)]
+        exploded_svg: Option<PathBuf>,
+
+        /// Emit machine-readable JSON BOM report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Subdivide a triangle mesh using topology-preserving Charles Loop subdivision
+    Subdivide {
+        /// Input CAD/mesh/model file
+        input: PathBuf,
+
+        /// Output mesh path (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+
+        /// Number of Loop subdivision iterations (1..=6)
+        #[arg(long, default_value_t = 1)]
+        iterations: usize,
+
+        /// Emit machine-readable JSON subdivision report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Decimate a triangle mesh via Garland-Heckbert QEM edge collapse or uniform grid vertex clustering
+    Decimate {
+        /// Input CAD/mesh/model file
+        input: PathBuf,
+
+        /// Output mesh path (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+
+        /// QEM target triangle retention ratio in (0.0, 1.0] (ignored when --cell-size is provided)
+        #[arg(long, default_value_t = 0.5)]
+        ratio: f64,
+
+        /// Optional grid cell size in mm to use vertex-clustering decimation instead of QEM
+        #[arg(long)]
+        cell_size: Option<f64>,
+
+        /// Emit machine-readable JSON decimation report
         #[arg(long)]
         json: bool,
     },
@@ -1272,6 +1456,362 @@ fn run_section(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_cam(
+    input: &Path,
+    tool_diameter: f64,
+    stepdown: f64,
+    stepover: f64,
+    feed_rate: f64,
+    plunge_rate: f64,
+    spindle_rpm: u32,
+    safe_z: f64,
+    slice_z: Option<f64>,
+    depth: Option<f64>,
+    tabs: Option<usize>,
+    output: Option<&Path>,
+    svg_out: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let t0 = Instant::now();
+    let ext = file_ext_lower(input);
+    let spec: CamJobSpec = if ext == "json" {
+        let raw = fs::read_to_string(input)
+            .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
+        if let Ok(cam_spec) = serde_json::from_str::<CamJobSpec>(&raw) {
+            cam_spec
+        } else {
+            let mesh = load_mesh(input)?;
+            let name = input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("cnc_part");
+            let tool = CamToolParams {
+                tool_diameter,
+                stepdown,
+                stepover,
+                feed_rate,
+                plunge_rate,
+                spindle_rpm,
+                safe_z,
+                ..CamToolParams::default()
+            };
+            let tab_spec = tabs.map(|count| HoldingTabs {
+                count,
+                width: (tool_diameter * 1.2).max(4.0),
+                height: (stepdown * 1.2).max(1.5),
+            });
+            cam_job_from_mesh(&mesh, name, tool, slice_z, depth, tab_spec)
+                .map_err(|e| format!("CAM derivation failed: {e}"))?
+        }
+    } else {
+        let mesh = load_mesh(input)?;
+        let name = input
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("cnc_part");
+        let tool = CamToolParams {
+            tool_diameter,
+            stepdown,
+            stepover,
+            feed_rate,
+            plunge_rate,
+            spindle_rpm,
+            safe_z,
+            ..CamToolParams::default()
+        };
+        let tab_spec = tabs.map(|count| HoldingTabs {
+            count,
+            width: (tool_diameter * 1.2).max(4.0),
+            height: (stepdown * 1.2).max(1.5),
+        });
+        cam_job_from_mesh(&mesh, name, tool, slice_z, depth, tab_spec)
+            .map_err(|e| format!("CAM derivation failed: {e}"))?
+    };
+
+    let res = generate_cam_toolpaths(&spec).map_err(|e| format!("CAM generation failed: {e}"))?;
+
+    if let Some(out_path) = output {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create output dir `{}`: {e}", parent.display())
+                })?;
+            }
+        }
+        fs::write(out_path, &res.gcode)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+
+    if let Some(svg_path) = svg_out {
+        let svg = export_cam_svg(&spec, &res).map_err(|e| format!("CAM SVG export failed: {e}"))?;
+        if let Some(parent) = svg_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create output dir `{}`: {e}", parent.display())
+                })?;
+            }
+        }
+        fs::write(svg_path, svg)
+            .map_err(|e| format!("failed to write `{}`: {e}", svg_path.display()))?;
+    }
+
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if json {
+        let out = serde_json::json!({
+            "job_name": res.job_name,
+            "operations": res.operations,
+            "total_rapid_distance_mm": res.total_rapid_distance_mm,
+            "total_cutting_distance_mm": res.total_cutting_distance_mm,
+            "total_plunge_distance_mm": res.total_plunge_distance_mm,
+            "estimated_time_s": res.estimated_time_s,
+            "total_pass_count": res.total_pass_count,
+            "total_tab_count": res.total_tab_count,
+            "total_drill_holes": res.total_drill_holes,
+            "max_gouge_mm": res.max_gouge_mm,
+            "zero_gouge_verified": res.zero_gouge_verified,
+            "gcode_bytes": res.gcode.len(),
+            "elapsed_ms": elapsed_ms,
+        });
+        let s = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+        println!("{s}");
+    } else {
+        println!(
+            "CAM `{}`: {} ops | passes={} | tabs={} | drills={} | elapsed={:.2} ms",
+            res.job_name,
+            res.operations.len(),
+            res.total_pass_count,
+            res.total_tab_count,
+            res.total_drill_holes,
+            elapsed_ms
+        );
+        println!(
+            "  distances: cut={:.2} mm | plunge={:.2} mm | rapid={:.2} mm | est={:.1} s",
+            res.total_cutting_distance_mm,
+            res.total_plunge_distance_mm,
+            res.total_rapid_distance_mm,
+            res.estimated_time_s
+        );
+        println!(
+            "  zero-gouge: {} (max_gouge={:.5} mm) | gcode={} B",
+            res.zero_gouge_verified,
+            res.max_gouge_mm,
+            res.gcode.len()
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stress(
+    input: &Path,
+    plane_str: &str,
+    material_name: &str,
+    support_str: &str,
+    load: f64,
+    length: Option<f64>,
+    axial: f64,
+    axis_str: &str,
+    min_sf: f64,
+    json: bool,
+) -> Result<(), String> {
+    let t0 = Instant::now();
+    let mesh = load_mesh(input)?;
+    let plane = SectionPlane::parse_str(plane_str).map_err(|e| e.to_string())?;
+    let mat = material_by_name(material_name).map_err(|e| e.to_string())?;
+    let support = BeamSupportCase::parse_str(support_str).map_err(|e| e.to_string())?;
+    let bending_axis = BendingAxis::parse_str(axis_str).map_err(|e| e.to_string())?;
+    let spec = BeamLoadSpec {
+        support,
+        span_length_mm: length,
+        load_value: load,
+        axial_load_n: axial,
+        bending_axis,
+        required_safety_factor: min_sf,
+    };
+    let rep = analyze_mesh_beam_stress(&mesh, &plane, &mat, &spec)
+        .map_err(|e| format!("beam stress analysis failed: {e}"))?;
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    if json {
+        let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        println!("{s}");
+    } else {
+        println!(
+            "Beam Stress `{}` ({:?}, material={}, L={:.2} mm, elapsed={:.2} ms):",
+            input.display(),
+            rep.support,
+            rep.material.name,
+            rep.span_length_mm,
+            elapsed_ms
+        );
+        println!(
+            "  section:    A={:.3} mm^2 | I={:.3} mm^4 | S={:.3} mm^3 | c={:.3} mm",
+            rep.cross_section_area_mm2,
+            rep.effective_moment_of_inertia_mm4,
+            rep.effective_section_modulus_mm3,
+            rep.extreme_fiber_distance_mm
+        );
+        println!(
+            "  bending:    M_max={:.2} N*mm | sigma_b={:.3} MPa | sigma_a={:.3} MPa | sigma_max={:.3} MPa",
+            rep.max_bending_moment_n_mm,
+            rep.max_bending_stress_mpa,
+            rep.axial_stress_mpa,
+            rep.max_combined_stress_mpa
+        );
+        println!(
+            "  deflection: delta_max={:.4} mm (L/{:.1}) | SF_yield={:.3} (req {:.2}) -> {}",
+            rep.max_deflection_mm,
+            rep.deflection_span_ratio,
+            rep.safety_factor_yield,
+            rep.required_safety_factor,
+            if rep.passes_yield { "PASS" } else { "FAIL" }
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bom(
+    assembly_path: &Path,
+    format: CliBomFormat,
+    tol: f64,
+    output: Option<&Path>,
+    explode: f64,
+    exploded_glb: Option<&Path>,
+    exploded_svg: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(assembly_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", assembly_path.display()))?;
+    let asm = Assembly::from_json(&raw).map_err(|e| format!("invalid assembly JSON: {e}"))?;
+
+    let need_explode = exploded_glb.is_some() || exploded_svg.is_some();
+    let (bom, exploded_opt) = if need_explode {
+        let (exp, report) = asm
+            .explode(tol, explode)
+            .map_err(|e| format!("assembly explode/BOM failed: {e}"))?;
+        (report, Some(exp))
+    } else {
+        let (_, report) = asm
+            .compute_bom(tol)
+            .map_err(|e| format!("assembly BOM failed: {e}"))?;
+        (report, None)
+    };
+
+    if let Some(exp) = &exploded_opt {
+        if let Some(glb_path) = exploded_glb {
+            let bytes =
+                export_exploded_glb(exp).map_err(|e| format!("exploded GLB export failed: {e}"))?;
+            if let Some(parent) = glb_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+            }
+            fs::write(glb_path, bytes)
+                .map_err(|e| format!("failed to write `{}`: {e}", glb_path.display()))?;
+        }
+        if let Some(svg_path) = exploded_svg {
+            let svg = export_exploded_svg(exp, &bom)
+                .map_err(|e| format!("exploded SVG export failed: {e}"))?;
+            if let Some(parent) = svg_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+            }
+            fs::write(svg_path, svg)
+                .map_err(|e| format!("failed to write `{}`: {e}", svg_path.display()))?;
+        }
+    }
+
+    let effective_fmt = if json { CliBomFormat::Json } else { format };
+    let rendered = match effective_fmt {
+        CliBomFormat::Markdown => export_bom_markdown(&bom),
+        CliBomFormat::Csv => export_bom_csv(&bom),
+        CliBomFormat::Json => export_bom_json(&bom).map_err(|e| e.to_string())?,
+    };
+
+    if let Some(out_path) = output {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::write(out_path, &rendered)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+    print!("{rendered}");
+    if !rendered.ends_with('\n') {
+        println!();
+    }
+    Ok(())
+}
+
+fn run_subdivide(input: &Path, output: &Path, iterations: usize, json: bool) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let (sub, rep) =
+        subdivide_loop(&mesh, iterations).map_err(|e| format!("subdivision failed: {e}"))?;
+    let name = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("subdivided");
+    write_mesh_output(&sub, name, output, false, StepSchema::Ap242)?;
+    if json {
+        let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        println!("{s}");
+    } else {
+        println!(
+            "Subdivided `{}` -> `{}` (iters={}): {} -> {} tris | watertight={} | euler={}",
+            input.display(),
+            output.display(),
+            rep.iterations,
+            rep.before_triangles,
+            rep.after_triangles,
+            rep.watertight,
+            rep.euler_characteristic
+        );
+    }
+    Ok(())
+}
+
+fn run_decimate(
+    input: &Path,
+    output: &Path,
+    ratio: f64,
+    cell_size: Option<f64>,
+    json: bool,
+) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let (dec, rep) = if let Some(cs) = cell_size {
+        decimate_mesh_clustering(&mesh, cs).map_err(|e| format!("decimation failed: {e}"))?
+    } else {
+        decimate_mesh_qem(&mesh, ratio).map_err(|e| format!("decimation failed: {e}"))?
+    };
+    let name = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("decimated");
+    write_mesh_output(&dec, name, output, false, StepSchema::Ap242)?;
+    if json {
+        let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        println!("{s}");
+    } else {
+        println!(
+            "Decimated ({}) `{}` -> `{}`: {} -> {} tris ({:.1}% reduction) | vol_err={:.3}% | bbox_err={:.4}mm | watertight={}",
+            rep.method,
+            input.display(),
+            output.display(),
+            rep.before_triangles,
+            rep.after_triangles,
+            rep.reduction_ratio * 100.0,
+            rep.volume_rel_err * 100.0,
+            rep.bbox_max_err,
+            rep.watertight
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -1456,9 +1996,116 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Cam {
+            input,
+            tool_diameter,
+            stepdown,
+            stepover,
+            feed_rate,
+            plunge_rate,
+            spindle_rpm,
+            safe_z,
+            slice_z,
+            depth,
+            tabs,
+            output,
+            svg,
+            json,
+        }) => match run_cam(
+            &input,
+            tool_diameter,
+            stepdown,
+            stepover,
+            feed_rate,
+            plunge_rate,
+            spindle_rpm,
+            safe_z,
+            slice_z,
+            depth,
+            tabs,
+            output.as_deref(),
+            svg.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Stress {
+            input,
+            plane,
+            material,
+            support,
+            load,
+            length,
+            axial,
+            axis,
+            min_sf,
+            json,
+        }) => match run_stress(
+            &input, &plane, &material, &support, load, length, axial, &axis, min_sf, json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Bom {
+            assembly,
+            format,
+            tol,
+            output,
+            explode,
+            exploded_glb,
+            exploded_svg,
+            json,
+        }) => match run_bom(
+            &assembly,
+            format,
+            tol,
+            output.as_deref(),
+            explode,
+            exploded_glb.as_deref(),
+            exploded_svg.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Subdivide {
+            input,
+            output,
+            iterations,
+            json,
+        }) => match run_subdivide(&input, &output, iterations, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Decimate {
+            input,
+            output,
+            ratio,
+            cell_size,
+            json,
+        }) => match run_decimate(&input, &output, ratio, cell_size, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

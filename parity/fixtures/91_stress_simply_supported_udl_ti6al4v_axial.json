@@ -1,0 +1,27 @@
+{
+  "kind": "beam_stress",
+  "plane": { "type": "xy", "z": 400.0 },
+  "material": "Ti_6Al_4V",
+  "load_spec": {
+    "support": "simply_supported_udl",
+    "load_value": 10.0,
+    "axial_load_n": 15000.0,
+    "bending_axis": "x",
+    "required_safety_factor": 3.0
+  },
+  "expected_m_max": 800000.0,
+  "expected_sigma_bending": 64.0,
+  "expected_sigma_axial": 10.0,
+  "expected_sigma_max": 74.0,
+  "expected_delta_max": 1.4997070884592853,
+  "expected_sf_yield": 11.891891891891891,
+  "expected_passes_yield": true,
+  "rel_tol_pct": 0.01,
+  "document": {
+    "name": "ti6al4v_strut_30x50x800",
+    "features": [
+      { "id": "strut", "op": "box", "sx": 30.0, "sy": 50.0, "sz": 800.0 }
+    ],
+    "output": "strut"
+  }
+}

@@ -1,8 +1,11 @@
 use crate::csg::csg_common;
 use crate::dag::{Document, DocumentSpec};
+use crate::drawing::{project_mesh_view, ProjectionView};
 use crate::error::{CadError, CadResult};
+use crate::gltf::write_glb;
 use crate::math::Vec3;
-use crate::mesh::{analyze_mesh, TriangleMesh};
+use crate::mesh::{analyze_mesh, compute_mass_properties, TriangleMesh};
+use crate::stress::material_by_name;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{Add, Sub};
@@ -233,6 +236,10 @@ impl Mate {
     }
 }
 
+fn default_one() -> usize {
+    1
+}
+
 /// Declarative part specification inside a JSON `AssemblySpec`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AssemblyPartSpec {
@@ -244,9 +251,22 @@ pub struct AssemblyPartSpec {
     pub initial_translation: [f64; 3],
     #[serde(default)]
     pub initial_rotation_deg: [f64; 3],
+    /// Optional engineering material preset name (`Al_6061_T6`, `Steel_1018`, `Steel_4140`,
+    /// `Ti_6Al_4V`, `PLA`, `PETG`, `ABS`, or custom label when `density_g_cm3` is given).
+    #[serde(default)]
+    pub material: Option<String>,
+    /// Optional explicit material density in g/cm^3 (overrides preset lookup).
+    #[serde(default)]
+    pub density_g_cm3: Option<f64>,
+    /// BOM quantity for this part entry (default `1`).
+    #[serde(default = "default_one")]
+    pub quantity: usize,
+    /// Optional shared part number used to group identical hardware instances in BOM rollups.
+    #[serde(default)]
+    pub part_number: Option<String>,
 }
 
-/// Declarative JSON assembly specification (`freecad-rs check-assembly`).
+/// Declarative JSON assembly specification (`freecad-rs check-assembly` & `freecad-rs bom`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AssemblySpec {
     #[serde(default = "default_asm_name")]
@@ -267,6 +287,10 @@ pub struct AssemblyPart {
     pub mesh: TriangleMesh,
     pub fixed: bool,
     pub initial_transform: Transform3D,
+    pub material: String,
+    pub density_g_cm3: f64,
+    pub quantity: usize,
+    pub part_number: Option<String>,
 }
 
 /// Per-part solved pose and metrics.
@@ -345,7 +369,18 @@ impl Assembly {
             doc.recompute()?;
             let mesh = doc.output_mesh()?.clone();
             let t = Transform3D::from_euler_deg(p.initial_rotation_deg, p.initial_translation);
-            asm.add_part(p.name, mesh, p.fixed, t)?;
+            let (material, density) =
+                resolve_part_material(p.material.as_deref(), p.density_g_cm3)?;
+            asm.add_part_with_meta(
+                p.name,
+                mesh,
+                p.fixed,
+                t,
+                material,
+                density,
+                p.quantity,
+                p.part_number,
+            )?;
         }
         for m in spec.mates {
             asm.add_mate(m)?;
@@ -366,11 +401,47 @@ impl Assembly {
         fixed: bool,
         initial_transform: Transform3D,
     ) -> CadResult<()> {
+        self.add_part_with_meta(
+            name,
+            mesh,
+            fixed,
+            initial_transform,
+            "Generic".to_string(),
+            1.0,
+            1,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_part_with_meta(
+        &mut self,
+        name: impl Into<String>,
+        mesh: TriangleMesh,
+        fixed: bool,
+        initial_transform: Transform3D,
+        material: String,
+        density_g_cm3: f64,
+        quantity: usize,
+        part_number: Option<String>,
+    ) -> CadResult<()> {
         let name = name.into();
         if self.parts.contains_key(&name) {
             return Err(CadError::InvalidParameter {
                 name,
                 reason: "duplicate part name in assembly".to_string(),
+            });
+        }
+        if !density_g_cm3.is_finite() || density_g_cm3 <= 0.0 {
+            return Err(CadError::InvalidParameter {
+                name: format!("{name}.density_g_cm3"),
+                reason: "density_g_cm3 must be finite and > 0".to_string(),
+            });
+        }
+        if quantity == 0 {
+            return Err(CadError::InvalidParameter {
+                name: format!("{name}.quantity"),
+                reason: "quantity must be >= 1".to_string(),
             });
         }
         self.part_order.push(name.clone());
@@ -381,6 +452,10 @@ impl Assembly {
                 mesh,
                 fixed,
                 initial_transform,
+                material,
+                density_g_cm3,
+                quantity,
+                part_number,
             },
         );
         Ok(())
@@ -1190,4 +1265,612 @@ fn has_strictly_interior_vertex(a: &TriangleMesh, b: &TriangleMesh) -> bool {
         }
     }
     false
+}
+
+fn resolve_part_material(
+    material: Option<&str>,
+    density_override: Option<f64>,
+) -> CadResult<(String, f64)> {
+    if let Some(d) = density_override {
+        if !d.is_finite() || d <= 0.0 {
+            return Err(CadError::InvalidParameter {
+                name: "density_g_cm3".to_string(),
+                reason: "density_g_cm3 must be finite and > 0".to_string(),
+            });
+        }
+        let label = material
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Custom")
+            .to_string();
+        return Ok((label, d));
+    }
+    if let Some(mat_name) = material.map(str::trim).filter(|s| !s.is_empty()) {
+        let props = material_by_name(mat_name)?;
+        return Ok((props.name, props.density_g_cm3));
+    }
+    Ok(("Generic".to_string(), 1.0))
+}
+
+/// Single deterministic row in an assembly Bill of Materials (BOM).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BomLineItem {
+    pub item_no: usize,
+    pub part_name: String,
+    pub part_number: Option<String>,
+    pub instance_names: Vec<String>,
+    pub material: String,
+    pub density_g_cm3: f64,
+    pub quantity: usize,
+    pub unit_volume_mm3: f64,
+    pub total_volume_mm3: f64,
+    pub unit_mass_g: f64,
+    pub total_mass_g: f64,
+    pub bbox_min: [f64; 3],
+    pub bbox_max: [f64; 3],
+    pub center_of_mass: [f64; 3],
+}
+
+/// Complete multi-part Assembly Bill of Materials, mass rollup, global Center of Mass, combined
+/// bounding box, and kinematic/interference status.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AssemblyBomReport {
+    pub assembly_name: String,
+    pub line_items: Vec<BomLineItem>,
+    pub unique_part_count: usize,
+    pub total_part_instances: usize,
+    pub total_volume_mm3: f64,
+    pub total_mass_g: f64,
+    pub total_mass_kg: f64,
+    pub global_center_of_mass: [f64; 3],
+    pub assembly_bbox_min: [f64; 3],
+    pub assembly_bbox_max: [f64; 3],
+    pub mates_satisfied: bool,
+    pub has_interference: bool,
+    pub interference_pair_count: usize,
+    pub total_interference_volume_mm3: f64,
+}
+
+/// Radial exploded-view geometry and displacement vectors for a solved multi-part assembly.
+#[derive(Debug, Clone)]
+pub struct ExplodedAssembly {
+    pub assembly_name: String,
+    pub explode_factor: f64,
+    pub assembly_center: [f64; 3],
+    pub exploded_meshes: BTreeMap<String, TriangleMesh>,
+    pub combined_mesh: TriangleMesh,
+    pub offsets: BTreeMap<String, [f64; 3]>,
+    pub original_centroids: BTreeMap<String, [f64; 3]>,
+    pub exploded_centroids: BTreeMap<String, [f64; 3]>,
+}
+
+impl Assembly {
+    /// Solve all mates, run interference checking, and roll up a complete Bill of Materials (BOM)
+    /// with per-part mass, total assembly mass, exact global Center of Mass, and combined AABB.
+    pub fn compute_bom(
+        &self,
+        mate_tol: f64,
+    ) -> CadResult<(BTreeMap<String, TriangleMesh>, AssemblyBomReport)> {
+        if self.parts.is_empty() {
+            return Err(CadError::InvalidGeometry(
+                "cannot compute BOM for an empty assembly".to_string(),
+            ));
+        }
+
+        let (solved_meshes, check) = self.solve_and_check(mate_tol)?;
+
+        // Per-instance mass & bounding box
+        let mut total_volume_mm3 = 0.0_f64;
+        let mut total_mass_g = 0.0_f64;
+        let mut weighted_com = Vec3::ZERO;
+        let mut asm_min = [f64::INFINITY; 3];
+        let mut asm_max = [f64::NEG_INFINITY; 3];
+        let mut total_instances = 0usize;
+
+        // Deterministic grouping key: (group_key, material)
+        // Parts sharing an explicit `part_number` + `material` roll up into a single BOM row.
+        struct GroupAcc {
+            part_name: String,
+            part_number: Option<String>,
+            instance_names: Vec<String>,
+            material: String,
+            density_g_cm3: f64,
+            quantity: usize,
+            unit_volume_mm3: f64,
+            total_volume_mm3: f64,
+            unit_mass_g: f64,
+            total_mass_g: f64,
+            bbox_min: [f64; 3],
+            bbox_max: [f64; 3],
+            weighted_com: Vec3,
+        }
+
+        let mut groups: BTreeMap<(String, String), GroupAcc> = BTreeMap::new();
+
+        for (name, mesh) in &solved_meshes {
+            let Some(part) = self.parts.get(name) else {
+                continue;
+            };
+            let mp = compute_mass_properties(mesh, part.density_g_cm3)?;
+            let metrics = analyze_mesh(mesh);
+            let unit_vol = mp.volume;
+            // Mesh units are mm -> mm^3 * (g/cm^3) / 1000 = grams
+            let unit_mass_g = unit_vol * part.density_g_cm3 * 1e-3;
+            let qty = part.quantity.max(1);
+            let inst_vol = unit_vol * (qty as f64);
+            let inst_mass_g = unit_mass_g * (qty as f64);
+            let com = Vec3(
+                mp.center_of_mass[0],
+                mp.center_of_mass[1],
+                mp.center_of_mass[2],
+            );
+
+            total_volume_mm3 += inst_vol;
+            total_mass_g += inst_mass_g;
+            weighted_com = weighted_com.add(com.scale(inst_mass_g));
+            total_instances += qty;
+
+            for i in 0..3 {
+                asm_min[i] = asm_min[i].min(metrics.bbox_min[i]);
+                asm_max[i] = asm_max[i].max(metrics.bbox_max[i]);
+            }
+
+            let group_id = part
+                .part_number
+                .clone()
+                .unwrap_or_else(|| part.name.clone());
+            let key = (group_id, part.material.clone());
+            if let Some(acc) = groups.get_mut(&key) {
+                acc.instance_names.push(name.clone());
+                acc.quantity += qty;
+                acc.total_volume_mm3 += inst_vol;
+                acc.total_mass_g += inst_mass_g;
+                acc.weighted_com = acc.weighted_com.add(com.scale(inst_mass_g));
+                for i in 0..3 {
+                    acc.bbox_min[i] = acc.bbox_min[i].min(metrics.bbox_min[i]);
+                    acc.bbox_max[i] = acc.bbox_max[i].max(metrics.bbox_max[i]);
+                }
+            } else {
+                groups.insert(
+                    key,
+                    GroupAcc {
+                        part_name: part
+                            .part_number
+                            .clone()
+                            .unwrap_or_else(|| part.name.clone()),
+                        part_number: part.part_number.clone(),
+                        instance_names: vec![name.clone()],
+                        material: part.material.clone(),
+                        density_g_cm3: part.density_g_cm3,
+                        quantity: qty,
+                        unit_volume_mm3: unit_vol,
+                        total_volume_mm3: inst_vol,
+                        unit_mass_g,
+                        total_mass_g: inst_mass_g,
+                        bbox_min: metrics.bbox_min,
+                        bbox_max: metrics.bbox_max,
+                        weighted_com: com.scale(inst_mass_g),
+                    },
+                );
+            }
+        }
+
+        let global_com = if total_mass_g > 1e-12 {
+            weighted_com.scale(1.0 / total_mass_g)
+        } else {
+            Vec3::ZERO
+        };
+
+        let mut line_items: Vec<BomLineItem> = Vec::with_capacity(groups.len());
+        for (idx, acc) in groups.into_values().enumerate() {
+            let group_com = if acc.total_mass_g > 1e-12 {
+                acc.weighted_com.scale(1.0 / acc.total_mass_g)
+            } else {
+                Vec3::ZERO
+            };
+            line_items.push(BomLineItem {
+                item_no: idx + 1,
+                part_name: acc.part_name,
+                part_number: acc.part_number,
+                instance_names: acc.instance_names,
+                material: acc.material,
+                density_g_cm3: acc.density_g_cm3,
+                quantity: acc.quantity,
+                unit_volume_mm3: acc.unit_volume_mm3,
+                total_volume_mm3: acc.total_volume_mm3,
+                unit_mass_g: acc.unit_mass_g,
+                total_mass_g: acc.total_mass_g,
+                bbox_min: acc.bbox_min,
+                bbox_max: acc.bbox_max,
+                center_of_mass: [group_com.0, group_com.1, group_com.2],
+            });
+        }
+
+        let report = AssemblyBomReport {
+            assembly_name: self.name.clone(),
+            unique_part_count: line_items.len(),
+            total_part_instances: total_instances,
+            line_items,
+            total_volume_mm3,
+            total_mass_g,
+            total_mass_kg: total_mass_g * 1e-3,
+            global_center_of_mass: [global_com.0, global_com.1, global_com.2],
+            assembly_bbox_min: asm_min,
+            assembly_bbox_max: asm_max,
+            mates_satisfied: check.mates_satisfied,
+            has_interference: check.has_interference,
+            interference_pair_count: check.collisions.len(),
+            total_interference_volume_mm3: check.total_interference_volume,
+        };
+
+        Ok((solved_meshes, report))
+    }
+
+    /// Generate a deterministic radial exploded view of the solved assembly alongside its BOM.
+    /// `explode_factor >= 0.0` scales each part's radial displacement from the assembly center
+    /// (with deterministic axial separation fallback for concentric parts).
+    pub fn explode(
+        &self,
+        mate_tol: f64,
+        explode_factor: f64,
+    ) -> CadResult<(ExplodedAssembly, AssemblyBomReport)> {
+        if !explode_factor.is_finite() || explode_factor < 0.0 {
+            return Err(CadError::InvalidParameter {
+                name: "explode_factor".to_string(),
+                reason: "explode_factor must be finite and >= 0.0".to_string(),
+            });
+        }
+        let (solved_meshes, bom) = self.compute_bom(mate_tol)?;
+        let center = Vec3(
+            0.5 * (bom.assembly_bbox_min[0] + bom.assembly_bbox_max[0]),
+            0.5 * (bom.assembly_bbox_min[1] + bom.assembly_bbox_max[1]),
+            0.5 * (bom.assembly_bbox_min[2] + bom.assembly_bbox_max[2]),
+        );
+        let max_extent = (bom.assembly_bbox_max[0] - bom.assembly_bbox_min[0])
+            .max(bom.assembly_bbox_max[1] - bom.assembly_bbox_min[1])
+            .max(bom.assembly_bbox_max[2] - bom.assembly_bbox_min[2])
+            .max(1.0);
+
+        let mut exploded_meshes: BTreeMap<String, TriangleMesh> = BTreeMap::new();
+        let mut offsets: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        let mut original_centroids: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        let mut exploded_centroids: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        let mut combined_verts: Vec<Vec3> = Vec::new();
+        let mut combined_tris: Vec<[usize; 3]> = Vec::new();
+
+        let mut concentric_slot = 0usize;
+        for (name, mesh) in &solved_meshes {
+            let m = analyze_mesh(mesh);
+            let c = Vec3(
+                0.5 * (m.bbox_min[0] + m.bbox_max[0]),
+                0.5 * (m.bbox_min[1] + m.bbox_max[1]),
+                0.5 * (m.bbox_min[2] + m.bbox_max[2]),
+            );
+            let radial = c.sub(center);
+            let offset = if explode_factor <= 1e-12 {
+                Vec3::ZERO
+            } else if radial.norm() > 1e-4 {
+                radial.scale(explode_factor)
+            } else {
+                // Keep first concentric anchor in place; separate subsequent concentric parts along +Z
+                let off = if concentric_slot == 0 {
+                    Vec3::ZERO
+                } else {
+                    Vec3(
+                        0.0,
+                        0.0,
+                        (concentric_slot as f64) * 0.35 * max_extent * explode_factor,
+                    )
+                };
+                concentric_slot += 1;
+                off
+            };
+
+            let shifted = Transform3D::from_translation(offset).apply_mesh(mesh);
+            let base = combined_verts.len();
+            combined_verts.extend(shifted.vertices.iter().copied());
+            for &[i0, i1, i2] in &shifted.triangles {
+                combined_tris.push([i0 + base, i1 + base, i2 + base]);
+            }
+
+            let ec = c.add(offset);
+            original_centroids.insert(name.clone(), [c.0, c.1, c.2]);
+            exploded_centroids.insert(name.clone(), [ec.0, ec.1, ec.2]);
+            offsets.insert(name.clone(), [offset.0, offset.1, offset.2]);
+            exploded_meshes.insert(name.clone(), shifted);
+        }
+
+        let exploded = ExplodedAssembly {
+            assembly_name: self.name.clone(),
+            explode_factor,
+            assembly_center: [center.0, center.1, center.2],
+            exploded_meshes,
+            combined_mesh: TriangleMesh {
+                vertices: combined_verts,
+                triangles: combined_tris,
+            },
+            offsets,
+            original_centroids,
+            exploded_centroids,
+        };
+
+        Ok((exploded, bom))
+    }
+}
+
+/// Format an `AssemblyBomReport` as deterministic RFC-4180 CSV.
+pub fn export_bom_csv(report: &AssemblyBomReport) -> String {
+    let mut out = String::from(
+        "item_no,part_name,part_number,material,density_g_cm3,quantity,unit_volume_mm3,total_volume_mm3,unit_mass_g,total_mass_g\n",
+    );
+    for item in &report.line_items {
+        let pn = item.part_number.as_deref().unwrap_or("");
+        out.push_str(&format!(
+            "{},{},{},{},{:.4},{},{:.4},{:.4},{:.4},{:.4}\n",
+            item.item_no,
+            item.part_name,
+            pn,
+            item.material,
+            item.density_g_cm3,
+            item.quantity,
+            item.unit_volume_mm3,
+            item.total_volume_mm3,
+            item.unit_mass_g,
+            item.total_mass_g
+        ));
+    }
+    out
+}
+
+/// Format an `AssemblyBomReport` as a clean GitHub-flavored Markdown BOM table & mass summary.
+pub fn export_bom_markdown(report: &AssemblyBomReport) -> String {
+    let mut md = format!("# Bill of Materials — `{}`\n\n", report.assembly_name);
+    md.push_str(
+        "| Item | Part | Material | Qty | Unit Mass (g) | Total Mass (g) | Volume (mm^3) |\n",
+    );
+    md.push_str("|---:|---|---|---:|---:|---:|---:|\n");
+    for item in &report.line_items {
+        md.push_str(&format!(
+            "| {} | `{}` | `{}` | {} | {:.3} | {:.3} | {:.2} |\n",
+            item.item_no,
+            item.part_name,
+            item.material,
+            item.quantity,
+            item.unit_mass_g,
+            item.total_mass_g,
+            item.total_volume_mm3
+        ));
+    }
+    md.push_str(&format!(
+        "\n**Totals:** {} unique parts ({} instances) | Mass: `{:.3} g` (`{:.4} kg`) | Volume: `{:.2} mm^3`\n",
+        report.unique_part_count,
+        report.total_part_instances,
+        report.total_mass_g,
+        report.total_mass_kg,
+        report.total_volume_mm3
+    ));
+    md.push_str(&format!(
+        "**Global COM:** `({:.3}, {:.3}, {:.3}) mm` | **Mates Satisfied:** `{}` | **Interference:** `{}` ({} pairs, `{:.4} mm^3`)\n",
+        report.global_center_of_mass[0],
+        report.global_center_of_mass[1],
+        report.global_center_of_mass[2],
+        report.mates_satisfied,
+        report.has_interference,
+        report.interference_pair_count,
+        report.total_interference_volume_mm3
+    ));
+    md
+}
+
+/// Serialize an `AssemblyBomReport` to deterministic pretty JSON.
+pub fn export_bom_json(report: &AssemblyBomReport) -> CadResult<String> {
+    serde_json::to_string_pretty(report)
+        .map_err(|e| CadError::IoError(format!("failed to serialize BOM JSON: {e}")))
+}
+
+/// Export an `ExplodedAssembly` to a binary glTF 2.0 (`.glb`) 3D scene.
+pub fn export_exploded_glb(exploded: &ExplodedAssembly) -> CadResult<Vec<u8>> {
+    write_glb(
+        &exploded.combined_mesh,
+        &format!("{}_exploded", exploded.assembly_name),
+    )
+}
+
+fn project_iso_pt(p: Vec3) -> (f64, f64) {
+    // Matches `drawing::ProjectionView::Isometric` camera basis
+    let u = Vec3(1.0, 1.0, 0.0)
+        .normalized()
+        .unwrap_or(Vec3(1.0, 0.0, 0.0));
+    let view = Vec3(1.0, -1.0, 1.0)
+        .normalized()
+        .unwrap_or(Vec3(0.0, 0.0, 1.0));
+    let v = view.cross(u).normalized().unwrap_or(Vec3(0.0, 1.0, 0.0));
+    (p.dot(u), p.dot(v))
+}
+
+/// Export an isometric exploded-view technical SVG showing each part's silhouette/crease lines,
+/// dashed radial explosion leader lines, numbered BOM callout bubbles, and summary table.
+pub fn export_exploded_svg(
+    exploded: &ExplodedAssembly,
+    bom: &AssemblyBomReport,
+) -> CadResult<String> {
+    if exploded.exploded_meshes.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot export SVG for empty exploded assembly".to_string(),
+        ));
+    }
+
+    let mut min_u = f64::INFINITY;
+    let mut min_v = f64::INFINITY;
+    let mut max_u = f64::NEG_INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+
+    type ProjectedPartSegs = (String, Vec<([f64; 2], [f64; 2])>);
+    let mut part_projections: Vec<ProjectedPartSegs> = Vec::new();
+    for (name, mesh) in &exploded.exploded_meshes {
+        let vp = project_mesh_view(mesh, ProjectionView::Isometric, 20.0, false)?;
+        let mut segs = Vec::with_capacity(vp.edges.len());
+        for e in &vp.edges {
+            if e.visible {
+                min_u = min_u.min(e.start.0).min(e.end.0);
+                max_u = max_u.max(e.start.0).max(e.end.0);
+                min_v = min_v.min(e.start.1).min(e.end.1);
+                max_v = max_v.max(e.start.1).max(e.end.1);
+                segs.push(([e.start.0, e.start.1], [e.end.0, e.end.1]));
+            }
+        }
+        part_projections.push((name.clone(), segs));
+    }
+    for (&_, &orig) in &exploded.original_centroids {
+        let (u, v) = project_iso_pt(Vec3(orig[0], orig[1], orig[2]));
+        min_u = min_u.min(u);
+        max_u = max_u.max(u);
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+    for (&_, &exp) in &exploded.exploded_centroids {
+        let (u, v) = project_iso_pt(Vec3(exp[0], exp[1], exp[2]));
+        min_u = min_u.min(u);
+        max_u = max_u.max(u);
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+
+    let span_u = (max_u - min_u).max(1.0);
+    let span_v = (max_v - min_v).max(1.0);
+    let width = 960.0_f64;
+    let height = 680.0_f64;
+    let margin = 60.0_f64;
+    let bom_panel_w = 290.0_f64;
+    let draw_w = width - bom_panel_w - 2.0 * margin;
+    let draw_h = height - 2.0 * margin - 40.0;
+    let scale = (draw_w / span_u).min(draw_h / span_v);
+    let ox = margin + 0.5 * (draw_w - span_u * scale);
+    let oy = margin + 40.0 + 0.5 * (draw_h - span_v * scale);
+
+    let map_uv = |u: f64, v: f64| -> (f64, f64) {
+        let sx = ox + (u - min_u) * scale;
+        let sy = height - (oy - 40.0) - (v - min_v) * scale;
+        (sx, sy)
+    };
+
+    // Map each instance name to its BOM item number
+    let mut name_to_item: BTreeMap<String, usize> = BTreeMap::new();
+    for item in &bom.line_items {
+        for inst in &item.instance_names {
+            name_to_item.insert(inst.clone(), item.item_no);
+        }
+    }
+
+    let palette = [
+        "#0f172a", "#0369a1", "#047857", "#7c2d12", "#6d28d9", "#b45309",
+    ];
+
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}">
+  <rect x="0" y="0" width="{width:.0}" height="{height:.0}" fill="#ffffff"/>
+  <text x="24" y="30" font-family="monospace" font-size="15" font-weight="bold" fill="#0f172a">EXPLODED VIEW: {} (factor={:.2}) | Total Mass: {:.2}g ({:.4}kg)</text>
+"##,
+        exploded.assembly_name, exploded.explode_factor, bom.total_mass_g, bom.total_mass_kg
+    ));
+
+    // Explosion leader lines
+    svg.push_str("  <g id=\"explosion-leaders\" stroke=\"#94a3b8\" stroke-width=\"1.2\" stroke-dasharray=\"6,4\">\n");
+    for (name, orig) in &exploded.original_centroids {
+        if let Some(exp) = exploded.exploded_centroids.get(name) {
+            let (u0, v0) = project_iso_pt(Vec3(orig[0], orig[1], orig[2]));
+            let (u1, v1) = project_iso_pt(Vec3(exp[0], exp[1], exp[2]));
+            let (x0, y0) = map_uv(u0, v0);
+            let (x1, y1) = map_uv(u1, v1);
+            if (x1 - x0).hypot(y1 - y0) > 1.0 {
+                svg.push_str(&format!(
+                    "    <line x1=\"{x0:.2}\" y1=\"{y0:.2}\" x2=\"{x1:.2}\" y2=\"{y1:.2}\"/>\n"
+                ));
+            }
+        }
+    }
+    svg.push_str("  </g>\n");
+
+    // Part edges
+    svg.push_str("  <g id=\"exploded-parts\" fill=\"none\" stroke-width=\"1.3\">\n");
+    for (idx, (name, segs)) in part_projections.iter().enumerate() {
+        let color = palette
+            .get(idx % palette.len())
+            .copied()
+            .unwrap_or("#0f172a");
+        svg.push_str(&format!(
+            "    <g data-part=\"{name}\" stroke=\"{color}\">\n"
+        ));
+        for &(s, e) in segs {
+            let (x0, y0) = map_uv(s[0], s[1]);
+            let (x1, y1) = map_uv(e[0], e[1]);
+            svg.push_str(&format!(
+                "      <line x1=\"{x0:.2}\" y1=\"{y0:.2}\" x2=\"{x1:.2}\" y2=\"{y1:.2}\"/>\n"
+            ));
+        }
+        svg.push_str("    </g>\n");
+    }
+    svg.push_str("  </g>\n");
+
+    // BOM callout bubbles at exploded part centroids
+    svg.push_str(
+        "  <g id=\"callouts\" font-family=\"monospace\" font-size=\"11\" text-anchor=\"middle\">\n",
+    );
+    for (name, exp) in &exploded.exploded_centroids {
+        let item_no = name_to_item.get(name).copied().unwrap_or(0);
+        let (u, v) = project_iso_pt(Vec3(exp[0], exp[1], exp[2]));
+        let (cx, cy) = map_uv(u, v);
+        svg.push_str(&format!(
+            "    <circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"10\" fill=\"#ffffff\" stroke=\"#0f172a\" stroke-width=\"1.4\"/>\n"
+        ));
+        svg.push_str(&format!(
+            "    <text x=\"{cx:.2}\" y=\"{:.2}\" fill=\"#0f172a\" font-weight=\"bold\">{item_no}</text>\n",
+            cy + 4.0
+        ));
+    }
+    svg.push_str("  </g>\n");
+
+    // Right-hand BOM table panel
+    let px = width - bom_panel_w - 16.0;
+    svg.push_str(&format!(
+        "  <g id=\"bom-table\" font-family=\"monospace\" font-size=\"11\" fill=\"#1e293b\">\n    <rect x=\"{px:.1}\" y=\"54\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#f8fafc\" stroke=\"#cbd5e1\" rx=\"4\"/>\n",
+        bom_panel_w,
+        (bom.line_items.len() as f64 * 22.0 + 96.0).min(height - 70.0)
+    ));
+    svg.push_str(&format!(
+        "    <text x=\"{:.1}\" y=\"76\" font-weight=\"bold\">#  PART / MATERIAL     QTY   MASS</text>\n",
+        px + 10.0
+    ));
+    let mut ty = 98.0;
+    for item in &bom.line_items {
+        let label = format!("{} ({})", item.part_name, item.material);
+        let short: String = label.chars().take(20).collect();
+        svg.push_str(&format!(
+            "    <text x=\"{:.1}\" y=\"{ty:.1}\">{:<2} {:<20} {:>2} {:>6.1}g</text>\n",
+            px + 10.0,
+            item.item_no,
+            short,
+            item.quantity,
+            item.total_mass_g
+        ));
+        ty += 22.0;
+    }
+    svg.push_str(&format!(
+        "    <text x=\"{:.1}\" y=\"{:.1}\" font-weight=\"bold\">COM: ({:.1}, {:.1}, {:.1}) mm</text>\n",
+        px + 10.0,
+        ty + 10.0,
+        bom.global_center_of_mass[0],
+        bom.global_center_of_mass[1],
+        bom.global_center_of_mass[2]
+    ));
+    svg.push_str(&format!(
+        "    <text x=\"{:.1}\" y=\"{:.1}\">Interference: {}</text>\n  </g>\n</svg>\n",
+        px + 10.0,
+        ty + 30.0,
+        if bom.has_interference { "YES" } else { "NONE" }
+    ));
+
+    Ok(svg)
 }
