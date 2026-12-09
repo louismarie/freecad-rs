@@ -1,21 +1,26 @@
 use crate::csg::{csg_common, csg_cut, csg_union};
+use crate::dxf::{dxf_to_pad, dxf_to_revolve, DxfImportOptions};
 use crate::error::{CadError, CadResult};
 use crate::features::{
-    chamfer_mesh, fillet_mesh, hole_mesh, loft_sections, polar_pattern, shell_mesh,
-    sweep_profile_along_nurbs, sweep_profile_along_points, EdgeSelector, HoleHead, HoleSpec,
-    SweepFrameMode,
+    chamfer_mesh, draft_mesh, fillet_mesh, groove_mesh, helix_sweep, hole_mesh, loft_sections,
+    make_iso_metric_thread, pad_polygon_draft, pocket_mesh, polar_pattern, rib_mesh, shell_mesh,
+    sweep_profile_along_nurbs, sweep_profile_along_points, EdgeSelector, HelixSpec, HoleHead,
+    HoleSpec, SweepFrameMode, ThreadSpec,
 };
 use crate::math::{Vec2, Vec3};
 use crate::mesh::TriangleMesh;
 use crate::nurbs::NurbsCurve;
 use crate::primitives::{
-    linear_pattern, make_cone, make_sphere, make_torus, mirror_mesh, pad_polygon, revolve_profile,
-    rotate_mesh, scale_mesh, translate_mesh, try_make_box, try_make_cylinder, RevolveAxis,
+    linear_pattern, make_cone, make_sphere, make_torus, mirror_mesh, revolve_profile, rotate_mesh,
+    scale_mesh, translate_mesh, try_make_box, try_make_cylinder, RevolveAxis,
 };
 use crate::sketch::{Sketch2D, SolvedSketch};
+pub use crate::spreadsheet::{
+    collect_expr_identifiers, eval_expression, resolve_parameter_graph, ExprValue, Spreadsheet,
+    SpreadsheetCell, VarSet,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{E, PI, TAU};
 
 fn default_segments() -> usize {
     32
@@ -29,6 +34,18 @@ fn default_fillet_segments() -> usize {
     8
 }
 
+fn default_thread_segments() -> usize {
+    36
+}
+
+fn default_thread_axial() -> usize {
+    8
+}
+
+fn default_dxf_segments() -> usize {
+    48
+}
+
 fn default_angle() -> ExprValue {
     ExprValue::Number(360.0)
 }
@@ -38,6 +55,22 @@ fn default_origin() -> [ExprValue; 3] {
         ExprValue::Number(0.0),
         ExprValue::Number(0.0),
         ExprValue::Number(0.0),
+    ]
+}
+
+fn default_x_axis() -> [ExprValue; 3] {
+    [
+        ExprValue::Number(1.0),
+        ExprValue::Number(0.0),
+        ExprValue::Number(0.0),
+    ]
+}
+
+fn default_z_axis() -> [ExprValue; 3] {
+    [
+        ExprValue::Number(0.0),
+        ExprValue::Number(0.0),
+        ExprValue::Number(1.0),
     ]
 }
 
@@ -61,407 +94,6 @@ pub struct LoftSectionSpec {
     #[serde(default)]
     pub profile: Option<Vec<[ExprValue; 2]>>,
     pub z: ExprValue,
-}
-
-/// Numeric value or arithmetic expression referencing document parameters.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(untagged)]
-pub enum ExprValue {
-    Number(f64),
-    Expr(String),
-}
-
-impl From<f64> for ExprValue {
-    fn from(v: f64) -> Self {
-        Self::Number(v)
-    }
-}
-
-impl From<&str> for ExprValue {
-    fn from(s: &str) -> Self {
-        Self::Expr(s.to_string())
-    }
-}
-
-impl ExprValue {
-    /// Evaluate this value against a resolved parameter map.
-    pub fn eval(&self, params: &BTreeMap<String, f64>) -> CadResult<f64> {
-        match self {
-            ExprValue::Number(v) => {
-                if v.is_finite() {
-                    Ok(*v)
-                } else {
-                    Err(CadError::ExpressionError {
-                        expr: v.to_string(),
-                        reason: "non-finite number".to_string(),
-                    })
-                }
-            }
-            ExprValue::Expr(s) => eval_expression(s, params),
-        }
-    }
-
-    /// Collect all parameter identifiers referenced by this expression.
-    pub fn referenced_params(&self) -> BTreeSet<String> {
-        match self {
-            ExprValue::Number(_) => BTreeSet::new(),
-            ExprValue::Expr(s) => collect_expr_identifiers(s),
-        }
-    }
-}
-
-/// Recursive-descent arithmetic expression evaluator.
-pub fn eval_expression(expr: &str, params: &BTreeMap<String, f64>) -> CadResult<f64> {
-    let tokens = tokenize_expr(expr)?;
-    let mut parser = ExprParser {
-        expr,
-        tokens: &tokens,
-        pos: 0,
-        params,
-    };
-    let val = parser.parse_expr()?;
-    if parser.pos < parser.tokens.len() {
-        return Err(CadError::ExpressionError {
-            expr: expr.to_string(),
-            reason: "unexpected trailing tokens".to_string(),
-        });
-    }
-    if !val.is_finite() {
-        return Err(CadError::ExpressionError {
-            expr: expr.to_string(),
-            reason: "expression evaluated to non-finite value".to_string(),
-        });
-    }
-    Ok(val)
-}
-
-/// Extract parameter identifiers (excluding built-in constants and functions) from an expression.
-pub fn collect_expr_identifiers(expr: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let Ok(tokens) = tokenize_expr(expr) else {
-        return out;
-    };
-    for (i, tok) in tokens.iter().enumerate() {
-        if let Token::Ident(name) = tok {
-            let is_call = matches!(tokens.get(i + 1), Some(Token::LParen));
-            if is_call {
-                continue;
-            }
-            let lower = name.to_ascii_lowercase();
-            if matches!(lower.as_str(), "pi" | "e" | "tau") {
-                continue;
-            }
-            out.insert(name.clone());
-        }
-    }
-    out
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Token {
-    Num(f64),
-    Ident(String),
-    Plus,
-    Minus,
-    Star,
-    Slash,
-    Caret,
-    LParen,
-    RParen,
-    Comma,
-}
-
-fn tokenize_expr(expr: &str) -> CadResult<Vec<Token>> {
-    let chars: Vec<char> = expr.chars().collect();
-    let mut tokens = Vec::new();
-    let mut i = 0usize;
-
-    while let Some(&ch) = chars.get(i) {
-        if ch.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        match ch {
-            '+' => {
-                tokens.push(Token::Plus);
-                i += 1;
-            }
-            '-' => {
-                tokens.push(Token::Minus);
-                i += 1;
-            }
-            '*' => {
-                tokens.push(Token::Star);
-                i += 1;
-            }
-            '/' => {
-                tokens.push(Token::Slash);
-                i += 1;
-            }
-            '^' => {
-                tokens.push(Token::Caret);
-                i += 1;
-            }
-            '(' => {
-                tokens.push(Token::LParen);
-                i += 1;
-            }
-            ')' => {
-                tokens.push(Token::RParen);
-                i += 1;
-            }
-            ',' => {
-                tokens.push(Token::Comma);
-                i += 1;
-            }
-            c if c.is_ascii_digit() || c == '.' => {
-                let start = i;
-                while let Some(&d) = chars.get(i) {
-                    if d.is_ascii_digit() || d == '.' {
-                        i += 1;
-                    } else if (d == 'e' || d == 'E') && i > start {
-                        i += 1;
-                        if let Some(&sign) = chars.get(i) {
-                            if sign == '+' || sign == '-' {
-                                i += 1;
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                let slice: String = chars.get(start..i).unwrap_or(&[]).iter().collect();
-                let num: f64 = slice.parse().map_err(|_| CadError::ExpressionError {
-                    expr: expr.to_string(),
-                    reason: format!("invalid number literal `{slice}`"),
-                })?;
-                tokens.push(Token::Num(num));
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let start = i;
-                while let Some(&d) = chars.get(i) {
-                    if d.is_ascii_alphanumeric() || d == '_' {
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let ident: String = chars.get(start..i).unwrap_or(&[]).iter().collect();
-                tokens.push(Token::Ident(ident));
-            }
-            other => {
-                return Err(CadError::ExpressionError {
-                    expr: expr.to_string(),
-                    reason: format!("unexpected character `{other}`"),
-                });
-            }
-        }
-    }
-
-    Ok(tokens)
-}
-
-struct ExprParser<'a> {
-    expr: &'a str,
-    tokens: &'a [Token],
-    pos: usize,
-    params: &'a BTreeMap<String, f64>,
-}
-
-impl<'a> ExprParser<'a> {
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.pos)
-    }
-
-    fn parse_expr(&mut self) -> CadResult<f64> {
-        let mut lhs = self.parse_term()?;
-        while let Some(tok) = self.peek() {
-            match tok {
-                Token::Plus => {
-                    self.pos += 1;
-                    lhs += self.parse_term()?;
-                }
-                Token::Minus => {
-                    self.pos += 1;
-                    lhs -= self.parse_term()?;
-                }
-                _ => break,
-            }
-        }
-        Ok(lhs)
-    }
-
-    fn parse_term(&mut self) -> CadResult<f64> {
-        let mut lhs = self.parse_power()?;
-        while let Some(tok) = self.peek() {
-            match tok {
-                Token::Star => {
-                    self.pos += 1;
-                    lhs *= self.parse_power()?;
-                }
-                Token::Slash => {
-                    self.pos += 1;
-                    let rhs = self.parse_power()?;
-                    if rhs.abs() <= 1e-15 {
-                        return Err(CadError::ExpressionError {
-                            expr: self.expr.to_string(),
-                            reason: "division by zero".to_string(),
-                        });
-                    }
-                    lhs /= rhs;
-                }
-                _ => break,
-            }
-        }
-        Ok(lhs)
-    }
-
-    fn parse_power(&mut self) -> CadResult<f64> {
-        let base = self.parse_unary()?;
-        if matches!(self.peek(), Some(Token::Caret)) {
-            self.pos += 1;
-            let exp = self.parse_power()?;
-            Ok(base.powf(exp))
-        } else {
-            Ok(base)
-        }
-    }
-
-    fn parse_unary(&mut self) -> CadResult<f64> {
-        match self.peek() {
-            Some(Token::Plus) => {
-                self.pos += 1;
-                self.parse_unary()
-            }
-            Some(Token::Minus) => {
-                self.pos += 1;
-                Ok(-self.parse_unary()?)
-            }
-            _ => self.parse_primary(),
-        }
-    }
-
-    fn parse_primary(&mut self) -> CadResult<f64> {
-        match self.peek().cloned() {
-            Some(Token::Num(v)) => {
-                self.pos += 1;
-                Ok(v)
-            }
-            Some(Token::LParen) => {
-                self.pos += 1;
-                let v = self.parse_expr()?;
-                if !matches!(self.peek(), Some(Token::RParen)) {
-                    return Err(CadError::ExpressionError {
-                        expr: self.expr.to_string(),
-                        reason: "missing closing `)`".to_string(),
-                    });
-                }
-                self.pos += 1;
-                Ok(v)
-            }
-            Some(Token::Ident(name)) => {
-                self.pos += 1;
-                if matches!(self.peek(), Some(Token::LParen)) {
-                    self.pos += 1;
-                    let mut args = Vec::new();
-                    if !matches!(self.peek(), Some(Token::RParen)) {
-                        loop {
-                            args.push(self.parse_expr()?);
-                            if matches!(self.peek(), Some(Token::Comma)) {
-                                self.pos += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                    if !matches!(self.peek(), Some(Token::RParen)) {
-                        return Err(CadError::ExpressionError {
-                            expr: self.expr.to_string(),
-                            reason: format!("missing `)` after function `{name}`"),
-                        });
-                    }
-                    self.pos += 1;
-                    eval_builtin_fn(self.expr, &name, &args)
-                } else {
-                    match name.to_ascii_lowercase().as_str() {
-                        "pi" => Ok(PI),
-                        "e" => Ok(E),
-                        "tau" => Ok(TAU),
-                        _ => self
-                            .params
-                            .get(&name)
-                            .copied()
-                            .ok_or(CadError::UnknownParameter(name)),
-                    }
-                }
-            }
-            _ => Err(CadError::ExpressionError {
-                expr: self.expr.to_string(),
-                reason: "unexpected end of expression or invalid token".to_string(),
-            }),
-        }
-    }
-}
-
-fn eval_builtin_fn(expr: &str, name: &str, args: &[f64]) -> CadResult<f64> {
-    let require_arity = |expected: usize| -> CadResult<()> {
-        if args.len() != expected {
-            return Err(CadError::ExpressionError {
-                expr: expr.to_string(),
-                reason: format!(
-                    "function `{name}` expects {expected} argument(s), got {}",
-                    args.len()
-                ),
-            });
-        }
-        Ok(())
-    };
-
-    match name.to_ascii_lowercase().as_str() {
-        "sin" => {
-            require_arity(1)?;
-            Ok(args.first().copied().unwrap_or(0.0).sin())
-        }
-        "cos" => {
-            require_arity(1)?;
-            Ok(args.first().copied().unwrap_or(0.0).cos())
-        }
-        "tan" => {
-            require_arity(1)?;
-            Ok(args.first().copied().unwrap_or(0.0).tan())
-        }
-        "sqrt" => {
-            require_arity(1)?;
-            let a = args.first().copied().unwrap_or(0.0);
-            if a < 0.0 {
-                return Err(CadError::ExpressionError {
-                    expr: expr.to_string(),
-                    reason: "sqrt of negative value".to_string(),
-                });
-            }
-            Ok(a.sqrt())
-        }
-        "abs" => {
-            require_arity(1)?;
-            Ok(args.first().copied().unwrap_or(0.0).abs())
-        }
-        "min" => {
-            require_arity(2)?;
-            let a = args.first().copied().unwrap_or(0.0);
-            let b = args.get(1).copied().unwrap_or(0.0);
-            Ok(a.min(b))
-        }
-        "max" => {
-            require_arity(2)?;
-            let a = args.first().copied().unwrap_or(0.0);
-            let b = args.get(1).copied().unwrap_or(0.0);
-            Ok(a.max(b))
-        }
-        _ => Err(CadError::ExpressionError {
-            expr: expr.to_string(),
-            reason: format!("unknown function `{name}`"),
-        }),
-    }
 }
 
 /// Parametric feature operations supported by the Document DAG.
@@ -514,6 +146,8 @@ pub enum FeatureOp {
         height: ExprValue,
         #[serde(default)]
         symmetric: bool,
+        #[serde(default)]
+        draft_angle_deg: ExprValue,
     },
     Revolve {
         #[serde(default)]
@@ -553,7 +187,7 @@ pub enum FeatureOp {
         input: String,
         direction: [ExprValue; 3],
         spacing: ExprValue,
-        count: usize,
+        count: ExprValue,
         #[serde(default)]
         fuse: bool,
     },
@@ -591,7 +225,7 @@ pub enum FeatureOp {
         #[serde(default = "default_origin")]
         axis_origin: [ExprValue; 3],
         axis_dir: [ExprValue; 3],
-        count: usize,
+        count: ExprValue,
         #[serde(default = "default_angle")]
         total_angle_deg: ExprValue,
         #[serde(default)]
@@ -624,13 +258,107 @@ pub enum FeatureOp {
         origin: [ExprValue; 3],
         #[serde(default = "default_down_dir")]
         direction: [ExprValue; 3],
+        #[serde(default)]
         radius: ExprValue,
+        #[serde(default)]
+        diameter: Option<ExprValue>,
         #[serde(default)]
         depth: Option<ExprValue>,
         #[serde(default)]
         head: HoleHead,
         #[serde(default = "default_segments")]
         segments: usize,
+    },
+    Helix {
+        #[serde(default)]
+        sketch: Option<String>,
+        #[serde(default)]
+        profile: Option<Vec<[ExprValue; 2]>>,
+        radius: ExprValue,
+        pitch: ExprValue,
+        height: ExprValue,
+        #[serde(default)]
+        left_handed: bool,
+        #[serde(default)]
+        taper_angle_deg: ExprValue,
+        #[serde(default = "default_segments")]
+        segments_per_turn: usize,
+    },
+    Thread {
+        nominal_diameter: ExprValue,
+        pitch: ExprValue,
+        length: ExprValue,
+        #[serde(default)]
+        internal: bool,
+        #[serde(default)]
+        left_handed: bool,
+        #[serde(default = "default_thread_segments")]
+        segments_per_turn: usize,
+        #[serde(default = "default_thread_axial")]
+        axial_steps_per_pitch: usize,
+    },
+    Draft {
+        input: String,
+        draft_angle_deg: ExprValue,
+    },
+    Pocket {
+        input: String,
+        #[serde(default)]
+        sketch: Option<String>,
+        #[serde(default)]
+        profile: Option<Vec<[ExprValue; 2]>>,
+        #[serde(default)]
+        depth: Option<ExprValue>,
+        #[serde(default)]
+        z_top: Option<ExprValue>,
+        #[serde(default)]
+        draft_angle_deg: ExprValue,
+    },
+    Groove {
+        input: String,
+        #[serde(default)]
+        sketch: Option<String>,
+        #[serde(default)]
+        profile: Option<Vec<[ExprValue; 2]>>,
+        #[serde(default)]
+        axis: RevolveAxis,
+        #[serde(default = "default_angle")]
+        angle_deg: ExprValue,
+        #[serde(default = "default_segments")]
+        segments: usize,
+    },
+    Rib {
+        input: String,
+        #[serde(default)]
+        sketch: Option<String>,
+        #[serde(default)]
+        profile: Option<Vec<[ExprValue; 2]>>,
+        thickness: ExprValue,
+        #[serde(default = "default_origin")]
+        origin: [ExprValue; 3],
+        #[serde(default = "default_x_axis")]
+        u_axis: [ExprValue; 3],
+        #[serde(default = "default_z_axis")]
+        v_axis: [ExprValue; 3],
+    },
+    DxfPad {
+        dxf: String,
+        height: ExprValue,
+        #[serde(default)]
+        symmetric: bool,
+        #[serde(default = "default_dxf_segments")]
+        curve_segments: usize,
+    },
+    DxfRevolve {
+        dxf: String,
+        #[serde(default)]
+        axis: RevolveAxis,
+        #[serde(default = "default_angle")]
+        angle_deg: ExprValue,
+        #[serde(default = "default_segments")]
+        segments: usize,
+        #[serde(default = "default_dxf_segments")]
+        curve_segments: usize,
     },
     Compound {
         inputs: Vec<String>,
@@ -649,23 +377,31 @@ impl FeatureOp {
             | FeatureOp::Compound { .. } => 1,
             FeatureOp::Rotate { .. }
             | FeatureOp::Chamfer { .. }
+            | FeatureOp::Draft { .. }
             | FeatureOp::Shell { .. }
             | FeatureOp::Loft { .. } => 5,
             FeatureOp::Cylinder { .. }
             | FeatureOp::Cone { .. }
             | FeatureOp::Pad { .. }
             | FeatureOp::Revolve { .. }
-            | FeatureOp::Sketch { .. } => 15,
+            | FeatureOp::Sketch { .. }
+            | FeatureOp::DxfRevolve { .. } => 15,
             FeatureOp::Sphere { .. }
             | FeatureOp::Torus { .. }
             | FeatureOp::Fillet { .. }
             | FeatureOp::Sweep { .. }
+            | FeatureOp::Helix { .. }
+            | FeatureOp::Thread { .. }
+            | FeatureOp::DxfPad { .. }
             | FeatureOp::LinearPattern { .. }
             | FeatureOp::PolarPattern { .. } => 40,
             FeatureOp::BooleanUnion { .. }
             | FeatureOp::BooleanCut { .. }
             | FeatureOp::BooleanCommon { .. }
-            | FeatureOp::Hole { .. } => 100,
+            | FeatureOp::Hole { .. }
+            | FeatureOp::Pocket { .. }
+            | FeatureOp::Groove { .. }
+            | FeatureOp::Rib { .. } => 100,
         }
     }
 
@@ -678,10 +414,14 @@ impl FeatureOp {
             | FeatureOp::Cylinder { .. }
             | FeatureOp::Sphere { .. }
             | FeatureOp::Cone { .. }
-            | FeatureOp::Torus { .. } => {}
+            | FeatureOp::Torus { .. }
+            | FeatureOp::Thread { .. }
+            | FeatureOp::DxfPad { .. }
+            | FeatureOp::DxfRevolve { .. } => {}
             FeatureOp::Pad { sketch, .. }
             | FeatureOp::Revolve { sketch, .. }
-            | FeatureOp::Sweep { sketch, .. } => {
+            | FeatureOp::Sweep { sketch, .. }
+            | FeatureOp::Helix { sketch, .. } => {
                 if let Some(s) = sketch {
                     deps.push(s.clone());
                 }
@@ -695,8 +435,17 @@ impl FeatureOp {
             | FeatureOp::Fillet { input, .. }
             | FeatureOp::PolarPattern { input, .. }
             | FeatureOp::Shell { input, .. }
-            | FeatureOp::Hole { input, .. } => {
+            | FeatureOp::Hole { input, .. }
+            | FeatureOp::Draft { input, .. } => {
                 deps.push(input.clone());
+            }
+            FeatureOp::Pocket { input, sketch, .. }
+            | FeatureOp::Groove { input, sketch, .. }
+            | FeatureOp::Rib { input, sketch, .. } => {
+                deps.push(input.clone());
+                if let Some(s) = sketch {
+                    deps.push(s.clone());
+                }
             }
             FeatureOp::Loft { sections } => {
                 for sec in sections {
@@ -725,8 +474,10 @@ impl FeatureOp {
         let mut refs = BTreeSet::new();
         let mut add = |e: &ExprValue| refs.extend(e.referenced_params());
         match self {
-            FeatureOp::Sketch { .. }
-            | FeatureOp::BooleanUnion { .. }
+            FeatureOp::Sketch { sketch } => {
+                refs.extend(sketch.referenced_params());
+            }
+            FeatureOp::BooleanUnion { .. }
             | FeatureOp::BooleanCut { .. }
             | FeatureOp::BooleanCommon { .. } => {}
             FeatureOp::Box { sx, sy, sz, .. } => {
@@ -756,9 +507,13 @@ impl FeatureOp {
                 add(minor_r);
             }
             FeatureOp::Pad {
-                profile, height, ..
+                profile,
+                height,
+                draft_angle_deg,
+                ..
             } => {
                 add(height);
+                add(draft_angle_deg);
                 if let Some(pts) = profile {
                     for [x, y] in pts {
                         add(x);
@@ -808,12 +563,16 @@ impl FeatureOp {
                 }
             }
             FeatureOp::LinearPattern {
-                direction, spacing, ..
+                direction,
+                spacing,
+                count,
+                ..
             } => {
                 for a in direction {
                     add(a);
                 }
                 add(spacing);
+                add(count);
             }
             FeatureOp::Chamfer { distance, .. } => add(distance),
             FeatureOp::Fillet { radius, .. } => add(radius),
@@ -831,6 +590,7 @@ impl FeatureOp {
             FeatureOp::PolarPattern {
                 axis_origin,
                 axis_dir,
+                count,
                 total_angle_deg,
                 ..
             } => {
@@ -840,6 +600,7 @@ impl FeatureOp {
                 for a in axis_dir {
                     add(a);
                 }
+                add(count);
                 add(total_angle_deg);
             }
             FeatureOp::Shell { thickness, .. } => add(thickness),
@@ -862,6 +623,7 @@ impl FeatureOp {
                 origin,
                 direction,
                 radius,
+                diameter,
                 depth,
                 ..
             } => {
@@ -872,10 +634,104 @@ impl FeatureOp {
                     add(a);
                 }
                 add(radius);
+                if let Some(dia) = diameter {
+                    add(dia);
+                }
                 if let Some(d) = depth {
                     add(d);
                 }
             }
+            FeatureOp::Helix {
+                profile,
+                radius,
+                pitch,
+                height,
+                taper_angle_deg,
+                ..
+            } => {
+                add(radius);
+                add(pitch);
+                add(height);
+                add(taper_angle_deg);
+                if let Some(pts) = profile {
+                    for [x, y] in pts {
+                        add(x);
+                        add(y);
+                    }
+                }
+            }
+            FeatureOp::Thread {
+                nominal_diameter,
+                pitch,
+                length,
+                ..
+            } => {
+                add(nominal_diameter);
+                add(pitch);
+                add(length);
+            }
+            FeatureOp::Draft {
+                draft_angle_deg, ..
+            } => add(draft_angle_deg),
+            FeatureOp::Pocket {
+                profile,
+                depth,
+                z_top,
+                draft_angle_deg,
+                ..
+            } => {
+                if let Some(d) = depth {
+                    add(d);
+                }
+                if let Some(z) = z_top {
+                    add(z);
+                }
+                add(draft_angle_deg);
+                if let Some(pts) = profile {
+                    for [x, y] in pts {
+                        add(x);
+                        add(y);
+                    }
+                }
+            }
+            FeatureOp::Groove {
+                profile, angle_deg, ..
+            } => {
+                add(angle_deg);
+                if let Some(pts) = profile {
+                    for [x, y] in pts {
+                        add(x);
+                        add(y);
+                    }
+                }
+            }
+            FeatureOp::Rib {
+                profile,
+                thickness,
+                origin,
+                u_axis,
+                v_axis,
+                ..
+            } => {
+                add(thickness);
+                for a in origin {
+                    add(a);
+                }
+                for a in u_axis {
+                    add(a);
+                }
+                for a in v_axis {
+                    add(a);
+                }
+                if let Some(pts) = profile {
+                    for [x, y] in pts {
+                        add(x);
+                        add(y);
+                    }
+                }
+            }
+            FeatureOp::DxfPad { height, .. } => add(height),
+            FeatureOp::DxfRevolve { angle_deg, .. } => add(angle_deg),
             FeatureOp::Compound { .. } => {}
         }
         refs
@@ -897,6 +753,10 @@ pub struct DocumentSpec {
     pub name: String,
     #[serde(default)]
     pub parameters: BTreeMap<String, ExprValue>,
+    #[serde(default)]
+    pub spreadsheets: Vec<Spreadsheet>,
+    #[serde(default)]
+    pub varsets: Vec<VarSet>,
     #[serde(default)]
     pub features: Vec<FeatureNode>,
     #[serde(default)]
@@ -924,11 +784,13 @@ pub struct RecomputeReport {
 }
 
 /// Parametric Document DAG Engine with topological sorting, cycle detection,
-/// expression parameters, and dirty-node incremental recomputation.
+/// Spreadsheet/VarSet expression parameters, and dirty-node incremental recomputation.
 #[derive(Debug, Clone)]
 pub struct Document {
     pub name: String,
     parameters: BTreeMap<String, ExprValue>,
+    spreadsheets: BTreeMap<String, Spreadsheet>,
+    varsets: BTreeMap<String, VarSet>,
     nodes: BTreeMap<String, FeatureOp>,
     insertion_order: Vec<String>,
     output: Option<String>,
@@ -942,6 +804,8 @@ impl Document {
         Self {
             name: name.into(),
             parameters: BTreeMap::new(),
+            spreadsheets: BTreeMap::new(),
+            varsets: BTreeMap::new(),
             nodes: BTreeMap::new(),
             insertion_order: Vec::new(),
             output: None,
@@ -955,6 +819,12 @@ impl Document {
         let mut doc = Self::new(spec.name);
         for (k, v) in spec.parameters {
             doc.parameters.insert(k, v);
+        }
+        for sheet in spec.spreadsheets {
+            doc.spreadsheets.insert(sheet.name.clone(), sheet);
+        }
+        for vs in spec.varsets {
+            doc.varsets.insert(vs.name.clone(), vs);
         }
         for feat in spec.features {
             doc.add_feature(feat.id, feat.op)?;
@@ -985,6 +855,14 @@ impl Document {
         &self.parameters
     }
 
+    pub fn spreadsheets(&self) -> &BTreeMap<String, Spreadsheet> {
+        &self.spreadsheets
+    }
+
+    pub fn varsets(&self) -> &BTreeMap<String, VarSet> {
+        &self.varsets
+    }
+
     pub fn feature_order(&self) -> &[String] {
         &self.insertion_order
     }
@@ -1007,9 +885,140 @@ impl Document {
         DocumentSpec {
             name: self.name.clone(),
             parameters: self.parameters.clone(),
+            spreadsheets: self.spreadsheets.values().cloned().collect(),
+            varsets: self.varsets.values().cloned().collect(),
             features,
             output: self.output.clone(),
         }
+    }
+
+    /// Collect unified parameter expression map across `parameters`, `spreadsheets`, and `varsets`.
+    fn all_parameter_expressions(&self) -> BTreeMap<String, ExprValue> {
+        let mut combined = BTreeMap::new();
+        for sheet in self.spreadsheets.values() {
+            for (k, v) in sheet.export_parameter_entries() {
+                combined.insert(k, v);
+            }
+        }
+        for vs in self.varsets.values() {
+            for (k, v) in vs.export_parameter_entries() {
+                combined.insert(k, v);
+            }
+        }
+        for (k, v) in &self.parameters {
+            combined.insert(k.clone(), v.clone());
+        }
+        combined
+    }
+
+    /// Propagate dirty markers ONLY to feature nodes transitively depending on `changed_keys`.
+    fn propagate_dirty_from_params(&mut self, changed_keys: BTreeSet<String>) {
+        let all_params = self.all_parameter_expressions();
+        let mut affected_params = changed_keys;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (pname, pexpr) in &all_params {
+                if affected_params.contains(pname) {
+                    continue;
+                }
+                let refs = pexpr.referenced_params();
+                if refs.iter().any(|r| affected_params.contains(r)) {
+                    affected_params.insert(pname.clone());
+                    changed = true;
+                }
+            }
+        }
+
+        let affected_nodes: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|(_, op)| {
+                let refs = op.referenced_params();
+                refs.iter().any(|r| affected_params.contains(r))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+
+        for nid in affected_nodes {
+            self.mark_dirty_with_dependents(&nid);
+        }
+    }
+
+    /// Add or replace a `Spreadsheet` in this document and mark affected features dirty.
+    pub fn add_spreadsheet(&mut self, sheet: Spreadsheet) -> CadResult<()> {
+        let keys: BTreeSet<String> = sheet.export_parameter_entries().into_keys().collect();
+        self.spreadsheets.insert(sheet.name.clone(), sheet);
+        self.propagate_dirty_from_params(keys);
+        Ok(())
+    }
+
+    /// Update a single cell in a named `Spreadsheet` and mark ONLY affected features dirty.
+    pub fn set_spreadsheet_cell(
+        &mut self,
+        sheet_name: impl Into<String>,
+        cell_ref: impl Into<String>,
+        value: impl Into<ExprValue>,
+    ) -> CadResult<()> {
+        let sheet_name = sheet_name.into();
+        let cell_ref = cell_ref.into();
+        let sheet = self
+            .spreadsheets
+            .entry(sheet_name.clone())
+            .or_insert_with(|| Spreadsheet::new(sheet_name.clone()));
+
+        let mut seeds = BTreeSet::new();
+        seeds.insert(format!("{sheet_name}.{cell_ref}"));
+        seeds.insert(cell_ref.clone());
+
+        if let Some(existing) = sheet.cells.get_mut(&cell_ref) {
+            existing.value = value.into();
+            if let Some(ref al) = existing.alias {
+                seeds.insert(format!("{sheet_name}.{al}"));
+                seeds.insert(al.clone());
+            }
+        } else {
+            sheet.set_cell(cell_ref.clone(), value, None::<String>);
+        }
+        for (al, target) in &sheet.aliases {
+            if target == &cell_ref {
+                seeds.insert(format!("{sheet_name}.{al}"));
+                seeds.insert(al.clone());
+            }
+        }
+
+        self.propagate_dirty_from_params(seeds);
+        Ok(())
+    }
+
+    /// Add or replace a `VarSet` in this document and mark affected features dirty.
+    pub fn add_varset(&mut self, varset: VarSet) -> CadResult<()> {
+        let keys: BTreeSet<String> = varset.export_parameter_entries().into_keys().collect();
+        self.varsets.insert(varset.name.clone(), varset);
+        self.propagate_dirty_from_params(keys);
+        Ok(())
+    }
+
+    /// Update a single property in a named `VarSet` and mark ONLY affected features dirty.
+    pub fn set_varset_property(
+        &mut self,
+        varset_name: impl Into<String>,
+        prop: impl Into<String>,
+        value: impl Into<ExprValue>,
+    ) -> CadResult<()> {
+        let varset_name = varset_name.into();
+        let prop = prop.into();
+        let vs = self
+            .varsets
+            .entry(varset_name.clone())
+            .or_insert_with(|| VarSet::new(varset_name.clone()));
+        vs.set(prop.clone(), value);
+
+        let mut seeds = BTreeSet::new();
+        seeds.insert(format!("{varset_name}.{prop}"));
+        seeds.insert(prop);
+        self.propagate_dirty_from_params(seeds);
+        Ok(())
     }
 
     /// Mark every node dirty and clear the evaluation cache (useful for clean benchmarking).
@@ -1038,39 +1047,9 @@ impl Document {
     ) -> CadResult<()> {
         let name = name.into();
         self.parameters.insert(name.clone(), value.into());
-
-        // Find all parameters transitively depending on `name`
-        let mut affected_params = BTreeSet::new();
-        affected_params.insert(name);
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (pname, pexpr) in &self.parameters {
-                if affected_params.contains(pname) {
-                    continue;
-                }
-                let refs = pexpr.referenced_params();
-                if refs.iter().any(|r| affected_params.contains(r)) {
-                    affected_params.insert(pname.clone());
-                    changed = true;
-                }
-            }
-        }
-
-        // Find all nodes directly referencing any affected parameter
-        let affected_nodes: Vec<String> = self
-            .nodes
-            .iter()
-            .filter(|(_, op)| {
-                let refs = op.referenced_params();
-                refs.iter().any(|r| affected_params.contains(r))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-
-        for nid in affected_nodes {
-            self.mark_dirty_with_dependents(&nid);
-        }
+        let mut seeds = BTreeSet::new();
+        seeds.insert(name);
+        self.propagate_dirty_from_params(seeds);
         Ok(())
     }
 
@@ -1098,59 +1077,11 @@ impl Document {
         }
     }
 
-    /// Resolve all parameter expressions in deterministic topological order with cycle detection.
+    /// Resolve all parameter, Spreadsheet, and VarSet expressions in deterministic topological
+    /// order with exact cycle detection (`A -> B -> A` returns `CadError::CycleDetected`).
     pub fn resolve_parameters(&self) -> CadResult<BTreeMap<String, f64>> {
-        let mut in_deg: BTreeMap<String, usize> = BTreeMap::new();
-        let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
-
-        for (name, expr) in &self.parameters {
-            let refs = expr.referenced_params();
-            let mut deg = 0usize;
-            for r in refs {
-                if !self.parameters.contains_key(&r) {
-                    return Err(CadError::UnknownParameter(r));
-                }
-                deg += 1;
-                dependents.entry(r).or_default().push(name.clone());
-            }
-            in_deg.insert(name.clone(), deg);
-        }
-
-        let mut ready: BTreeSet<String> = in_deg
-            .iter()
-            .filter(|(_, &d)| d == 0)
-            .map(|(k, _)| k.clone())
-            .collect();
-
-        let mut resolved = BTreeMap::new();
-        while let Some(cur) = ready.pop_first() {
-            if let Some(expr) = self.parameters.get(&cur) {
-                let val = expr.eval(&resolved)?;
-                resolved.insert(cur.clone(), val);
-            }
-            if let Some(children) = dependents.get(&cur) {
-                for ch in children {
-                    if let Some(d) = in_deg.get_mut(ch) {
-                        *d = d.saturating_sub(1);
-                        if *d == 0 {
-                            ready.insert(ch.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        if resolved.len() != self.parameters.len() {
-            let cycle_nodes: Vec<String> = self
-                .parameters
-                .keys()
-                .filter(|k| !resolved.contains_key(*k))
-                .cloned()
-                .collect();
-            return Err(CadError::CycleDetected(cycle_nodes));
-        }
-
-        Ok(resolved)
+        let all_params = self.all_parameter_expressions();
+        resolve_parameter_graph(&all_params)
     }
 
     /// Deterministic topological sort (Kahn's algorithm) with explicit cycle detection.
@@ -1411,7 +1342,10 @@ impl Document {
         };
 
         match op {
-            FeatureOp::Sketch { sketch } => Ok(NodeOutput::Sketch(sketch.solve()?)),
+            FeatureOp::Sketch { sketch } => {
+                let concrete = sketch.with_evaluated_expressions(params)?;
+                Ok(NodeOutput::Sketch(concrete.solve()?))
+            }
             FeatureOp::Box { sx, sy, sz, center } => Ok(NodeOutput::Mesh(try_make_box(
                 sx.eval(params)?,
                 sy.eval(params)?,
@@ -1463,9 +1397,15 @@ impl Document {
                 profile,
                 height,
                 symmetric,
+                draft_angle_deg,
             } => {
                 let poly = eval_profile(sketch, profile)?;
-                let mesh = pad_polygon(&poly, height.eval(params)?, *symmetric)?;
+                let mesh = pad_polygon_draft(
+                    &poly,
+                    height.eval(params)?,
+                    draft_angle_deg.eval(params)?,
+                    *symmetric,
+                )?;
                 Ok(NodeOutput::Mesh(mesh))
             }
             FeatureOp::Revolve {
@@ -1545,11 +1485,12 @@ impl Document {
                     direction[1].eval(params)?,
                     direction[2].eval(params)?,
                 );
+                let n = count.eval_positive_usize("count", params)?;
                 Ok(NodeOutput::Mesh(linear_pattern(
                     m,
                     dir,
                     spacing.eval(params)?,
-                    *count,
+                    n,
                     *fuse,
                 )?))
             }
@@ -1622,11 +1563,12 @@ impl Document {
                     axis_dir[1].eval(params)?,
                     axis_dir[2].eval(params)?,
                 );
+                let n = count.eval_positive_usize("count", params)?;
                 Ok(NodeOutput::Mesh(polar_pattern(
                     m,
                     orig,
                     dir,
-                    *count,
+                    n,
                     total_angle_deg.eval(params)?,
                     *fuse,
                 )?))
@@ -1682,6 +1624,7 @@ impl Document {
                 origin,
                 direction,
                 radius,
+                diameter,
                 depth,
                 head,
                 segments,
@@ -1697,6 +1640,11 @@ impl Document {
                     direction[1].eval(params)?,
                     direction[2].eval(params)?,
                 );
+                let eff_radius = if let Some(dia) = diameter {
+                    dia.eval(params)? * 0.5
+                } else {
+                    radius.eval(params)?
+                };
                 let d_opt = match depth {
                     Some(d) => Some(d.eval(params)?),
                     None => None,
@@ -1704,12 +1652,170 @@ impl Document {
                 let spec = HoleSpec {
                     origin: orig,
                     direction: dir,
-                    radius: radius.eval(params)?,
+                    radius: eff_radius,
                     depth: d_opt,
                     head: *head,
                     segments: *segments,
                 };
                 Ok(NodeOutput::Mesh(hole_mesh(m, &spec)?))
+            }
+            FeatureOp::Helix {
+                sketch,
+                profile,
+                radius,
+                pitch,
+                height,
+                left_handed,
+                taper_angle_deg,
+                segments_per_turn,
+            } => {
+                let poly = eval_profile(sketch, profile)?;
+                let spec = HelixSpec {
+                    radius: radius.eval(params)?,
+                    pitch: pitch.eval(params)?,
+                    height: height.eval(params)?,
+                    left_handed: *left_handed,
+                    taper_angle_deg: taper_angle_deg.eval(params)?,
+                    segments_per_turn: *segments_per_turn,
+                };
+                Ok(NodeOutput::Mesh(helix_sweep(&poly, &spec)?))
+            }
+            FeatureOp::Thread {
+                nominal_diameter,
+                pitch,
+                length,
+                internal,
+                left_handed,
+                segments_per_turn,
+                axial_steps_per_pitch,
+            } => {
+                let spec = ThreadSpec {
+                    nominal_diameter: nominal_diameter.eval(params)?,
+                    pitch: pitch.eval(params)?,
+                    length: length.eval(params)?,
+                    internal: *internal,
+                    left_handed: *left_handed,
+                    segments_per_turn: *segments_per_turn,
+                    axial_steps_per_pitch: *axial_steps_per_pitch,
+                };
+                Ok(NodeOutput::Mesh(make_iso_metric_thread(&spec)?))
+            }
+            FeatureOp::Draft {
+                input,
+                draft_angle_deg,
+            } => {
+                let m = self.get_mesh(input)?;
+                Ok(NodeOutput::Mesh(draft_mesh(
+                    m,
+                    draft_angle_deg.eval(params)?,
+                )?))
+            }
+            FeatureOp::Pocket {
+                input,
+                sketch,
+                profile,
+                depth,
+                z_top,
+                draft_angle_deg,
+            } => {
+                let m = self.get_mesh(input)?;
+                let poly = eval_profile(sketch, profile)?;
+                let d_opt = match depth {
+                    Some(d) => Some(d.eval(params)?),
+                    None => None,
+                };
+                let z_opt = match z_top {
+                    Some(z) => Some(z.eval(params)?),
+                    None => None,
+                };
+                Ok(NodeOutput::Mesh(pocket_mesh(
+                    m,
+                    &poly,
+                    d_opt,
+                    z_opt,
+                    draft_angle_deg.eval(params)?,
+                )?))
+            }
+            FeatureOp::Groove {
+                input,
+                sketch,
+                profile,
+                axis,
+                angle_deg,
+                segments,
+            } => {
+                let m = self.get_mesh(input)?;
+                let poly = eval_profile(sketch, profile)?;
+                Ok(NodeOutput::Mesh(groove_mesh(
+                    m,
+                    &poly,
+                    *axis,
+                    angle_deg.eval(params)?,
+                    *segments,
+                )?))
+            }
+            FeatureOp::Rib {
+                input,
+                sketch,
+                profile,
+                thickness,
+                origin,
+                u_axis,
+                v_axis,
+            } => {
+                let m = self.get_mesh(input)?;
+                let poly = eval_profile(sketch, profile)?;
+                let orig = Vec3(
+                    origin[0].eval(params)?,
+                    origin[1].eval(params)?,
+                    origin[2].eval(params)?,
+                );
+                let u = Vec3(
+                    u_axis[0].eval(params)?,
+                    u_axis[1].eval(params)?,
+                    u_axis[2].eval(params)?,
+                );
+                let v = Vec3(
+                    v_axis[0].eval(params)?,
+                    v_axis[1].eval(params)?,
+                    v_axis[2].eval(params)?,
+                );
+                Ok(NodeOutput::Mesh(rib_mesh(
+                    m,
+                    &poly,
+                    thickness.eval(params)?,
+                    orig,
+                    u,
+                    v,
+                )?))
+            }
+            FeatureOp::DxfPad {
+                dxf,
+                height,
+                symmetric,
+                curve_segments,
+            } => {
+                let opts = DxfImportOptions {
+                    curve_segments: *curve_segments,
+                    ..DxfImportOptions::default()
+                };
+                let (mesh, _) = dxf_to_pad(dxf, height.eval(params)?, *symmetric, &opts)?;
+                Ok(NodeOutput::Mesh(mesh))
+            }
+            FeatureOp::DxfRevolve {
+                dxf,
+                axis,
+                angle_deg,
+                segments,
+                curve_segments,
+            } => {
+                let opts = DxfImportOptions {
+                    curve_segments: *curve_segments,
+                    ..DxfImportOptions::default()
+                };
+                let (mesh, _) =
+                    dxf_to_revolve(dxf, *axis, angle_deg.eval(params)?, *segments, &opts)?;
+                Ok(NodeOutput::Mesh(mesh))
             }
             FeatureOp::Compound { inputs } => {
                 let mut acc = TriangleMesh::empty();

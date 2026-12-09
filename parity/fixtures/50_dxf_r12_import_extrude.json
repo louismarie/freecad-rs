@@ -1,0 +1,14 @@
+{
+  "kind": "dxf_import_3d",
+  "mode": "pad",
+  "height": 8.0,
+  "symmetric": false,
+  "curve_segments": 64,
+  "expected_acad_version": "AC1009",
+  "expected_holes": 1,
+  "expected_volume_approx": 5311.15,
+  "tolerance_pct": 0.5,
+  "expect_watertight": true,
+  "expected_euler": 0,
+  "dxf": "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nFLANGE\n10\n10.0\n20\n0.0\n11\n30.0\n21\n0.0\n0\nARC\n8\nFLANGE\n10\n30.0\n20\n10.0\n40\n10.0\n50\n270.0\n51\n90.0\n0\nLINE\n8\nFLANGE\n10\n30.0\n20\n20.0\n11\n10.0\n21\n20.0\n0\nARC\n8\nFLANGE\n10\n10.0\n20\n10.0\n40\n10.0\n50\n90.0\n51\n270.0\n0\nCIRCLE\n8\nBORE\n10\n20.0\n20\n10.0\n40\n4.0\n0\nENDSEC\n0\nEOF\n"
+}

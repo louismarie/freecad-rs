@@ -1,0 +1,44 @@
+{
+  "kind": "document",
+  "expected_volume": 15938.0,
+  "volume_abs_tol": 0.5,
+  "expect_watertight": true,
+  "expected_euler": 2,
+  "document": {
+    "name": "pocket_and_rib_block",
+    "parameters": {
+      "pkt_depth": 6.0,
+      "rib_t": 4.0
+    },
+    "features": [
+      { "id": "base", "op": "box", "sx": 50.0, "sy": 30.0, "sz": 12.0 },
+      {
+        "id": "pocketed",
+        "op": "pocket",
+        "input": "base",
+        "profile": [
+          [13.0, 7.0],
+          [37.0, 7.0],
+          [37.0, 23.0],
+          [13.0, 23.0]
+        ],
+        "depth": "pkt_depth"
+      },
+      {
+        "id": "ribbed",
+        "op": "rib",
+        "input": "pocketed",
+        "profile": [
+          [0.0, 11.0],
+          [12.0, 11.0],
+          [0.0, 23.0]
+        ],
+        "thickness": "rib_t",
+        "origin": [0.0, 15.0, 0.0],
+        "u_axis": [1.0, 0.0, 0.0],
+        "v_axis": [0.0, 0.0, 1.0]
+      }
+    ],
+    "output": "ribbed"
+  }
+}

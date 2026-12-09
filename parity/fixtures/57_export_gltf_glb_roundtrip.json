@@ -1,0 +1,21 @@
+{
+  "kind": "gltf_glb_roundtrip",
+  "max_hausdorff": 1e-3,
+  "document": {
+    "name": "gltf_perforated_bracket",
+    "parameters": {
+      "w": 40.0,
+      "d": 30.0,
+      "h": 10.0,
+      "hole_r": 6.0
+    },
+    "features": [
+      { "id": "plate", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "chamf", "op": "chamfer", "input": "plate", "distance": 2.0, "edges": "vertical" },
+      { "id": "cyl", "op": "cylinder", "radius": "hole_r", "height": "h + 4", "segments": 32 },
+      { "id": "cyl_pos", "op": "translate", "input": "cyl", "dx": "w / 2", "dy": "d / 2", "dz": -2.0 },
+      { "id": "out", "op": "boolean_cut", "base": "chamf", "tool": "cyl_pos" }
+    ],
+    "output": "out"
+  }
+}

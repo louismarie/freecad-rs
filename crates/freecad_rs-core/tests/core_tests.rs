@@ -1764,3 +1764,532 @@ proptest! {
         }
     }
 }
+
+// =============================================================================
+// 10. Pass 4 Unit Tests: Spreadsheet/VarSet, DXF->3D, Helix/Thread/Draft/Pocket/Groove/Rib,
+//     glTF/GLB/3MF, Multi-Surface & Multi-Shell STEP
+// =============================================================================
+
+#[test]
+fn spreadsheet_varset_units_and_cycle_detection() {
+    let mut sheet = Spreadsheet::new("Params");
+    sheet
+        .set_cell("B1", "2 in", Some("length"))
+        .set_cell("B2", "1.5 cm", Some("width"))
+        .set_cell("B3", "=length * 2 + 5 mm", Some("total_len"))
+        .set_cell(
+            "B4",
+            "=sin(30 deg) * 20 + cos(60 deg) * 20",
+            Some("trig_val"),
+        )
+        .set_cell("B5", "=min(max(sqrt(16), 3), 10) + pi * 0", Some("clamped"));
+
+    let resolved = sheet.resolve(&BTreeMap::new()).unwrap();
+    assert!((resolved["length"] - 50.8).abs() < 1e-9);
+    assert!((resolved["width"] - 15.0).abs() < 1e-9);
+    assert!((resolved["total_len"] - 106.6).abs() < 1e-9);
+    assert!((resolved["trig_val"] - 20.0).abs() < 1e-9);
+    assert!((resolved["clamped"] - 4.0).abs() < 1e-9);
+
+    // Qualified <<Params>>.length syntax and VarSet cross-reference
+    let mut vs = VarSet::new("Housing");
+    vs.set("wall", "0.004 m")
+        .set("inner_len", "<<Params>>.length - 2 * Housing.wall");
+
+    let mut doc = Document::new("expr_test");
+    doc.add_spreadsheet(sheet).unwrap();
+    doc.add_varset(vs).unwrap();
+    let p = doc.resolve_parameters().unwrap();
+    assert!((p["Housing.wall"] - 4.0).abs() < 1e-9);
+    assert!((p["inner_len"] - 42.8).abs() < 1e-9);
+
+    // Cycle A -> B -> A must return CycleDetected
+    let mut cyc = Spreadsheet::new("Cycle");
+    cyc.set_cell("A1", "=B1 + 1", Some("a"))
+        .set_cell("B1", "=A1 + 1", Some("b"));
+    let err = cyc.resolve(&BTreeMap::new()).unwrap_err();
+    assert!(matches!(err, CadError::CycleDetected(_)), "got {err:?}");
+}
+
+#[test]
+fn spreadsheet_drives_sketch_pad_hole_pattern_and_incremental_recompute() {
+    let mut sheet = Spreadsheet::new("Sheet");
+    sheet
+        .set_cell("B1", "40 mm", Some("length"))
+        .set_cell("B2", "2 cm", Some("width"))
+        .set_cell("B3", "10 mm", Some("depth"))
+        .set_cell("B4", "8 mm", Some("hole_dia"))
+        .set_cell("B5", "3", Some("boss_count"));
+
+    let mut sk = Sketch2D::new();
+    sk.add_point("p0", 0.0, 0.0)
+        .add_point("p1", 10.0, 0.2)
+        .add_point("p2", 10.2, 8.0)
+        .add_point("p3", -0.2, 8.2)
+        .add_rectangle("r0", "p0", "p1", "p2", "p3")
+        .add_constraint(Constraint2D::Fixed {
+            point: "p0".into(),
+            x: 0.0,
+            y: 0.0,
+        })
+        .add_constraint(Constraint2D::HorizontalDistance {
+            p1: "p0".into(),
+            p2: "p1".into(),
+            value: 10.0,
+        })
+        .add_constraint(Constraint2D::VerticalDistance {
+            p1: "p1".into(),
+            p2: "p2".into(),
+            value: 8.0,
+        })
+        .add_expression("hdist.p0.p1", "Sheet.length")
+        .add_expression("vdist.p1.p2", "Sheet.width");
+    sk.profile = vec!["p0".into(), "p1".into(), "p2".into(), "p3".into()];
+
+    let mut doc = Document::new("parametric_bracket");
+    doc.add_spreadsheet(sheet).unwrap();
+    doc.add_feature("sk", FeatureOp::Sketch { sketch: sk })
+        .unwrap();
+    doc.add_feature(
+        "plate",
+        FeatureOp::Pad {
+            sketch: Some("sk".into()),
+            profile: None,
+            height: "Sheet.depth".into(),
+            symmetric: false,
+            draft_angle_deg: 0.0.into(),
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "drilled",
+        FeatureOp::Hole {
+            input: "plate".into(),
+            origin: ["length / 2".into(), "width / 2".into(), "depth".into()],
+            direction: [0.0.into(), 0.0.into(), (-1.0).into()],
+            radius: 0.0.into(),
+            diameter: Some("hole_dia".into()),
+            depth: None,
+            head: HoleHead::Simple,
+            segments: 32,
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "boss",
+        FeatureOp::Box {
+            sx: 4.0.into(),
+            sy: 4.0.into(),
+            sz: 5.0.into(),
+            center: false,
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "boss_row",
+        FeatureOp::LinearPattern {
+            input: "boss".into(),
+            direction: [1.0.into(), 0.0.into(), 0.0.into()],
+            spacing: 10.0.into(),
+            count: "boss_count".into(),
+            fuse: false,
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "out",
+        FeatureOp::Compound {
+            inputs: vec!["drilled".into(), "boss_row".into()],
+        },
+    )
+    .unwrap();
+    doc.set_output("out");
+
+    let rep1 = doc.recompute().unwrap();
+    assert_eq!(rep1.evaluated_nodes.len(), 6);
+    let m1 = analyze_mesh(doc.output_mesh().unwrap());
+    let exp_v1 = (40.0 * 20.0 * 10.0 - PI * 16.0 * 10.0) + 3.0 * (4.0 * 4.0 * 5.0);
+    assert!(m1.watertight);
+    assert!(
+        (m1.volume - exp_v1).abs() / exp_v1 < 1e-3,
+        "v1={} exp={}",
+        m1.volume,
+        exp_v1
+    );
+
+    // Mutate only B5 (boss_count = 5) -> sk, plate, drilled, boss MUST be skipped!
+    doc.set_spreadsheet_cell("Sheet", "B5", "5").unwrap();
+    let rep2 = doc.recompute().unwrap();
+    assert!(rep2.skipped_nodes.contains(&"sk".to_string()));
+    assert!(rep2.skipped_nodes.contains(&"plate".to_string()));
+    assert!(rep2.skipped_nodes.contains(&"drilled".to_string()));
+    assert_eq!(rep2.evaluated_nodes, vec!["boss_row", "out"]);
+    let m2 = analyze_mesh(doc.output_mesh().unwrap());
+    assert!((m2.volume - (m1.volume + 2.0 * 80.0)).abs() < 1e-6);
+}
+
+#[test]
+fn dxf_r12_and_r2000_import_to_sketch_pad_and_revolve() {
+    // R12 DXF: 40x20 rectangle made of 4 LINEs + r=4 CIRCLE center hole
+    let dxf_r12 = "\
+0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLINE\n8\nOUTER\n10\n0.0\n20\n0.0\n11\n40.0\n21\n0.0\n\
+0\nLINE\n8\nOUTER\n10\n40.0\n20\n0.0\n11\n40.0\n21\n20.0\n\
+0\nLINE\n8\nOUTER\n10\n40.0\n20\n20.0\n11\n0.0\n21\n20.0\n\
+0\nLINE\n8\nOUTER\n10\n0.0\n20\n20.0\n11\n0.0\n21\n0.0\n\
+0\nCIRCLE\n8\nHOLE\n10\n20.0\n20\n10.0\n40\n4.0\n\
+0\nENDSEC\n0\nEOF\n";
+
+    let opts = DxfImportOptions {
+        curve_segments: 48,
+        ..DxfImportOptions::default()
+    };
+    let (solid, dxf_doc) = dxf_to_pad(dxf_r12, 5.0, false, &opts).unwrap();
+    assert_eq!(dxf_doc.acad_version, "AC1009");
+    assert_eq!(dxf_doc.profiles.len(), 1);
+    assert_eq!(dxf_doc.profiles[0].holes.len(), 1);
+    let m = analyze_mesh(&solid);
+    let exp_vol = (40.0 * 20.0 - PI * 16.0) * 5.0;
+    assert!(m.watertight);
+    assert_eq!(m.euler_characteristic, 0);
+    assert!(
+        (m.volume - exp_vol).abs() < 2.0,
+        "vol={} exp={}",
+        m.volume,
+        exp_vol
+    );
+
+    let sk = dxf_to_sketch(&dxf_doc).unwrap();
+    assert_eq!(sk.profile.len(), 4);
+    assert_eq!(sk.circles.len(), 1);
+
+    // R2000 LWPOLYLINE (off-axis square 10..14 x 0..6) -> 360-deg Revolve around Z
+    let dxf_r2000 = "\
+0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLWPOLYLINE\n8\nPROFILE\n90\n4\n70\n1\n\
+10\n10.0\n20\n0.0\n\
+10\n14.0\n20\n0.0\n\
+10\n14.0\n20\n6.0\n\
+10\n10.0\n20\n6.0\n\
+0\nENDSEC\n0\nEOF\n";
+    let (rev_solid, rev_doc) = dxf_to_revolve(dxf_r2000, RevolveAxis::Z, 360.0, 48, &opts).unwrap();
+    assert_eq!(rev_doc.acad_version, "AC1015");
+    let mr = analyze_mesh(&rev_solid);
+    let exp_rev = PI * (14.0 * 14.0 - 10.0 * 10.0) * 6.0;
+    assert!(mr.watertight);
+    assert_eq!(mr.euler_characteristic, 0);
+    assert!((mr.volume - exp_rev).abs() / exp_rev < 0.01);
+}
+
+#[test]
+fn helix_thread_draft_pocket_groove_rib_analytical_volumes() {
+    // 1. Helix coil spring
+    let wire_r = 1.0;
+    let wire_poly: Vec<Vec2> = (0..24)
+        .map(|i| {
+            let a = 2.0 * PI * (i as f64) / 24.0;
+            Vec2(wire_r * a.cos(), wire_r * a.sin())
+        })
+        .collect();
+    let hspec = HelixSpec {
+        radius: 10.0,
+        pitch: 6.0,
+        height: 18.0,
+        left_handed: false,
+        taper_angle_deg: 0.0,
+        segments_per_turn: 48,
+    };
+    let spring = helix_sweep(&wire_poly, &hspec).unwrap();
+    let ms = analyze_mesh(&spring);
+    let exp_spring = PI * wire_r * wire_r * helix_arc_length(&hspec).unwrap();
+    assert!(ms.watertight);
+    assert_eq!(ms.euler_characteristic, 2);
+    assert!(
+        (ms.volume - exp_spring).abs() / exp_spring < 0.02,
+        "vol={} exp={}",
+        ms.volume,
+        exp_spring
+    );
+
+    // 2. ISO M10x1.5 metric thread
+    let tspec = ThreadSpec {
+        nominal_diameter: 10.0,
+        pitch: 1.5,
+        length: 12.0,
+        internal: false,
+        left_handed: false,
+        segments_per_turn: 48,
+        axial_steps_per_pitch: 12,
+    };
+    let bolt = make_iso_metric_thread(&tspec).unwrap();
+    let mt = analyze_mesh(&bolt);
+    let exp_thread = iso_metric_thread_analytical_volume(&tspec).unwrap();
+    assert!(mt.watertight);
+    assert_eq!(mt.euler_characteristic, 2);
+    assert!(
+        (mt.volume - exp_thread).abs() / exp_thread < 0.015,
+        "vol={} exp={}",
+        mt.volume,
+        exp_thread
+    );
+
+    // 3. Draft tapered pad
+    let rect = vec![
+        Vec2(0.0, 0.0),
+        Vec2(30.0, 0.0),
+        Vec2(30.0, 20.0),
+        Vec2(0.0, 20.0),
+    ];
+    let tapered = pad_polygon_draft(&rect, 12.0, 5.0, false).unwrap();
+    let md = analyze_mesh(&tapered);
+    let exp_draft = draft_box_analytical_volume(30.0, 20.0, 12.0, 5.0);
+    assert!(md.watertight);
+    assert_eq!(md.euler_characteristic, 2);
+    assert!((md.volume - exp_draft).abs() < 1e-4);
+
+    // 4. Pocket + Rib
+    let block = make_box(40.0, 30.0, 12.0, false);
+    let cavity = vec![
+        Vec2(10.0, 5.0),
+        Vec2(30.0, 5.0),
+        Vec2(30.0, 25.0),
+        Vec2(10.0, 25.0),
+    ];
+    let pocketed = pocket_mesh(&block, &cavity, Some(6.0), None, 0.0).unwrap();
+    let mp = analyze_mesh(&pocketed);
+    assert!(mp.watertight);
+    assert!((mp.volume - (40.0 * 30.0 * 12.0 - 20.0 * 20.0 * 6.0)).abs() < 1e-3);
+
+    let rib_tri = vec![Vec2(0.0, 11.0), Vec2(10.0, 11.0), Vec2(0.0, 21.0)];
+    let ribbed = rib_mesh(
+        &pocketed,
+        &rib_tri,
+        4.0,
+        Vec3(0.0, 15.0, 0.0),
+        Vec3(1.0, 0.0, 0.0),
+        Vec3(0.0, 0.0, 1.0),
+    )
+    .unwrap();
+    let mrib = analyze_mesh(&ribbed);
+    // Exposed rib above z=12 has base 9mm x height 9mm -> area 40.5 x thickness 4 = 162 mm^3
+    assert!(mrib.watertight);
+    assert!((mrib.volume - (mp.volume + 162.0)).abs() < 0.5);
+
+    // 5. Groove (O-ring channel around cylinder)
+    let shaft = make_cylinder(10.0, 20.0, 48);
+    let groove_prof = vec![
+        Vec2(8.0, 8.0),
+        Vec2(11.0, 8.0),
+        Vec2(11.0, 12.0),
+        Vec2(8.0, 12.0),
+    ];
+    let grooved = groove_mesh(&shaft, &groove_prof, RevolveAxis::Z, 360.0, 48).unwrap();
+    let mg = analyze_mesh(&grooved);
+    let exp_grooved = PI * 100.0 * 20.0 - PI * (100.0 - 64.0) * 4.0;
+    assert!(mg.watertight);
+    assert!((mg.volume - exp_grooved).abs() / exp_grooved < 0.015);
+}
+
+#[test]
+fn gltf_glb_and_3mf_roundtrip_conservation() {
+    let orig = chamfer_box(20.0, 15.0, 10.0, 2.0, EdgeSelector::All, false).unwrap();
+
+    // Binary GLB round-trip
+    let glb_bytes = write_glb(&orig, "chamfer_part").unwrap();
+    assert_eq!(&glb_bytes[0..4], b"glTF");
+    let (from_glb, glb_rep) = read_glb(&glb_bytes).unwrap();
+    assert!(glb_rep.valid);
+    assert_eq!(glb_rep.format, "glb");
+    assert_eq!(glb_rep.version, "2.0");
+    assert_eq!(glb_rep.normal_count, glb_rep.vertex_count);
+    let d_glb = diff_meshes(&orig, &from_glb, 1e-4);
+    assert!(d_glb.within_tolerance && d_glb.metrics_b.watertight);
+
+    // ASCII glTF 2.0 round-trip
+    let gltf_str = write_gltf(&orig, "chamfer_part").unwrap();
+    let (from_gltf, gltf_rep) = read_gltf(&gltf_str).unwrap();
+    assert!(gltf_rep.valid);
+    assert_eq!(gltf_rep.format, "gltf");
+    let d_gltf = diff_meshes(&orig, &from_gltf, 1e-4);
+    assert!(d_gltf.within_tolerance && d_gltf.metrics_b.watertight);
+
+    // 3MF OPC ZIP round-trip
+    let tmf_bytes = write_3mf_bytes(&orig, "chamfer_part").unwrap();
+    let (from_3mf, tmf_sum) = read_3mf_bytes(&tmf_bytes).unwrap();
+    assert_eq!(tmf_sum.unit, "millimeter");
+    assert_eq!(tmf_sum.object_count, 1);
+    let d_3mf = diff_meshes(&orig, &from_3mf, 1e-4);
+    assert!(d_3mf.within_tolerance && d_3mf.metrics_b.watertight);
+}
+
+#[test]
+fn step_conical_spherical_toroidal_bspline_and_deep_parens_guard() {
+    // 1. Spherical surface with comments & scientific notation
+    let sphere_step = "\
+ISO-10303-21;\n\
+HEADER;\n\
+/* Sphere analytical STEP test */\n\
+FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\n\
+ENDSEC;\n\
+DATA;\n\
+#1=PRODUCT('SPHERE_PART','SPHERE_PART','',());\n\
+#2=CARTESIAN_POINT('',(0.0E+00, 0.0E+00, 0.0E+00));\n\
+#3=DIRECTION('',(0.0,0.0,1.0));\n\
+#4=DIRECTION('',(1.0,0.0,0.0));\n\
+#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+#6=SPHERICAL_SURFACE('sphere',#5,1.0E+01);\n\
+#7=ADVANCED_FACE('',(),#6,.T.);\n\
+#8=CLOSED_SHELL('',(#7));\n\
+#9=MANIFOLD_SOLID_BREP('sphere_solid',#8);\n\
+ENDSEC;\n\
+END-ISO-10303-21;\n";
+    let (sp_mesh, sp_rep) = import_step_mesh_with_options(
+        sphere_step,
+        StepImportOptions {
+            curve_segments: 48,
+            ..StepImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(sp_rep.valid);
+    assert_eq!(sp_rep.surface_types.get("SPHERICAL_SURFACE"), Some(&1));
+    let m_sp = analyze_mesh(&sp_mesh);
+    let exp_sp = (4.0 / 3.0) * PI * 1000.0;
+    assert!(m_sp.watertight && m_sp.euler_characteristic == 2);
+    assert!((m_sp.volume - exp_sp).abs() / exp_sp < 0.015);
+
+    // 2. Toroidal surface
+    let torus_step = "\
+ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
+#1=PRODUCT('TORUS_PART','TORUS_PART','',());\n\
+#2=CARTESIAN_POINT('',(0.,0.,0.));\n\
+#3=DIRECTION('',(0.,0.,1.));\n\
+#4=DIRECTION('',(1.,0.,0.));\n\
+#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+#6=TOROIDAL_SURFACE('torus',#5,1.5E+01,4.0E+00);\n\
+#7=ADVANCED_FACE('',(),#6,.T.);\n\
+#8=CLOSED_SHELL('',(#7));\n\
+#9=MANIFOLD_SOLID_BREP('torus_solid',#8);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let (tor_mesh, tor_rep) = import_step_mesh_with_options(
+        torus_step,
+        StepImportOptions {
+            curve_segments: 48,
+            ..StepImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(tor_rep.valid);
+    let m_tor = analyze_mesh(&tor_mesh);
+    let exp_tor = 2.0 * PI * PI * 15.0 * 16.0;
+    assert!(m_tor.watertight && m_tor.euler_characteristic == 0);
+    assert!((m_tor.volume - exp_tor).abs() / exp_tor < 0.02);
+
+    // 3. Deeply nested parens must be rejected cleanly with StepError
+    let mut deep = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=FOO(");
+    for _ in 0..80 {
+        deep.push('(');
+    }
+    deep.push('1');
+    for _ in 0..80 {
+        deep.push(')');
+    }
+    deep.push_str(");\nENDSEC;\nEND-ISO-10303-21;\n");
+    let err = parse_and_validate_step(&deep).unwrap_err();
+    assert!(
+        err.to_string().contains("nesting depth"),
+        "expected nesting depth error, got: {err}"
+    );
+}
+
+// =============================================================================
+// 11. Pass 4 Proptest Fuzzing: Expressions, DXF Importer, glTF/GLB, Multi-Shell STEP
+// =============================================================================
+
+proptest! {
+    #[test]
+    fn prop_expression_parser_never_panics_and_units_exact(
+        raw in "[a-zA-Z0-9_+\\-*/^()., <>%=]{0,120}",
+        val_in in 0.1f64..100.0,
+        deg_ang in -360.0f64..360.0,
+    ) {
+        let mut params = BTreeMap::new();
+        params.insert("x".to_string(), 10.0);
+        params.insert("Sheet.len".to_string(), 25.0);
+        let _ = eval_expression(&raw, &params);
+        let _ = collect_expr_identifiers(&raw);
+
+        // Exact unit conversion identities
+        let mm = eval_expression(&format!("{val_in} in"), &params).unwrap();
+        prop_assert!((mm - val_in * 25.4).abs() < 1e-9);
+        let s = eval_expression(&format!("sin({deg_ang} deg)"), &params).unwrap();
+        prop_assert!((s - deg_ang.to_radians().sin()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn prop_dxf_importer_never_panics_and_valid_rect_extrudes_exact(
+        malformed in "[A-Z0-9.\\-\\n $]{0,200}",
+        w in 2.0f64..80.0,
+        h in 2.0f64..80.0,
+        z in 1.0f64..40.0,
+    ) {
+        let opts = DxfImportOptions::default();
+        let _ = import_dxf_2d(&malformed, &opts);
+
+        let dxf = format!(
+            "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n\
+             10\n0\n20\n0\n10\n{w}\n20\n0\n10\n{w}\n20\n{h}\n10\n0\n20\n{h}\n\
+             0\nENDSEC\n0\nEOF\n"
+        );
+        let (mesh, _) = dxf_to_pad(&dxf, z, false, &opts).unwrap();
+        let m = analyze_mesh(&mesh);
+        prop_assert!(m.watertight);
+        prop_assert_eq!(m.euler_characteristic, 2);
+        prop_assert!(((m.volume - w * h * z).abs() / (w * h * z)) < 1e-6);
+    }
+
+    #[test]
+    fn prop_gltf_glb_roundtrip_and_malformed_bytes_never_panic(
+        sx in 1.0f64..50.0,
+        sy in 1.0f64..50.0,
+        sz in 1.0f64..50.0,
+        junk in prop::collection::vec(any::<u8>(), 0..160),
+    ) {
+        let _ = read_glb(&junk);
+        let _ = read_3mf_bytes(&junk);
+        if let Ok(s) = std::str::from_utf8(&junk) {
+            let _ = read_gltf(s);
+        }
+
+        let b = make_box(sx, sy, sz, false);
+        let glb = write_glb(&b, "fuzz_box").unwrap();
+        let (re, rep) = read_glb(&glb).unwrap();
+        prop_assert!(rep.valid);
+        let d = diff_meshes(&b, &re, 1e-3);
+        prop_assert!(d.within_tolerance);
+        prop_assert!(d.metrics_b.watertight);
+    }
+
+    #[test]
+    fn prop_step_deep_parens_and_comments_never_panic(
+        depth in 1usize..90,
+        comment in "[a-zA-Z0-9 ,.;()#]{0,40}",
+        sci_exp in -6i32..6,
+    ) {
+        let mut s = format!("ISO-10303-21;\nHEADER;\n/* {comment} */\nENDSEC;\nDATA;\n#1=TEST(");
+        for _ in 0..depth {
+            s.push('(');
+        }
+        s.push_str(&format!("1.5E{sci_exp:+03}"));
+        for _ in 0..depth {
+            s.push(')');
+        }
+        s.push_str(");\nENDSEC;\nEND-ISO-10303-21;\n");
+        let res = parse_and_validate_step(&s);
+        if depth + 1 > MAX_STEP_PAREN_DEPTH {
+            prop_assert!(res.is_err());
+        }
+    }
+}

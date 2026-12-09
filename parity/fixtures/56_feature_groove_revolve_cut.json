@@ -1,0 +1,39 @@
+{
+  "kind": "document",
+  "expected_volume_approx": 10181.90,
+  "tolerance_pct": 1.0,
+  "expect_watertight": true,
+  "expected_euler": 2,
+  "document": {
+    "name": "shaft_oring_groove",
+    "parameters": {
+      "shaft_r": 12.0,
+      "shaft_h": 24.0,
+      "groove_r": 9.5
+    },
+    "features": [
+      {
+        "id": "shaft",
+        "op": "cylinder",
+        "radius": "shaft_r",
+        "height": "shaft_h",
+        "segments": 48
+      },
+      {
+        "id": "grooved_shaft",
+        "op": "groove",
+        "input": "shaft",
+        "profile": [
+          ["groove_r", 10.0],
+          ["shaft_r + 1.0", 10.0],
+          ["shaft_r + 1.0", 14.0],
+          ["groove_r", 14.0]
+        ],
+        "axis": "z",
+        "angle_deg": 360.0,
+        "segments": 48
+      }
+    ],
+    "output": "grooved_shaft"
+  }
+}

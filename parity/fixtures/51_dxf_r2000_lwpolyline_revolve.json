@@ -1,0 +1,14 @@
+{
+  "kind": "dxf_import_3d",
+  "mode": "revolve",
+  "axis": "z",
+  "angle_deg": 360.0,
+  "curve_segments": 48,
+  "revolve_segments": 64,
+  "expected_acad_version": "AC1015",
+  "expected_volume_approx": 6435.23,
+  "tolerance_pct": 1.0,
+  "expect_watertight": true,
+  "expected_euler": 0,
+  "dxf": "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nPULLEY\n90\n6\n70\n1\n10\n10.0\n20\n0.0\n10\n16.0\n20\n0.0\n10\n16.0\n20\n2.0\n42\n1.0\n10\n16.0\n20\n8.0\n10\n16.0\n20\n10.0\n10\n10.0\n20\n10.0\n0\nENDSEC\n0\nEOF\n"
+}

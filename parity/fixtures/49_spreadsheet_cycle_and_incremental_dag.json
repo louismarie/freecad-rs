@@ -1,0 +1,40 @@
+{
+  "kind": "spreadsheet_incremental",
+  "check_cycle": true,
+  "tolerance_pct": 0.1,
+  "expected_params": {
+    "a_w": 20.0,
+    "b_w": 10.0,
+    "trig_check": 1.0
+  },
+  "initial_expected_volume": 3000.0,
+  "cell_mutation": {
+    "sheet": "Control",
+    "cell": "B2",
+    "value": "30 mm"
+  },
+  "mutated_expected_volume": 5000.0,
+  "expected_skipped": ["branch_a", "branch_a_moved"],
+  "expected_evaluated": ["branch_b", "branch_b_moved", "combined"],
+  "document": {
+    "name": "spreadsheet_cycle_and_partial_dag",
+    "spreadsheets": [
+      {
+        "name": "Control",
+        "cells": {
+          "B1": { "value": "2 cm", "alias": "a_w" },
+          "B2": { "value": "10 mm", "alias": "b_w" },
+          "B3": { "value": "=sin(pi / 2 rad) * cos(0 deg)", "alias": "trig_check" }
+        }
+      }
+    ],
+    "features": [
+      { "id": "branch_a", "op": "box", "sx": "Control.a_w", "sy": 10.0, "sz": 10.0 },
+      { "id": "branch_a_moved", "op": "translate", "input": "branch_a", "dx": 0.0, "dy": 0.0, "dz": 0.0 },
+      { "id": "branch_b", "op": "box", "sx": "Control.b_w", "sy": 10.0, "sz": 10.0 },
+      { "id": "branch_b_moved", "op": "translate", "input": "branch_b", "dx": 50.0, "dy": 0.0, "dz": 0.0 },
+      { "id": "combined", "op": "compound", "inputs": ["branch_a_moved", "branch_b_moved"] }
+    ],
+    "output": "combined"
+  }
+}

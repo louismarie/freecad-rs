@@ -141,6 +141,14 @@ fn freecad_type_name(op: &FeatureOp) -> &'static str {
         FeatureOp::Shell { .. } => "Part::Thickness",
         FeatureOp::Sweep { .. } => "Part::Sweep",
         FeatureOp::Hole { .. } => "PartDesign::Hole",
+        FeatureOp::Helix { .. } => "Part::Helix",
+        FeatureOp::Thread { .. } => "PartDesign::Thread",
+        FeatureOp::Draft { .. } => "PartDesign::Draft",
+        FeatureOp::Pocket { .. } => "PartDesign::Pocket",
+        FeatureOp::Groove { .. } => "PartDesign::Groove",
+        FeatureOp::Rib { .. } => "PartDesign::Rib",
+        FeatureOp::DxfPad { .. } => "Draft::DxfPad",
+        FeatureOp::DxfRevolve { .. } => "Draft::DxfRevolve",
         FeatureOp::Compound { .. } => "Part::Compound",
     }
 }
@@ -411,6 +419,7 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                 profile,
                 height,
                 symmetric,
+                draft_angle_deg,
             } => {
                 if let Some(sk) = sketch {
                     emit_link_prop(&mut props, "Profile", sk);
@@ -429,6 +438,13 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                     height,
                 );
                 emit_bool_prop(&mut props, "Midplane", *symmetric);
+                emit_float_or_expr_prop(
+                    &mut props,
+                    &mut exprs,
+                    "TaperAngle",
+                    "App::PropertyAngle",
+                    draft_angle_deg,
+                );
             }
             FeatureOp::Revolve {
                 sketch,
@@ -605,7 +621,13 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                     "App::PropertyLength",
                     spacing,
                 );
-                emit_int_prop(&mut props, "Occurrences", *count);
+                emit_float_or_expr_prop(
+                    &mut props,
+                    &mut exprs,
+                    "Occurrences",
+                    "App::PropertyFloat",
+                    count,
+                );
                 emit_bool_prop(&mut props, "Fuse", *fuse);
             }
             FeatureOp::PolarPattern {
@@ -659,7 +681,13 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                     "App::PropertyFloat",
                     &axis_dir[2],
                 );
-                emit_int_prop(&mut props, "Occurrences", *count);
+                emit_float_or_expr_prop(
+                    &mut props,
+                    &mut exprs,
+                    "Occurrences",
+                    "App::PropertyFloat",
+                    count,
+                );
                 emit_float_or_expr_prop(
                     &mut props,
                     &mut exprs,
@@ -722,7 +750,16 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                 );
                 emit_bool_prop(&mut props, "OpenTop", *open_top);
             }
-            FeatureOp::Sweep { .. } | FeatureOp::Hole { .. } => {
+            FeatureOp::Sweep { .. }
+            | FeatureOp::Hole { .. }
+            | FeatureOp::Helix { .. }
+            | FeatureOp::Thread { .. }
+            | FeatureOp::Draft { .. }
+            | FeatureOp::Pocket { .. }
+            | FeatureOp::Groove { .. }
+            | FeatureOp::Rib { .. }
+            | FeatureOp::DxfPad { .. }
+            | FeatureOp::DxfRevolve { .. } => {
                 let json = serde_json::to_string(&feat.op).map_err(|e| {
                     CadError::FcstdError(format!("failed to serialize feature JSON: {e}"))
                 })?;
@@ -1546,6 +1583,7 @@ pub fn read_fcstd_bytes_with_limits(
                     profile,
                     height: props.expr_val("Length", 10.0),
                     symmetric: props.bools.get("Midplane").copied().unwrap_or(false),
+                    draft_angle_deg: props.expr_val("TaperAngle", 0.0),
                 }
             }
             "Part::Revolution" => {
@@ -1657,7 +1695,12 @@ pub fn read_fcstd_bytes_with_limits(
                     props.expr_val("DirZ", 0.0),
                 ],
                 spacing: props.expr_val("Spacing", 10.0),
-                count: props.ints.get("Occurrences").copied().unwrap_or(2),
+                count: props
+                    .ints
+                    .get("Occurrences")
+                    .copied()
+                    .map(ExprValue::from)
+                    .unwrap_or_else(|| props.expr_val("Occurrences", 2.0)),
                 fuse: props.bools.get("Fuse").copied().unwrap_or(false),
             },
             "PartDesign::PolarPattern" => FeatureOp::PolarPattern {
@@ -1674,7 +1717,12 @@ pub fn read_fcstd_bytes_with_limits(
                     props.expr_val("AxisY", 0.0),
                     props.expr_val("AxisZ", 1.0),
                 ],
-                count: props.ints.get("Occurrences").copied().unwrap_or(4),
+                count: props
+                    .ints
+                    .get("Occurrences")
+                    .copied()
+                    .map(ExprValue::from)
+                    .unwrap_or_else(|| props.expr_val("Occurrences", 4.0)),
                 total_angle_deg: props.expr_val("Angle", 360.0),
                 fuse: props.bools.get("Fuse").copied().unwrap_or(false),
             },
@@ -1717,7 +1765,9 @@ pub fn read_fcstd_bytes_with_limits(
                 thickness: props.expr_val("Value", 1.0),
                 open_top: props.bools.get("OpenTop").copied().unwrap_or(true),
             },
-            "Part::Sweep" | "PartDesign::Hole" => {
+            "Part::Sweep" | "PartDesign::Hole" | "Part::Helix" | "PartDesign::Thread"
+            | "PartDesign::Draft" | "PartDesign::Pocket" | "PartDesign::Groove"
+            | "PartDesign::Rib" | "Draft::DxfPad" | "Draft::DxfRevolve" => {
                 let json = props.strings.get("FeatureJson").ok_or_else(|| {
                     CadError::FcstdError(format!("{typ} `{name}` missing FeatureJson"))
                 })?;

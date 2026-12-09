@@ -3,7 +3,7 @@ use crate::error::{CadError, CadResult};
 use crate::math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 use crate::mesh::{analyze_mesh, TriangleMesh};
 use crate::nurbs::NurbsCurve;
-use crate::primitives::{pad_polygon, rotate_mesh, translate_mesh};
+use crate::primitives::{pad_polygon, revolve_profile, rotate_mesh, translate_mesh, RevolveAxis};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -1811,4 +1811,695 @@ pub fn hole_mesh(base: &TriangleMesh, spec: &HoleSpec) -> CadResult<TriangleMesh
     }
 
     csg_cut(base, &cutter)
+}
+
+// =============================================================================
+// Mechanical Engineering Features: Helix, ISO Metric Thread, Draft, Pocket, Groove, Rib
+// =============================================================================
+
+/// Parameters for a 3D helical sweep (`Helix` / coil spring / auger).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct HelixSpec {
+    /// Helix pitch radius measured from the Z axis (mm).
+    pub radius: f64,
+    /// Axial advance per full 360-degree revolution (mm).
+    pub pitch: f64,
+    /// Total axial height of the helix (mm).
+    pub height: f64,
+    /// If true, winds left-handed (clockwise looking from +Z); default is right-handed.
+    #[serde(default)]
+    pub left_handed: bool,
+    /// Optional conical taper angle in degrees (positive expands radius upward).
+    #[serde(default)]
+    pub taper_angle_deg: f64,
+    /// Angular subdivisions per full revolution (clamped >= 12).
+    #[serde(default = "default_helix_segs")]
+    pub segments_per_turn: usize,
+}
+
+fn default_helix_segs() -> usize {
+    32
+}
+
+/// Exact helical path arc length for a constant-radius helix (`taper_angle_deg == 0`).
+pub fn helix_arc_length(spec: &HelixSpec) -> CadResult<f64> {
+    validate_positive("radius", spec.radius)?;
+    validate_positive("pitch", spec.pitch)?;
+    validate_positive("height", spec.height)?;
+    let turns = spec.height / spec.pitch;
+    let circumference = 2.0 * PI * spec.radius;
+    Ok(turns * circumference.hypot(spec.pitch))
+}
+
+/// Sweep a closed 2D cross-section polygon along a 3D helical spine using a radial-locked
+/// frame (local X points radially outward from the Z axis, local Y is normal to tangent & radial).
+/// Produces a watertight, outward-oriented manifold solid (`Euler = 2`).
+pub fn helix_sweep(profile: &[Vec2], spec: &HelixSpec) -> CadResult<TriangleMesh> {
+    validate_positive("radius", spec.radius)?;
+    validate_positive("pitch", spec.pitch)?;
+    validate_positive("height", spec.height)?;
+    if !spec.taper_angle_deg.is_finite() || spec.taper_angle_deg.abs() >= 75.0 {
+        return Err(CadError::InvalidParameter {
+            name: "taper_angle_deg".to_string(),
+            reason: "must be finite and within (-75, 75) degrees".to_string(),
+        });
+    }
+    if profile.len() < 3 {
+        return Err(CadError::InvalidProfile(
+            "helix sweep profile requires at least 3 vertices".to_string(),
+        ));
+    }
+
+    let area = polygon_signed_area_2d(profile);
+    if area.abs() <= 1e-12 {
+        return Err(CadError::InvalidProfile(
+            "helix sweep profile has zero area".to_string(),
+        ));
+    }
+    let poly: Vec<Vec2> = if area > 0.0 {
+        profile.to_vec()
+    } else {
+        profile.iter().copied().rev().collect()
+    };
+
+    let turns = spec.height / spec.pitch;
+    let seg_per_turn = spec.segments_per_turn.max(12);
+    let total_steps = ((turns * (seg_per_turn as f64)).ceil() as usize).max(8);
+    let hand = if spec.left_handed { -1.0 } else { 1.0 };
+    let tan_taper = spec.taper_angle_deg.to_radians().tan();
+    let d_z_d_theta = spec.pitch / (2.0 * PI);
+
+    let m = poly.len();
+    let mut vertices = Vec::with_capacity((total_steps + 1) * m);
+    let mut triangles = Vec::with_capacity(total_steps * m * 2 + 2 * m);
+
+    for step in 0..=total_steps {
+        let u = (step as f64) / (total_steps as f64);
+        let z = u * spec.height;
+        let theta = hand * 2.0 * PI * turns * u;
+        let r = spec.radius + z * tan_taper;
+        if r <= 1e-6 {
+            return Err(CadError::InvalidParameter {
+                name: "taper_angle_deg".to_string(),
+                reason: "conical helix radius collapsed to <= 0".to_string(),
+            });
+        }
+        let cos_t = theta.cos();
+        let sin_t = theta.sin();
+        let center = Vec3(r * cos_t, r * sin_t, z);
+
+        // Derivative wrt u: dr/dtheta = d_z_d_theta * tan_taper * hand
+        let dr_dt = d_z_d_theta * tan_taper;
+        let raw_tan = Vec3(
+            dr_dt * cos_t - hand * r * sin_t,
+            dr_dt * sin_t + hand * r * cos_t,
+            d_z_d_theta,
+        );
+        let tangent = raw_tan.normalized().unwrap_or(Vec3(0.0, 0.0, 1.0));
+        let radial_raw = Vec3(cos_t, sin_t, 0.0);
+        // Orthogonalize radial against tangent (exact when untapered)
+        let radial = radial_raw
+            .sub(tangent.scale(radial_raw.dot(tangent)))
+            .normalized()
+            .unwrap_or(Vec3(1.0, 0.0, 0.0));
+        let binormal = tangent
+            .cross(radial)
+            .normalized()
+            .unwrap_or(Vec3(0.0, 0.0, 1.0));
+
+        for &q in &poly {
+            let p = center.add(radial.scale(q.0)).add(binormal.scale(q.1));
+            vertices.push(p);
+        }
+    }
+
+    // Side quads along the helix
+    for step in 0..total_steps {
+        let r0 = step * m;
+        let r1 = (step + 1) * m;
+        for j in 0..m {
+            let next = (j + 1) % m;
+            push_quad(&mut triangles, r0 + j, r0 + next, r1 + next, r1 + j);
+        }
+    }
+
+    // Cap start and end cross-sections
+    let cap_tris = triangulate_polygon_2d(&poly)?;
+    for [a, b, c] in &cap_tris {
+        // Start cap (normal -tangent)
+        triangles.push([*a, *c, *b]);
+        // End cap (normal +tangent)
+        let last = total_steps * m;
+        triangles.push([last + *a, last + *b, last + *c]);
+    }
+
+    let mut mesh = TriangleMesh {
+        vertices,
+        triangles,
+    };
+    if analyze_mesh(&mesh).signed_volume < 0.0 {
+        mesh.flip_winding();
+    }
+    Ok(mesh)
+}
+
+/// Parameters for an ISO 68-1 / ISO 261 metric 60-degree V-thread shaft or bore cutter.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ThreadSpec {
+    /// Nominal major diameter `D` in mm (e.g. `10.0` for M10).
+    pub nominal_diameter: f64,
+    /// Thread pitch `P` in mm (e.g. `1.5` for M10x1.5 coarse).
+    pub pitch: f64,
+    /// Total threaded length along +Z in mm.
+    pub length: f64,
+    /// If true, creates an internal nut-bore cutter profile; false = external bolt thread.
+    #[serde(default)]
+    pub internal: bool,
+    /// If true, left-handed thread; default right-handed.
+    #[serde(default)]
+    pub left_handed: bool,
+    /// Circumferential segments per turn (clamped >= 16).
+    #[serde(default = "default_thread_segs")]
+    pub segments_per_turn: usize,
+    /// Axial rings per thread pitch (clamped >= 8).
+    #[serde(default = "default_thread_axial_steps")]
+    pub axial_steps_per_pitch: usize,
+}
+
+fn default_thread_segs() -> usize {
+    36
+}
+
+fn default_thread_axial_steps() -> usize {
+    8
+}
+
+/// ISO 68-1 normalized crest-to-root profile height in `[0.0, 1.0]` for helical phase `u in [0, 1)`.
+/// - Crest flat (`P/8` = `0.125`): `1.0`
+/// - Flank down (`5P/16` = `0.3125`): linear `1.0 -> 0.0`
+/// - Root flat (`P/4` = `0.25`): `0.0`
+/// - Flank up (`5P/16` = `0.3125`): linear `0.0 -> 1.0`
+fn iso_68_1_profile_height(phase: f64, internal: bool) -> f64 {
+    let u = phase.rem_euclid(1.0);
+    let h = if u < 0.125 {
+        1.0
+    } else if u < 0.4375 {
+        1.0 - (u - 0.125) / 0.3125
+    } else if u < 0.6875 {
+        0.0
+    } else {
+        (u - 0.6875) / 0.3125
+    };
+    if internal {
+        1.0 - h
+    } else {
+        h
+    }
+}
+
+/// Smooth lead-in / lead-out runout envelope in `[0.0, 1.0]` so top and bottom caps are
+/// exact planar circles (`r = r_minor`) guaranteeing clean watertight manifold topology.
+fn thread_runout_envelope(z: f64, length: f64, pitch: f64) -> f64 {
+    let runout = (0.25 * pitch).min(0.2 * length);
+    if runout <= 1e-12 {
+        return 1.0;
+    }
+    if z <= 0.0 || z >= length {
+        0.0
+    } else if z < runout {
+        z / runout
+    } else if z > length - runout {
+        (length - z) / runout
+    } else {
+        1.0
+    }
+}
+
+/// Exact ISO 68-1 metric thread minor and major radii `(r_minor, r_major)`.
+pub fn iso_metric_thread_radii(nominal_diameter: f64, pitch: f64) -> CadResult<(f64, f64)> {
+    validate_positive("nominal_diameter", nominal_diameter)?;
+    validate_positive("pitch", pitch)?;
+    let fundamental_h = 0.5 * 3.0_f64.sqrt() * pitch;
+    let thread_depth = (5.0 / 8.0) * fundamental_h; // ISO 68-1 h3 = 5/8 H
+    let r_major = nominal_diameter * 0.5;
+    let r_minor = r_major - thread_depth;
+    if r_minor <= 0.05 * r_major {
+        return Err(CadError::InvalidParameter {
+            name: "pitch".to_string(),
+            reason: format!("pitch {pitch} is too large for nominal diameter {nominal_diameter}"),
+        });
+    }
+    Ok((r_minor, r_major))
+}
+
+/// Exact analytical volume of the ISO 68-1 metric thread produced by `make_iso_metric_thread`,
+/// computed by exact Cavalieri cross-sectional area integration along Z.
+pub fn iso_metric_thread_analytical_volume(spec: &ThreadSpec) -> CadResult<f64> {
+    validate_positive("length", spec.length)?;
+    let (r_minor, r_major) = iso_metric_thread_radii(spec.nominal_diameter, spec.pitch)?;
+    let dr = r_major - r_minor;
+
+    // Exact integrals over phase u in [0, 1) of h(u) and h(u)^2:
+    // External: flat1=1/8 (h=1), two linear flanks total 5/8 (avg h=1/2, avg h^2=1/3), flat0=1/4 (h=0)
+    let (mean_h, mean_h2) = if spec.internal {
+        // 1 - h_ext: mean = 1 - 7/16 = 9/16; mean((1-h)^2) = 1 - 2*7/16 + 1/3 = 11/24
+        (9.0 / 16.0, 11.0 / 24.0)
+    } else {
+        // mean(h) = 1/8 + (5/8)*(1/2) = 7/16
+        // mean(h^2) = 1/8 + (5/8)*(1/3) = 3/24 + 5/24 = 8/24 = 1/3
+        (7.0 / 16.0, 1.0 / 3.0)
+    };
+
+    // For a given envelope e in [0, 1]:
+    // A(e) = pi * (r_minor^2 + 2 * r_minor * dr * e * mean_h + dr^2 * e^2 * mean_h2)
+    let runout = (0.25 * spec.pitch).min(0.2 * spec.length);
+    let mid_len = (spec.length - 2.0 * runout).max(0.0);
+
+    let area_full = PI * (r_minor * r_minor + 2.0 * r_minor * dr * mean_h + dr * dr * mean_h2);
+    // Over each linear ramp e(t) = t from 0..1 of length `runout`:
+    // integral_0^1 e dt = 1/2, integral_0^1 e^2 dt = 1/3
+    let area_ramp_avg = PI
+        * (r_minor * r_minor + 2.0 * r_minor * dr * 0.5 * mean_h + dr * dr * (1.0 / 3.0) * mean_h2);
+
+    Ok(area_full * mid_len + area_ramp_avg * (2.0 * runout))
+}
+
+/// Generate a watertight, manifold ISO 68-1 metric 60-degree V-thread solid (`Euler = 2`)
+/// centered on the Z axis from `z = 0` to `z = spec.length`.
+pub fn make_iso_metric_thread(spec: &ThreadSpec) -> CadResult<TriangleMesh> {
+    validate_positive("length", spec.length)?;
+    let (r_minor, r_major) = iso_metric_thread_radii(spec.nominal_diameter, spec.pitch)?;
+    let dr = r_major - r_minor;
+
+    let seg = spec.segments_per_turn.max(16);
+    let steps_per_pitch = spec.axial_steps_per_pitch.max(8);
+    let turns = spec.length / spec.pitch;
+    let n_z = ((turns * (steps_per_pitch as f64)).ceil() as usize).max(8);
+    let hand = if spec.left_handed { -1.0 } else { 1.0 };
+
+    let mut vertices = Vec::with_capacity(2 + (n_z + 1) * seg);
+    vertices.push(Vec3(0.0, 0.0, 0.0)); // 0: bottom cap center
+    vertices.push(Vec3(0.0, 0.0, spec.length)); // 1: top cap center
+
+    for iz in 0..=n_z {
+        let z = spec.length * (iz as f64) / (n_z as f64);
+        let env = thread_runout_envelope(z, spec.length, spec.pitch);
+        for iu in 0..seg {
+            let u_frac = (iu as f64) / (seg as f64);
+            let theta = 2.0 * PI * u_frac;
+            let phase = (z / spec.pitch) - hand * u_frac;
+            let h = iso_68_1_profile_height(phase, spec.internal);
+            let r = r_minor + env * h * dr;
+            vertices.push(Vec3(r * theta.cos(), r * theta.sin(), z));
+        }
+    }
+
+    let ring_v = |iz: usize, iu: usize| -> usize { 2 + iz * seg + (iu % seg) };
+    let mut triangles = Vec::with_capacity(2 * seg * (n_z + 1));
+
+    // Bottom cap (-Z)
+    for iu in 0..seg {
+        triangles.push([0, ring_v(0, iu + 1), ring_v(0, iu)]);
+    }
+    // Helical side surface
+    for iz in 0..n_z {
+        for iu in 0..seg {
+            let a = ring_v(iz, iu);
+            let b = ring_v(iz, iu + 1);
+            let c = ring_v(iz + 1, iu + 1);
+            let d = ring_v(iz + 1, iu);
+            if spec.left_handed {
+                triangles.push([a, b, d]);
+                triangles.push([b, c, d]);
+            } else {
+                push_quad(&mut triangles, a, b, c, d);
+            }
+        }
+    }
+    // Top cap (+Z)
+    for iu in 0..seg {
+        triangles.push([1, ring_v(n_z, iu), ring_v(n_z, iu + 1)]);
+    }
+
+    Ok(TriangleMesh {
+        vertices,
+        triangles,
+    })
+}
+
+/// Offset a simple CCW 2D polygon inward by `inset` (positive shrinks, negative expands)
+/// using exact edge-line miter intersections.
+pub fn offset_polygon_2d(poly: &[Vec2], inset: f64) -> CadResult<Vec<Vec2>> {
+    if poly.len() < 3 {
+        return Err(CadError::InvalidProfile(
+            "polygon offset requires at least 3 vertices".to_string(),
+        ));
+    }
+    if !inset.is_finite() {
+        return Err(CadError::InvalidParameter {
+            name: "inset".to_string(),
+            reason: "must be finite".to_string(),
+        });
+    }
+    if inset.abs() <= 1e-12 {
+        return Ok(poly.to_vec());
+    }
+
+    let area = polygon_signed_area_2d(poly);
+    if area.abs() <= 1e-12 {
+        return Err(CadError::InvalidProfile(
+            "cannot offset zero-area polygon".to_string(),
+        ));
+    }
+    let ccw: Vec<Vec2> = if area > 0.0 {
+        poly.to_vec()
+    } else {
+        poly.iter().copied().rev().collect()
+    };
+
+    let n = ccw.len();
+    let mut shifted_lines: Vec<(Vec2, Vec2)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let (Some(&a), Some(&b)) = (ccw.get(i), ccw.get((i + 1) % n)) else {
+            continue;
+        };
+        let d = b.sub(a);
+        let len = d.norm();
+        if len <= 1e-12 {
+            return Err(CadError::InvalidProfile(
+                "degenerate zero-length edge in polygon offset".to_string(),
+            ));
+        }
+        // Inward left unit normal for CCW edge a -> b
+        let inward = Vec2(-d.1 / len, d.0 / len);
+        let dir = Vec2(d.0 / len, d.1 / len);
+        let p = Vec2(a.0 + inward.0 * inset, a.1 + inward.1 * inset);
+        shifted_lines.push((p, dir));
+    }
+
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = (i + n - 1) % n;
+        let (Some(&(p0, d0)), Some(&(p1, d1))) = (shifted_lines.get(prev), shifted_lines.get(i))
+        else {
+            continue;
+        };
+        let denom = d0.cross(d1);
+        if denom.abs() <= 1e-10 {
+            out.push(p1);
+        } else {
+            let t = p1.sub(p0).cross(d1) / denom;
+            out.push(Vec2(p0.0 + d0.0 * t, p0.1 + d0.1 * t));
+        }
+    }
+
+    // Verify offset did not invert the polygon or collapse any edge direction
+    let new_area = polygon_signed_area_2d(&out);
+    if new_area <= 1e-9 {
+        return Err(CadError::InvalidParameter {
+            name: "draft_angle_deg".to_string(),
+            reason: "draft offset collapsed or inverted the top profile".to_string(),
+        });
+    }
+    for i in 0..n {
+        if let (Some(&a0), Some(&b0), Some(&a1), Some(&b1)) = (
+            ccw.get(i),
+            ccw.get((i + 1) % n),
+            out.get(i),
+            out.get((i + 1) % n),
+        ) {
+            if b0.sub(a0).dot(b1.sub(a1)) <= 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "draft_angle_deg".to_string(),
+                    reason: "draft angle inverted one or more profile edges".to_string(),
+                });
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+/// Exact analytical volume of a draft-tapered rectangular pad (`sx x sy x sz`) with inward
+/// `draft_angle_deg`.
+pub fn draft_box_analytical_volume(sx: f64, sy: f64, sz: f64, draft_angle_deg: f64) -> f64 {
+    let t = draft_angle_deg.to_radians().tan();
+    sx * sy * sz - (sx + sy) * sz * sz * t + (4.0 / 3.0) * sz * sz * sz * t * t
+}
+
+/// Extrude a 2D closed polygon by `height` with an inward/outward `draft_angle_deg`
+/// (positive = tapers inward from bottom to top, negative = flares outward).
+/// Produces a watertight manifold solid (`Euler = 2`).
+pub fn pad_polygon_draft(
+    profile: &[Vec2],
+    height: f64,
+    draft_angle_deg: f64,
+    symmetric: bool,
+) -> CadResult<TriangleMesh> {
+    validate_positive("height", height)?;
+    if !draft_angle_deg.is_finite() || draft_angle_deg.abs() >= 75.0 {
+        return Err(CadError::InvalidParameter {
+            name: "draft_angle_deg".to_string(),
+            reason: "draft angle must be finite and within (-75, 75) degrees".to_string(),
+        });
+    }
+    if draft_angle_deg.abs() <= 1e-12 {
+        return pad_polygon(profile, height, symmetric);
+    }
+
+    let area = polygon_signed_area_2d(profile);
+    if area.abs() <= 1e-12 {
+        return Err(CadError::InvalidProfile(
+            "draft pad profile has zero area".to_string(),
+        ));
+    }
+    let bot_poly: Vec<Vec2> = if area > 0.0 {
+        profile.to_vec()
+    } else {
+        profile.iter().copied().rev().collect()
+    };
+
+    let inset = height * draft_angle_deg.to_radians().tan();
+    let top_poly = offset_polygon_2d(&bot_poly, inset)?;
+
+    let (z0, z1) = if symmetric {
+        (-height * 0.5, height * 0.5)
+    } else {
+        (0.0, height)
+    };
+
+    let n = bot_poly.len();
+    let mut vertices = Vec::with_capacity(2 * n);
+    for p in &bot_poly {
+        vertices.push(Vec3(p.0, p.1, z0));
+    }
+    for p in &top_poly {
+        vertices.push(Vec3(p.0, p.1, z1));
+    }
+
+    let bot_tris = triangulate_polygon_2d(&bot_poly)?;
+    let top_tris = triangulate_polygon_2d(&top_poly)?;
+    let mut triangles = Vec::with_capacity(bot_tris.len() + top_tris.len() + 2 * n);
+
+    for [a, b, c] in bot_tris {
+        triangles.push([a, c, b]); // -Z outward normal
+    }
+    for [a, b, c] in top_tris {
+        triangles.push([n + a, n + b, n + c]); // +Z outward normal
+    }
+    for i in 0..n {
+        let next = (i + 1) % n;
+        push_quad(&mut triangles, i, next, n + next, n + i);
+    }
+
+    Ok(TriangleMesh {
+        vertices,
+        triangles,
+    })
+}
+
+/// Apply an inward/outward draft taper angle (`draft_angle_deg`) to the vertical walls of a
+/// prismatic or box solid relative to its bottom Z plane.
+pub fn draft_mesh(base: &TriangleMesh, draft_angle_deg: f64) -> CadResult<TriangleMesh> {
+    if !draft_angle_deg.is_finite() || draft_angle_deg.abs() >= 75.0 {
+        return Err(CadError::InvalidParameter {
+            name: "draft_angle_deg".to_string(),
+            reason: "draft angle must be finite and within (-75, 75) degrees".to_string(),
+        });
+    }
+    let m = analyze_mesh(base);
+    if !m.watertight {
+        return Err(CadError::InvalidGeometry(
+            "draft_mesh requires a watertight base solid".to_string(),
+        ));
+    }
+    if draft_angle_deg.abs() <= 1e-12 {
+        return Ok(base.clone());
+    }
+
+    // Exact box draft path when base is an axis-aligned rectangular box
+    let sx = m.bbox_max[0] - m.bbox_min[0];
+    let sy = m.bbox_max[1] - m.bbox_min[1];
+    let sz = m.bbox_max[2] - m.bbox_min[2];
+    if sx > 1e-9 && sy > 1e-9 && sz > 1e-9 && (m.volume - sx * sy * sz).abs() <= 1e-4 * m.volume {
+        let rect = vec![
+            Vec2(m.bbox_min[0], m.bbox_min[1]),
+            Vec2(m.bbox_max[0], m.bbox_min[1]),
+            Vec2(m.bbox_max[0], m.bbox_max[1]),
+            Vec2(m.bbox_min[0], m.bbox_max[1]),
+        ];
+        let tapered = pad_polygon_draft(&rect, sz, draft_angle_deg, false)?;
+        return Ok(translate_mesh(tapered, 0.0, 0.0, m.bbox_min[2]));
+    }
+
+    // General prismatic mesh draft: radially shrink/expand each vertex toward the XY centroid
+    // by `dz * tan(draft_angle_deg)` along its radial direction
+    let cx = 0.5 * (m.bbox_min[0] + m.bbox_max[0]);
+    let cy = 0.5 * (m.bbox_min[1] + m.bbox_max[1]);
+    let z0 = m.bbox_min[2];
+    let t = draft_angle_deg.to_radians().tan();
+    let mut out = base.clone();
+    for v in &mut out.vertices {
+        let dz = v.2 - z0;
+        let dx = v.0 - cx;
+        let dy = v.1 - cy;
+        let r = dx.hypot(dy);
+        if r > 1e-9 && dz > 1e-9 {
+            let new_r = r - dz * t;
+            if new_r <= 1e-6 {
+                return Err(CadError::InvalidParameter {
+                    name: "draft_angle_deg".to_string(),
+                    reason: "draft angle collapsed solid cross-section".to_string(),
+                });
+            }
+            let scale = new_r / r;
+            v.0 = cx + dx * scale;
+            v.1 = cy + dy * scale;
+        }
+    }
+    Ok(out)
+}
+
+/// Subtractive Pocket feature (FreeCAD `PartDesign::Pocket`): cuts a 2D closed profile downward
+/// into `base` from `z_top` (defaulting to `base.bbox_max.z`) by `depth` (`None` = through-all),
+/// optionally with tapered walls (`draft_angle_deg`).
+pub fn pocket_mesh(
+    base: &TriangleMesh,
+    profile: &[Vec2],
+    depth: Option<f64>,
+    z_top: Option<f64>,
+    draft_angle_deg: f64,
+) -> CadResult<TriangleMesh> {
+    let m = analyze_mesh(base);
+    if !m.watertight {
+        return Err(CadError::InvalidGeometry(
+            "pocket_mesh requires a watertight base solid".to_string(),
+        ));
+    }
+    let top_z = z_top.unwrap_or(m.bbox_max[2]);
+    let overshoot = 0.5;
+
+    let (z_bot, eff_height) = match depth {
+        Some(d) => {
+            validate_positive("depth", d)?;
+            (top_z - d, d + overshoot)
+        }
+        None => {
+            let zb = m.bbox_min[2] - overshoot;
+            (zb, (top_z + overshoot) - zb)
+        }
+    };
+
+    // For a pocket cut downward with inward draft (narrower at bottom), bottom is smaller than top.
+    // `pad_polygon_draft` tapers from bottom to top by `draft_angle_deg`, so using `-draft_angle_deg`
+    // starting from the bottom inset profile keeps the exact profile at `top_z`!
+    let cutter = if draft_angle_deg.abs() > 1e-12 {
+        let top_cut_z = top_z + overshoot;
+        let total_h = top_cut_z - z_bot;
+        let depth_actual = top_z - z_bot;
+        let tan_a = draft_angle_deg.to_radians().tan();
+        let bottom_poly = offset_polygon_2d(profile, depth_actual * tan_a)?;
+        let raw = pad_polygon_draft(&bottom_poly, total_h, -draft_angle_deg, false)?;
+        translate_mesh(raw, 0.0, 0.0, z_bot)
+    } else {
+        let raw = pad_polygon(profile, eff_height, false)?;
+        translate_mesh(raw, 0.0, 0.0, z_bot)
+    };
+
+    csg_cut(base, &cutter)
+}
+
+/// Subtractive Groove feature (FreeCAD `PartDesign::Groove`): revolves a 2D closed profile around
+/// `axis` and subtracts the revolved volume from `base` via exact BSP CSG cut.
+pub fn groove_mesh(
+    base: &TriangleMesh,
+    profile: &[Vec2],
+    axis: RevolveAxis,
+    angle_deg: f64,
+    segments: usize,
+) -> CadResult<TriangleMesh> {
+    let m = analyze_mesh(base);
+    if !m.watertight {
+        return Err(CadError::InvalidGeometry(
+            "groove_mesh requires a watertight base solid".to_string(),
+        ));
+    }
+    let cutter = revolve_profile(profile, axis, angle_deg, segments)?;
+    csg_cut(base, &cutter)
+}
+
+/// Structural Rib / Gusset feature (FreeCAD `PartDesign::Rib` / stiffener): extrudes a closed 2D
+/// web profile lying in the plane `(origin, u_axis, v_axis)` symmetrically by `thickness` along
+/// `u_axis x v_axis` and fuses it onto `base` via exact BSP CSG union.
+pub fn rib_mesh(
+    base: &TriangleMesh,
+    profile: &[Vec2],
+    thickness: f64,
+    origin: Vec3,
+    u_axis: Vec3,
+    v_axis: Vec3,
+) -> CadResult<TriangleMesh> {
+    validate_positive("thickness", thickness)?;
+    if !origin.is_finite() {
+        return Err(CadError::InvalidParameter {
+            name: "origin".to_string(),
+            reason: "rib plane origin must be finite".to_string(),
+        });
+    }
+    let u = u_axis
+        .normalized()
+        .ok_or_else(|| CadError::InvalidParameter {
+            name: "u_axis".to_string(),
+            reason: "u_axis must be non-zero and finite".to_string(),
+        })?;
+    // Gram-Schmidt orthogonalize v_axis against u_axis
+    let v_ortho = v_axis.sub(u.scale(v_axis.dot(u)));
+    let v = v_ortho
+        .normalized()
+        .ok_or_else(|| CadError::InvalidParameter {
+            name: "v_axis".to_string(),
+            reason: "v_axis must be linearly independent of u_axis".to_string(),
+        })?;
+    let n = u
+        .cross(v)
+        .normalized()
+        .ok_or_else(|| CadError::InvalidGeometry("degenerate rib plane frame".to_string()))?;
+
+    let m = analyze_mesh(base);
+    if !m.watertight {
+        return Err(CadError::InvalidGeometry(
+            "rib_mesh requires a watertight base solid".to_string(),
+        ));
+    }
+
+    let mut rib = pad_polygon(profile, thickness, true)?;
+    for vert in &mut rib.vertices {
+        let p = *vert;
+        *vert = origin.add(u.scale(p.0)).add(v.scale(p.1)).add(n.scale(p.2));
+    }
+    if analyze_mesh(&rib).signed_volume < 0.0 {
+        rib.flip_winding();
+    }
+
+    csg_union(base, &rib)
 }

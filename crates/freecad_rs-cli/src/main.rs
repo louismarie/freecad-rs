@@ -2,11 +2,12 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, compute_mass_properties, diagnose_mesh, diff_meshes, export_drawing_dxf,
-    export_drawing_svg, export_step, import_step_mesh, import_step_mesh_with_options,
-    read_fcstd_bytes, read_obj, read_stl_auto, repair_mesh, write_fcstd_bytes, write_obj,
-    write_stl_ascii, write_stl_binary, Assembly, Document, DrawingOptions, StepExportOptions,
-    StepImportOptions, StepSchema, TriangleMesh,
+    analyze_mesh, compute_mass_properties, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
+    export_drawing_dxf, export_drawing_svg, export_step, import_dxf_2d, import_step_mesh,
+    import_step_mesh_with_options, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj,
+    read_stl_auto, repair_mesh, write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf,
+    write_obj, write_stl_ascii, write_stl_binary, Assembly, Document, DrawingOptions,
+    DxfImportOptions, RevolveAxis, StepExportOptions, StepImportOptions, StepSchema, TriangleMesh,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,11 +29,28 @@ impl From<CliStepSchema> for StepSchema {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliRevolveAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl From<CliRevolveAxis> for RevolveAxis {
+    fn from(v: CliRevolveAxis) -> Self {
+        match v {
+            CliRevolveAxis::X => RevolveAxis::X,
+            CliRevolveAxis::Y => RevolveAxis::Y,
+            CliRevolveAxis::Z => RevolveAxis::Z,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD kernel, 2D constraint sketch solver, 3D feature/CSG/NURBS engine, bidirectional STEP AP214/AP242, .FCStd ZIP, Assembly mates, mass properties, and SVG/DXF 2D drawings."
+    about = "Parametric Rust CAD kernel, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, bidirectional STEP AP214/AP242, DXF-to-3D importer, .FCStd ZIP, glTF 2.0/GLB/3MF export, Assembly mates, mass properties, and SVG/DXF 2D drawings."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -45,12 +63,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Build a parametric CAD model (.json or .FCStd) and export to STL, OBJ, STEP, FCStd, SVG, or DXF
+    /// Build a parametric CAD model (.json or .FCStd) and export to STL, OBJ, glTF/GLB, 3MF, STEP, FCStd, SVG, or DXF
     Build {
         /// Path to the parametric model (.json or .fcstd)
         model: PathBuf,
 
-        /// Output path (.stl, .obj, .step/.stp, .fcstd, .svg, or .dxf)
+        /// Output path (.stl, .obj, .glb, .gltf, .3mf, .step/.stp, .fcstd, .svg, or .dxf)
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
 
@@ -97,7 +115,45 @@ enum Command {
         json: bool,
     },
 
-    /// Inspect a CAD/mesh file (.stl, .obj, .step/.stp, or .fcstd) with mass properties & diagnostics
+    /// Import a 2D AutoCAD DXF R12/R2000 profile (LINE, ARC, CIRCLE, LWPOLYLINE) and extrude/revolve to a watertight 3D solid
+    ImportDxf {
+        /// Path to input .dxf file
+        input: PathBuf,
+
+        /// Extrusion (Pad) height in mm (default mode if --revolve is not set)
+        #[arg(long, default_value_t = 10.0)]
+        height: f64,
+
+        /// Symmetric Pad extrusion centered on Z = 0
+        #[arg(long)]
+        symmetric: bool,
+
+        /// Revolve around axis (x, y, or z) instead of extruding
+        #[arg(long, value_enum)]
+        revolve: Option<CliRevolveAxis>,
+
+        /// Revolve angle in degrees (used with --revolve)
+        #[arg(long, default_value_t = 360.0)]
+        angle: f64,
+
+        /// Discretization segments for ARC / CIRCLE / bulge / revolve curves
+        #[arg(long, default_value_t = 48)]
+        segments: usize,
+
+        /// Optional output 3D file (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// STEP schema when exporting to .step/.stp
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON import + geometry report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Inspect a CAD/mesh file (.stl, .obj, .glb, .gltf, .3mf, .step/.stp, or .fcstd) with mass properties & diagnostics
     Inspect {
         /// Path to CAD or mesh file
         mesh: PathBuf,
@@ -191,6 +247,27 @@ fn load_mesh(path: &Path) -> Result<TriangleMesh, String> {
                 .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
             read_obj(&text).map_err(|e| format!("failed to parse OBJ `{}`: {e}", path.display()))
         }
+        "glb" => {
+            let bytes =
+                fs::read(path).map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            let (mesh, _) = read_glb(&bytes)
+                .map_err(|e| format!("failed to parse GLB `{}`: {e}", path.display()))?;
+            Ok(mesh)
+        }
+        "gltf" => {
+            let text = fs::read_to_string(path)
+                .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            let (mesh, _) = read_gltf(&text)
+                .map_err(|e| format!("failed to parse glTF `{}`: {e}", path.display()))?;
+            Ok(mesh)
+        }
+        "3mf" => {
+            let bytes =
+                fs::read(path).map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            let (mesh, _) = read_3mf_bytes(&bytes)
+                .map_err(|e| format!("failed to parse 3MF `{}`: {e}", path.display()))?;
+            Ok(mesh)
+        }
         "step" | "stp" => {
             let text = fs::read_to_string(path)
                 .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
@@ -233,6 +310,21 @@ fn write_mesh_output(
         "obj" => {
             let text = write_obj(mesh, name).map_err(|e| e.to_string())?;
             fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+        }
+        "glb" => {
+            let bytes = write_glb(mesh, name).map_err(|e| e.to_string())?;
+            fs::write(output, bytes)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+        }
+        "gltf" => {
+            let text = write_gltf(mesh, name).map_err(|e| e.to_string())?;
+            fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+        }
+        "3mf" => {
+            let bytes = write_3mf_bytes(mesh, name).map_err(|e| e.to_string())?;
+            fs::write(output, bytes)
                 .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
         }
         "step" | "stp" => {
@@ -407,6 +499,87 @@ fn run_import_step(
         println!("  euler:         {}", m.euler_characteristic);
         if let Some(out_path) = output {
             println!("  exported:      {}", out_path.display());
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_import_dxf(
+    input: &Path,
+    height: f64,
+    symmetric: bool,
+    revolve: Option<CliRevolveAxis>,
+    angle: f64,
+    segments: usize,
+    output: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let text = fs::read_to_string(input)
+        .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
+    let opts = DxfImportOptions {
+        curve_segments: segments.max(8),
+        ..DxfImportOptions::default()
+    };
+
+    let (mesh_opt, dxf_doc) = if let Some(ax) = revolve {
+        let (m, d) = dxf_to_revolve(&text, ax.into(), angle, segments.max(12), &opts)
+            .map_err(|e| format!("DXF revolve failed for `{}`: {e}", input.display()))?;
+        (Some(m), d)
+    } else if output.is_some() || height > 0.0 {
+        match dxf_to_pad(&text, height, symmetric, &opts) {
+            Ok((m, d)) => (Some(m), d),
+            Err(e) if output.is_none() => {
+                let d = import_dxf_2d(&text, &opts)
+                    .map_err(|ie| format!("DXF import failed for `{}`: {ie}", input.display()))?;
+                let _ = e;
+                (None, d)
+            }
+            Err(e) => return Err(format!("DXF pad failed for `{}`: {e}", input.display())),
+        }
+    } else {
+        let d = import_dxf_2d(&text, &opts)
+            .map_err(|e| format!("DXF import failed for `{}`: {e}", input.display()))?;
+        (None, d)
+    };
+
+    let name = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dxf_part");
+    if let (Some(out_path), Some(ref mesh)) = (output, &mesh_opt) {
+        write_mesh_output(mesh, name, out_path, false, schema.into())?;
+    }
+
+    let metrics = mesh_opt.as_ref().map(analyze_mesh);
+    if json {
+        let val = serde_json::json!({
+            "dxf": {
+                "acad_version": dxf_doc.acad_version,
+                "entity_count": dxf_doc.entities.len(),
+                "closed_loops": dxf_doc.closed_loops.len(),
+                "profiles": dxf_doc.profiles.len(),
+                "layers": dxf_doc.layers,
+            },
+            "mesh": metrics,
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!("Imported DXF: {}", input.display());
+        println!("  acad_version: {}", dxf_doc.acad_version);
+        println!("  entities:     {}", dxf_doc.entities.len());
+        println!("  closed_loops: {}", dxf_doc.closed_loops.len());
+        println!("  profiles:     {}", dxf_doc.profiles.len());
+        if let Some(m) = metrics {
+            println!("  triangles:    {}", m.triangle_count);
+            println!("  volume:       {:.6}", m.volume);
+            println!("  watertight:   {}", m.watertight);
+            println!("  euler:        {}", m.euler_characteristic);
+        }
+        if let Some(out_path) = output {
+            println!("  exported:     {}", out_path.display());
         }
     }
     Ok(())
@@ -669,6 +842,33 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::ImportDxf {
+            input,
+            height,
+            symmetric,
+            revolve,
+            angle,
+            segments,
+            output,
+            schema,
+            json,
+        }) => match run_import_dxf(
+            &input,
+            height,
+            symmetric,
+            revolve,
+            angle,
+            segments,
+            output.as_deref(),
+            schema,
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some(Command::Inspect {
             mesh,
             density,
@@ -714,7 +914,7 @@ fn main() -> ExitCode {
         },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/import-step/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

@@ -1,0 +1,12 @@
+{
+  "kind": "threemf_roundtrip",
+  "max_hausdorff": 1e-3,
+  "document": {
+    "name": "threemf_filleted_enclosure",
+    "features": [
+      { "id": "raw", "op": "box", "sx": 30.0, "sy": 20.0, "sz": 14.0 },
+      { "id": "filleted", "op": "fillet", "input": "raw", "radius": 2.5, "segments": 6, "edges": "all" }
+    ],
+    "output": "filleted"
+  }
+}

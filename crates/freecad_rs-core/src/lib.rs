@@ -4,15 +4,18 @@ pub mod assembly;
 pub mod csg;
 pub mod dag;
 pub mod drawing;
+pub mod dxf;
 pub mod error;
 pub mod fcstd;
 pub mod features;
+pub mod gltf;
 pub mod io;
 pub mod math;
 pub mod mesh;
 pub mod nurbs;
 pub mod primitives;
 pub mod sketch;
+pub mod spreadsheet;
 pub mod step;
 
 // Top-level re-exports for ergonomic API and backwards compatibility
@@ -30,16 +33,27 @@ pub use drawing::{
     validate_svg_drawing, DrawingOptions, DxfValidationReport, ProjectedEdge2D, ProjectionView,
     SvgValidationReport, ViewProjection,
 };
+pub use dxf::{
+    dxf_to_pad, dxf_to_revolve, dxf_to_sketch, import_dxf_2d, DxfDocument2D, DxfEntity2D,
+    DxfImportOptions, DxfLoopProfile,
+};
 pub use error::{CadError, CadResult};
 pub use fcstd::{
     inspect_fcstd_bytes, inspect_fcstd_bytes_with_limits, pack_fcstd_xml, read_fcstd_bytes,
     read_fcstd_bytes_with_limits, write_fcstd_bytes, FcstdArchiveSummary, FcstdSecurityLimits,
 };
 pub use features::{
-    chamfer_box, chamfer_box_analytical_volume, chamfer_mesh, chamfer_polygon_2d, fillet_box,
-    fillet_box_analytical_volume, fillet_mesh, fillet_polygon_2d, hole_analytical_volume,
-    hole_mesh, loft_sections, polar_pattern, shell_box, shell_mesh, sweep_profile_along_nurbs,
-    sweep_profile_along_points, EdgeSelector, HoleHead, HoleSpec, SweepFrameMode,
+    chamfer_box, chamfer_box_analytical_volume, chamfer_mesh, chamfer_polygon_2d,
+    draft_box_analytical_volume, draft_mesh, fillet_box, fillet_box_analytical_volume, fillet_mesh,
+    fillet_polygon_2d, groove_mesh, helix_arc_length, helix_sweep, hole_analytical_volume,
+    hole_mesh, iso_metric_thread_analytical_volume, iso_metric_thread_radii, loft_sections,
+    make_iso_metric_thread, offset_polygon_2d, pad_polygon_draft, pocket_mesh, polar_pattern,
+    rib_mesh, shell_box, shell_mesh, sweep_profile_along_nurbs, sweep_profile_along_points,
+    EdgeSelector, HelixSpec, HoleHead, HoleSpec, SweepFrameMode, ThreadSpec,
+};
+pub use gltf::{
+    read_3mf_bytes, read_glb, read_gltf, write_3mf_bytes, write_glb, write_gltf,
+    GltfValidationReport, ThreeMfSummary,
 };
 pub use io::{
     parse_step_summary, read_obj, read_stl_ascii, read_stl_auto, read_stl_binary, write_obj,
@@ -64,9 +78,13 @@ pub use sketch::{
     Constraint2D, DofStatus, Sketch2D, SketchArc, SketchCircle, SketchLine, SketchPoint,
     SketchRectangle, SolvedSketch,
 };
+pub use spreadsheet::{
+    collect_expr_identifiers, eval_expression, resolve_parameter_graph, unit_multiplier,
+    Spreadsheet, SpreadsheetCell, VarSet, MAX_EXPR_DEPTH, MAX_EXPR_LENGTH,
+};
 pub use step::{
     export_step, export_step_ap214, export_step_ap242, import_step_mesh,
     import_step_mesh_with_options, parse_and_validate_step, parse_and_validate_step_with_options,
     verify_step_roundtrip, StepExportOptions, StepImportOptions, StepRoundTripReport, StepSchema,
-    StepValidationReport,
+    StepValidationReport, MAX_STEP_PAREN_DEPTH,
 };

@@ -1,0 +1,33 @@
+{
+  "kind": "document",
+  "expected_volume": 16656.50,
+  "volume_abs_tol": 0.05,
+  "expect_watertight": true,
+  "expected_euler": 2,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [40.0, 30.0, 15.0],
+  "document": {
+    "name": "draft_tapered_pad",
+    "parameters": {
+      "w": 40.0,
+      "d": 30.0,
+      "h": 15.0,
+      "draft_deg": 5.0
+    },
+    "features": [
+      {
+        "id": "tapered",
+        "op": "pad",
+        "profile": [
+          [0.0, 0.0],
+          ["w", 0.0],
+          ["w", "d"],
+          [0.0, "d"]
+        ],
+        "height": "h",
+        "draft_angle_deg": "draft_deg"
+      }
+    ],
+    "output": "tapered"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "kind": "document",
+  "expected_volume_approx": 973.27,
+  "tolerance_pct": 1.5,
+  "expect_watertight": true,
+  "expected_euler": 2,
+  "expected_bbox_min": [-5.0, -5.0, 0.0],
+  "expected_bbox_max": [5.0, 5.0, 15.0],
+  "document": {
+    "name": "iso_m10x1_5_thread",
+    "parameters": {
+      "dia": "10 mm",
+      "pitch": "1.5 mm",
+      "len": "1.5 cm"
+    },
+    "features": [
+      {
+        "id": "m10_bolt",
+        "op": "thread",
+        "nominal_diameter": "dia",
+        "pitch": "pitch",
+        "length": "len",
+        "segments_per_turn": 48,
+        "axial_steps_per_pitch": 12
+      }
+    ],
+    "output": "m10_bolt"
+  }
+}

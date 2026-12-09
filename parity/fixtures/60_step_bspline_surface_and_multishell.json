@@ -1,0 +1,26 @@
+{
+  "kind": "step_multisurface",
+  "curve_segments": 32,
+  "cases": [
+    {
+      "name": "bspline_dome_surface",
+      "expected_surface_type": "B_SPLINE_SURFACE_WITH_KNOTS",
+      "expect_watertight": false,
+      "min_triangles": 128,
+      "step": "ISO-10303-21;\nHEADER;\n/* B_SPLINE_SURFACE_WITH_KNOTS quadratic dome patch */\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('NURBS_DOME','NURBS_DOME','',());\n#10=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#11=CARTESIAN_POINT('',(0.0,5.0,0.0));\n#12=CARTESIAN_POINT('',(0.0,10.0,0.0));\n#13=CARTESIAN_POINT('',(5.0,0.0,0.0));\n#14=CARTESIAN_POINT('',(5.0,5.0,8.0));\n#15=CARTESIAN_POINT('',(5.0,10.0,0.0));\n#16=CARTESIAN_POINT('',(10.0,0.0,0.0));\n#17=CARTESIAN_POINT('',(10.0,5.0,0.0));\n#18=CARTESIAN_POINT('',(10.0,10.0,0.0));\n#20=B_SPLINE_SURFACE_WITH_KNOTS('dome',2,2,((#10,#11,#12),(#13,#14,#15),(#16,#17,#18)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(3,3),(0.0,1.0),(0.0,1.0),.UNSPECIFIED.);\n#21=ADVANCED_FACE('af_dome',(),#20,.T.);\n#22=OPEN_SHELL('os_dome',(#21));\n#23=SHELL_BASED_SURFACE_MODEL('sbsm',(#22));\nENDSEC;\nEND-ISO-10303-21;\n"
+    },
+    {
+      "name": "multishell_assembly_occurrences",
+      "expected_surface_type": "SPHERICAL_SURFACE",
+      "expected_occurrences": 2,
+      "min_shells": 1,
+      "expected_volume_approx": 1047.20,
+      "tolerance_pct": 2.0,
+      "expect_watertight": true,
+      "expected_euler": 4,
+      "expected_bbox_min": [-5.0, -5.0, -5.0],
+      "expected_bbox_max": [35.0, 5.0, 5.0],
+      "step": "ISO-10303-21;\nHEADER;\n/* Multi-shell assembly with PRODUCT + NEXT_ASSEMBLY_USAGE_OCCURRENCE + ITEM_DEFINED_TRANSFORMATION */\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('DUAL_BEARING_ASM','DUAL_BEARING_ASM','',());\n#2=PRODUCT('BALL_PART','BALL_PART','',());\n#3=PRODUCT_DEFINITION_FORMATION('','',#1);\n#4=PRODUCT_DEFINITION_FORMATION('','',#2);\n#5=PRODUCT_DEFINITION('asm','',#3,$);\n#6=PRODUCT_DEFINITION('ball','',#4,$);\n#10=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#11=CARTESIAN_POINT('',(3.0E+01,0.0,0.0));\n#12=DIRECTION('',(0.0,0.0,1.0));\n#13=DIRECTION('',(1.0,0.0,0.0));\n#14=AXIS2_PLACEMENT_3D('origin_ax',#10,#12,#13);\n#15=AXIS2_PLACEMENT_3D('shifted_ax',#11,#12,#13);\n#16=SPHERICAL_SURFACE('ball_surf',#14,5.0E+00);\n#17=ADVANCED_FACE('af_ball',(),#16,.T.);\n#18=CLOSED_SHELL('cs_ball',(#17));\n#19=MANIFOLD_SOLID_BREP('BALL_SOLID',#18);\n#20=ADVANCED_BREP_SHAPE_REPRESENTATION('BALL_PART',(#14,#19),$);\n#21=SHAPE_REPRESENTATION('DUAL_BEARING_ASM',(#14),$);\n#30=ITEM_DEFINED_TRANSFORMATION('occ1_xf','',#14,#14);\n#31=ITEM_DEFINED_TRANSFORMATION('occ2_xf','',#14,#15);\n#32=(REPRESENTATION_RELATIONSHIP('','',#20,#21)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#30)SHAPE_REPRESENTATION_RELATIONSHIP());\n#33=(REPRESENTATION_RELATIONSHIP('','',#20,#21)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#31)SHAPE_REPRESENTATION_RELATIONSHIP());\n#40=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ1','occ1','',#5,#6,$);\n#41=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ2','occ2','',#5,#6,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+    }
+  ]
+}

@@ -2,14 +2,17 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, compute_mass_properties, diff_meshes, export_drawing_dxf, export_drawing_svg,
-    export_step, import_step_mesh, import_step_mesh_with_options, pack_fcstd_xml, pad_polygon,
+    analyze_mesh, compute_mass_properties, diff_meshes, dxf_to_pad, dxf_to_revolve, dxf_to_sketch,
+    eval_expression, export_drawing_dxf, export_drawing_svg, export_step, import_dxf_2d,
+    import_step_mesh, import_step_mesh_with_options, pack_fcstd_xml, pad_polygon,
     parse_and_validate_step, parse_and_validate_step_with_options, parse_step_summary,
-    read_fcstd_bytes, read_obj, read_stl_auto, repair_mesh, validate_dxf_r12, validate_svg_drawing,
-    verify_step_roundtrip, write_fcstd_bytes, write_obj, write_step_summary, write_stl_ascii,
-    write_stl_binary, Assembly, AssemblySpec, Document, DocumentSpec, DofStatus, DrawingOptions,
-    ExprValue, FeatureOp, MeshMetrics, NurbsCurve, NurbsSurface, ProjectionView, Sketch2D,
-    StepExportOptions, StepImportOptions, StepSchema, Vec3,
+    read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
+    validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip, write_3mf_bytes,
+    write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary, write_stl_ascii,
+    write_stl_binary, Assembly, AssemblySpec, CadError, Document, DocumentSpec, DofStatus,
+    DrawingOptions, DxfImportOptions, ExprValue, FeatureOp, HoleHead, MeshMetrics, NurbsCurve,
+    NurbsSurface, ProjectionView, RevolveAxis, Sketch2D, Spreadsheet, StepExportOptions,
+    StepImportOptions, StepSchema, VarSet, Vec3,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -519,7 +522,7 @@ fn eval_50_feature_bench_fixture(
             input: penult,
             direction: [0.0.into(), 1.0.into(), 0.0.into()],
             spacing: 20.0.into(),
-            count: 2,
+            count: 2usize.into(),
             fuse: false,
         },
     )?;
@@ -1344,6 +1347,622 @@ fn eval_security_fcstd_guard_fixture(
     Ok((ok, detail))
 }
 
+fn eval_spreadsheet_incremental_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    let rep1 = doc.recompute()?;
+    let m1 = analyze_mesh(doc.output_mesh()?);
+
+    let mut ok = m1.watertight;
+    if let Some(exp_params) = fixture
+        .get("expected_params")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (k, v) in exp_params {
+            let Some(ev) = v.as_f64() else {
+                continue;
+            };
+            let actual = rep1.resolved_parameters.get(k).copied().unwrap_or(f64::NAN);
+            if (actual - ev).abs() > 1e-4 {
+                ok = false;
+            }
+        }
+    }
+
+    if let Some(ev1) = fixture
+        .get("initial_expected_volume")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let tol_pct = fixture
+            .get("tolerance_pct")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.5);
+        let rel_pct = ((m1.volume - ev1).abs() / ev1.max(1e-12)) * 100.0;
+        if rel_pct > tol_pct {
+            ok = false;
+        }
+    }
+
+    let mut cyc_rejected = true;
+    if fixture
+        .get("check_cycle")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        let mut cyc = Spreadsheet::new("CycleTest");
+        cyc.set_cell("A1", "=B1 + 1", Some("a"))
+            .set_cell("B1", "=A1 + 1", Some("b"));
+        cyc_rejected = matches!(
+            cyc.resolve(&BTreeMap::new()),
+            Err(CadError::CycleDetected(_))
+        );
+        ok = ok && cyc_rejected;
+    }
+
+    let mut mut_detail = String::new();
+    if let Some(m_obj) = fixture.get("cell_mutation") {
+        let sheet = m_obj["sheet"]
+            .as_str()
+            .ok_or("missing cell_mutation.sheet")?;
+        let cell = m_obj["cell"].as_str().ok_or("missing cell_mutation.cell")?;
+        let val: ExprValue = serde_json::from_value(m_obj["value"].clone())?;
+        doc.set_spreadsheet_cell(sheet, cell, val)?;
+        let rep2 = doc.recompute()?;
+        let m2 = analyze_mesh(doc.output_mesh()?);
+        if !m2.watertight {
+            ok = false;
+        }
+        if let Some(ev2) = fixture
+            .get("mutated_expected_volume")
+            .and_then(serde_json::Value::as_f64)
+        {
+            let tol_pct = fixture
+                .get("tolerance_pct")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.5);
+            let rel_pct = ((m2.volume - ev2).abs() / ev2.max(1e-12)) * 100.0;
+            if rel_pct > tol_pct {
+                ok = false;
+            }
+        }
+        if let Some(skipped) = fixture
+            .get("expected_skipped")
+            .and_then(serde_json::Value::as_array)
+        {
+            for s in skipped {
+                if let Some(name) = s.as_str() {
+                    if !rep2.skipped_nodes.iter().any(|n| n == name) {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        if let Some(evaled) = fixture
+            .get("expected_evaluated")
+            .and_then(serde_json::Value::as_array)
+        {
+            for e in evaled {
+                if let Some(name) = e.as_str() {
+                    if !rep2.evaluated_nodes.iter().any(|n| n == name) {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        mut_detail = format!(
+            " mut_eval={} mut_skip={} vol2={:.2}",
+            rep2.evaluated_nodes.len(),
+            rep2.skipped_nodes.len(),
+            m2.volume
+        );
+    }
+
+    let detail = format!(
+        "params={} init_eval={} vol1={:.2} cyc_err={cyc_rejected}{mut_detail}",
+        rep1.resolved_parameters.len(),
+        rep1.evaluated_nodes.len(),
+        m1.volume
+    );
+    Ok((ok, detail))
+}
+
+fn eval_dxf_import_3d_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let dxf = fixture["dxf"].as_str().ok_or("missing dxf string")?;
+    let segs = fixture
+        .get("curve_segments")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(48) as usize;
+    let opts = DxfImportOptions {
+        curve_segments: segs,
+        ..DxfImportOptions::default()
+    };
+
+    let mode = fixture
+        .get("mode")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("pad");
+
+    let (mesh, dxf_doc) = if mode == "revolve" {
+        let axis = match fixture
+            .get("axis")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("z")
+        {
+            "x" => RevolveAxis::X,
+            "y" => RevolveAxis::Y,
+            _ => RevolveAxis::Z,
+        };
+        let angle = fixture
+            .get("angle_deg")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(360.0);
+        let rev_segs = fixture
+            .get("revolve_segments")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(48) as usize;
+        dxf_to_revolve(dxf, axis, angle, rev_segs, &opts)?
+    } else {
+        let height = fixture
+            .get("height")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(10.0);
+        let sym = fixture
+            .get("symmetric")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        dxf_to_pad(dxf, height, sym, &opts)?
+    };
+
+    let sketch = dxf_to_sketch(&dxf_doc)?;
+    let m = analyze_mesh(&mesh);
+    let (mut ok, mesh_detail) = check_mesh_expectations(fixture, &m);
+    if let Some(exp_ver) = fixture
+        .get("expected_acad_version")
+        .and_then(serde_json::Value::as_str)
+    {
+        if dxf_doc.acad_version != exp_ver {
+            ok = false;
+        }
+    }
+    if let Some(exp_holes) = fixture
+        .get("expected_holes")
+        .and_then(serde_json::Value::as_u64)
+    {
+        let actual_holes = dxf_doc.profiles.first().map(|p| p.holes.len()).unwrap_or(0);
+        if actual_holes != exp_holes as usize {
+            ok = false;
+        }
+    }
+    if sketch.points.len() < 3 {
+        ok = false;
+    }
+
+    let detail = format!(
+        "ver={} ents={} loops={} sk_pts={} | {mesh_detail}",
+        dxf_doc.acad_version,
+        dxf_doc.entities.len(),
+        dxf_doc.closed_loops.len(),
+        sketch.points.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_gltf_glb_roundtrip_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?;
+    let m_orig = analyze_mesh(orig);
+    let max_hd = fixture
+        .get("max_hausdorff")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-3);
+
+    let glb_bytes = write_glb(orig, &doc.name)?;
+    let (from_glb, rep_glb) = read_glb(&glb_bytes)?;
+    let diff_glb = diff_meshes(orig, &from_glb, max_hd);
+
+    let gltf_str = write_gltf(orig, &doc.name)?;
+    let (from_gltf, rep_gltf) = read_gltf(&gltf_str)?;
+    let diff_gltf = diff_meshes(orig, &from_gltf, max_hd);
+
+    let ok = rep_glb.valid
+        && rep_gltf.valid
+        && rep_glb.version == "2.0"
+        && rep_gltf.version == "2.0"
+        && rep_glb.normal_count == rep_glb.vertex_count
+        && rep_gltf.normal_count == rep_gltf.vertex_count
+        && diff_glb.within_tolerance
+        && diff_gltf.within_tolerance
+        && diff_glb.metrics_b.watertight == m_orig.watertight
+        && diff_gltf.metrics_b.watertight == m_orig.watertight
+        && diff_glb.metrics_b.euler_characteristic == m_orig.euler_characteristic
+        && diff_gltf.metrics_b.euler_characteristic == m_orig.euler_characteristic;
+
+    let detail = format!(
+        "glb={}B gltf={}B verts={} norms={} hd_glb={:.2e} hd_gltf={:.2e} euler={}",
+        glb_bytes.len(),
+        gltf_str.len(),
+        rep_glb.vertex_count,
+        rep_glb.normal_count,
+        diff_glb.hausdorff_distance,
+        diff_gltf.hausdorff_distance,
+        diff_glb.metrics_b.euler_characteristic
+    );
+    Ok((ok, detail))
+}
+
+fn eval_threemf_roundtrip_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?;
+    let m_orig = analyze_mesh(orig);
+    let max_hd = fixture
+        .get("max_hausdorff")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-3);
+
+    let bytes = write_3mf_bytes(orig, &doc.name)?;
+    let (reconstructed, sum) = read_3mf_bytes(&bytes)?;
+    let diff = diff_meshes(orig, &reconstructed, max_hd);
+
+    let ok = sum.unit == "millimeter"
+        && sum.object_count == 1
+        && sum.entries.len() == 3
+        && diff.within_tolerance
+        && diff.metrics_b.watertight == m_orig.watertight
+        && diff.metrics_b.euler_characteristic == m_orig.euler_characteristic;
+
+    let detail = format!(
+        "3mf={}B unit={} objs={} tris={} hd={:.2e} wt={} euler={}",
+        bytes.len(),
+        sum.unit,
+        sum.object_count,
+        sum.triangle_count,
+        diff.hausdorff_distance,
+        diff.metrics_b.watertight,
+        diff.metrics_b.euler_characteristic
+    );
+    Ok((ok, detail))
+}
+
+fn eval_step_multisurface_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let cases = fixture["cases"]
+        .as_array()
+        .ok_or("missing cases array in step_multisurface")?;
+    let segs = fixture
+        .get("curve_segments")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(48) as usize;
+    let imp_opts = StepImportOptions {
+        curve_segments: segs,
+        ..StepImportOptions::default()
+    };
+
+    let mut all_ok = true;
+    let mut parts = Vec::new();
+    for c in cases {
+        let name = c["name"].as_str().unwrap_or("case");
+        let step_text = c["step"].as_str().ok_or("missing step text in case")?;
+        let (mesh, rep) = import_step_mesh_with_options(step_text, imp_opts)?;
+        let m = analyze_mesh(&mesh);
+        let (mut ok, _) = check_mesh_expectations(c, &m);
+        if !rep.valid {
+            ok = false;
+        }
+        if let Some(exp_surf) = c
+            .get("expected_surface_type")
+            .and_then(serde_json::Value::as_str)
+        {
+            if rep.surface_types.get(exp_surf).copied().unwrap_or(0) == 0 {
+                ok = false;
+            }
+        }
+        if let Some(exp_shells) = c.get("min_shells").and_then(serde_json::Value::as_u64) {
+            if rep.shell_count < exp_shells as usize {
+                ok = false;
+            }
+        }
+        if let Some(exp_occ) = c
+            .get("expected_occurrences")
+            .and_then(serde_json::Value::as_u64)
+        {
+            if rep.assembly_occurrence_count != exp_occ as usize {
+                ok = false;
+            }
+        }
+        if let Some(min_tris) = c.get("min_triangles").and_then(serde_json::Value::as_u64) {
+            if m.triangle_count < min_tris as usize {
+                ok = false;
+            }
+        }
+        if c.get("roundtrip")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            let rt = verify_step_roundtrip(
+                &mesh,
+                &StepExportOptions {
+                    schema: StepSchema::Ap242,
+                    product_name: name.to_string(),
+                    ..StepExportOptions::default()
+                },
+                1e-3,
+            )?;
+            if !rt.conserved {
+                ok = false;
+            }
+        }
+        all_ok = all_ok && ok;
+        parts.push(format!(
+            "{name}(tris={},vol={:.1},ok={ok})",
+            m.triangle_count, m.volume
+        ));
+    }
+
+    Ok((all_ok, parts.join(" | ")))
+}
+
+fn eval_security_pass4_guards_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let depth = fixture
+        .get("paren_depth")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(80) as usize;
+
+    // 1. Deeply nested STEP parens
+    let mut deep_step = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=FOO(");
+    for _ in 0..depth {
+        deep_step.push('(');
+    }
+    deep_step.push('1');
+    for _ in 0..depth {
+        deep_step.push(')');
+    }
+    deep_step.push_str(");\nENDSEC;\nEND-ISO-10303-21;\n");
+    let step_depth_ok = match parse_and_validate_step(&deep_step) {
+        Err(e) => e.to_string().contains("nesting depth"),
+        Ok(_) => false,
+    };
+
+    // 2. Unterminated STEP comment & string
+    let unterm_comment = parse_and_validate_step("ISO-10303-21;\nHEADER;\n/* oops").is_err();
+    let unterm_string = parse_and_validate_step("ISO-10303-21;\nHEADER;\n'oops").is_err();
+
+    // 3. Deeply nested expression
+    let mut deep_expr = String::new();
+    for _ in 0..depth {
+        deep_expr.push('(');
+    }
+    deep_expr.push('1');
+    for _ in 0..depth {
+        deep_expr.push(')');
+    }
+    let expr_depth_ok = match eval_expression(&deep_expr, &BTreeMap::new()) {
+        Err(e) => e.to_string().contains("nesting depth"),
+        Ok(_) => false,
+    };
+
+    // 4. Malformed GLB & DXF
+    let bad_glb = read_glb(b"NOT_GLTF_HEADER_1234567890").is_err();
+    let bad_dxf = import_dxf_2d(
+        "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n",
+        &DxfImportOptions::default(),
+    )
+    .is_err();
+
+    let ok =
+        step_depth_ok && unterm_comment && unterm_string && expr_depth_ok && bad_glb && bad_dxf;
+    let detail = format!(
+        "step_depth={step_depth_ok} comment={unterm_comment} str={unterm_string} expr_depth={expr_depth_ok} glb={bad_glb} dxf={bad_dxf}"
+    );
+    Ok((ok, detail))
+}
+
+fn eval_bench_50_mechanical_assembly_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let stations = fixture
+        .get("stations")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(10) as usize;
+
+    // Build a 50+ feature Spreadsheet/VarSet-driven mechanical assembly:
+    // Each station (0..stations) has 5 features:
+    //   1) Base plate (Box driven by Spreadsheet `base_w`, `base_d`, `plate_h`)
+    //   2) Blind Pocket cavity
+    //   3) Mounting Hole (diameter driven by VarSet `bolt_dia`)
+    //   4) Reinforcing Rib gusset
+    //   5) Translated station placement
+    // Plus 1 tail station driven by dedicated `tail_depth` cell + final Compound = 5*stations + 3 nodes!
+    let build_doc = || -> Result<Document, Box<dyn std::error::Error>> {
+        let mut sheet = Spreadsheet::new("MechParams");
+        sheet
+            .set_cell("B1", "30 mm", Some("base_w"))
+            .set_cell("B2", "2 cm", Some("base_d"))
+            .set_cell("B3", "10 mm", Some("plate_h"))
+            .set_cell("B4", "4 mm", Some("pocket_depth"))
+            .set_cell("B5", "10 mm", Some("tail_h"));
+
+        let mut vs = VarSet::new("Hardware");
+        vs.set("bolt_dia", "5 mm").set("rib_t", "3 mm");
+
+        let mut doc = Document::new("mechanical_50_feature_assembly");
+        doc.add_spreadsheet(sheet)?;
+        doc.add_varset(vs)?;
+
+        let mut leaves = Vec::with_capacity(stations + 1);
+        for s in 0..stations {
+            let ox = (s % 5) as f64 * 45.0;
+            let oy = (s / 5) as f64 * 35.0;
+            let n_box = format!("s{s:02}_0_plate");
+            let n_pkt = format!("s{s:02}_1_pocket");
+            let n_hol = format!("s{s:02}_2_hole");
+            let n_rib = format!("s{s:02}_3_rib");
+            let n_mov = format!("s{s:02}_4_place");
+
+            doc.add_feature(
+                n_box.clone(),
+                FeatureOp::Box {
+                    sx: "MechParams.base_w".into(),
+                    sy: "MechParams.base_d".into(),
+                    sz: "MechParams.plate_h".into(),
+                    center: false,
+                },
+            )?;
+            doc.add_feature(
+                n_pkt.clone(),
+                FeatureOp::Pocket {
+                    input: n_box,
+                    sketch: None,
+                    profile: Some(vec![
+                        [5.0.into(), 5.0.into()],
+                        [15.0.into(), 5.0.into()],
+                        [15.0.into(), 15.0.into()],
+                        [5.0.into(), 15.0.into()],
+                    ]),
+                    depth: Some("pocket_depth".into()),
+                    z_top: None,
+                    draft_angle_deg: 0.0.into(),
+                },
+            )?;
+            doc.add_feature(
+                n_hol.clone(),
+                FeatureOp::Hole {
+                    input: n_pkt,
+                    origin: [23.0.into(), 10.0.into(), "plate_h".into()],
+                    direction: [0.0.into(), 0.0.into(), (-1.0).into()],
+                    radius: 0.0.into(),
+                    diameter: Some("Hardware.bolt_dia".into()),
+                    depth: None,
+                    head: HoleHead::Simple,
+                    segments: 16,
+                },
+            )?;
+            doc.add_feature(
+                n_rib.clone(),
+                FeatureOp::Rib {
+                    input: n_hol,
+                    sketch: None,
+                    profile: Some(vec![
+                        [0.0.into(), 9.0.into()],
+                        [4.0.into(), 9.0.into()],
+                        [0.0.into(), 14.0.into()],
+                    ]),
+                    thickness: "Hardware.rib_t".into(),
+                    origin: [0.0.into(), 10.0.into(), 0.0.into()],
+                    u_axis: [1.0.into(), 0.0.into(), 0.0.into()],
+                    v_axis: [0.0.into(), 0.0.into(), 1.0.into()],
+                },
+            )?;
+            doc.add_feature(
+                n_mov.clone(),
+                FeatureOp::Translate {
+                    input: n_rib,
+                    dx: ox.into(),
+                    dy: oy.into(),
+                    dz: 0.0.into(),
+                },
+            )?;
+            leaves.push(n_mov);
+        }
+
+        // Tail tapered boss driven exclusively by cell B5 (`tail_h`)
+        doc.add_feature(
+            "tail_boss",
+            FeatureOp::Pad {
+                sketch: None,
+                profile: Some(vec![
+                    [0.0.into(), 0.0.into()],
+                    [20.0.into(), 0.0.into()],
+                    [20.0.into(), 20.0.into()],
+                    [0.0.into(), 20.0.into()],
+                ]),
+                height: "MechParams.tail_h".into(),
+                symmetric: false,
+                draft_angle_deg: 3.0.into(),
+            },
+        )?;
+        doc.add_feature(
+            "tail_placed",
+            FeatureOp::Translate {
+                input: "tail_boss".into(),
+                dx: 0.0.into(),
+                dy: (-40.0).into(),
+                dz: 0.0.into(),
+            },
+        )?;
+        leaves.push("tail_placed".to_string());
+        doc.add_feature("assembly_out", FeatureOp::Compound { inputs: leaves })?;
+        doc.set_output("assembly_out");
+        Ok(doc)
+    };
+
+    let mut doc_seq = build_doc()?;
+    let t_seq = Instant::now();
+    let rep_seq = doc_seq.recompute()?;
+    let full_seq_us = t_seq.elapsed().as_micros();
+    let m_seq = analyze_mesh(doc_seq.output_mesh()?);
+
+    let mut doc_par = build_doc()?;
+    let t_par = Instant::now();
+    let rep_par = doc_par.recompute_parallel()?;
+    let full_par_us = t_par.elapsed().as_micros();
+    let m_par = analyze_mesh(doc_par.output_mesh()?);
+
+    // Mutate only cell B5 (`tail_h` = 20 mm) -> ONLY 3 nodes (`tail_boss`, `tail_placed`, `assembly_out`)
+    // should recompute while all 5*stations (=50) nodes are skipped!
+    doc_par.set_spreadsheet_cell("MechParams", "B5", "20 mm")?;
+    let t_inc = Instant::now();
+    let rep_inc = doc_par.recompute_parallel()?;
+    let inc_us = t_inc.elapsed().as_micros();
+    let m_inc = analyze_mesh(doc_par.output_mesh()?);
+
+    let total_nodes = stations * 5 + 3;
+    let inc_speedup = if inc_us > 0 {
+        (full_seq_us as f64) / (inc_us as f64)
+    } else {
+        1.0
+    };
+
+    let ok = rep_seq.evaluated_nodes.len() == total_nodes
+        && rep_par.evaluated_nodes.len() == total_nodes
+        && rep_inc.evaluated_nodes.len() == 3
+        && rep_inc.skipped_nodes.len() == stations * 5
+        && m_seq.watertight
+        && m_par.watertight
+        && m_inc.watertight
+        && m_seq.triangle_count == m_par.triangle_count
+        && (m_seq.volume - m_par.volume).abs() < 1e-6
+        && m_inc.volume > m_par.volume + 2500.0;
+
+    let detail = format!(
+        "nodes={} seq={}us par={}us inc={}us(eval={},skip={},speedup={:.1}x) vol1={:.1} vol2={:.1}",
+        total_nodes,
+        full_seq_us,
+        full_par_us,
+        inc_us,
+        rep_inc.evaluated_nodes.len(),
+        rep_inc.skipped_nodes.len(),
+        inc_speedup,
+        m_par.volume,
+        m_inc.volume
+    );
+    Ok((ok, detail))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -1364,6 +1983,13 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("mesh_repair") => eval_mesh_repair_fixture(&fixture),
         Some("security_step_guard") => eval_security_step_guard_fixture(&fixture),
         Some("security_fcstd_guard") => eval_security_fcstd_guard_fixture(&fixture),
+        Some("spreadsheet_incremental") => eval_spreadsheet_incremental_fixture(&fixture),
+        Some("dxf_import_3d") => eval_dxf_import_3d_fixture(&fixture),
+        Some("gltf_glb_roundtrip") => eval_gltf_glb_roundtrip_fixture(&fixture),
+        Some("threemf_roundtrip") => eval_threemf_roundtrip_fixture(&fixture),
+        Some("step_multisurface") => eval_step_multisurface_fixture(&fixture),
+        Some("security_pass4_guards") => eval_security_pass4_guards_fixture(&fixture),
+        Some("bench_50_mechanical_assembly") => eval_bench_50_mechanical_assembly_fixture(&fixture),
         _ => eval_legacy_fixture(&fixture),
     }
 }

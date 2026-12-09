@@ -333,5 +333,73 @@ fn cli_build_inspect_and_diff_pipeline() {
     let asm_bad_stdout = String::from_utf8_lossy(&out_asm_bad.stdout);
     assert!(asm_bad_stdout.contains("interference:       true"));
 
+    // 12. Export glTF 2.0 (.gltf), binary GLB (.glb), and 3MF (.3mf), then diff against STL
+    let glb_path = dir.join("bracket.glb");
+    let gltf_path = dir.join("bracket.gltf");
+    let tmf_path = dir.join("bracket.3mf");
+    for p in [&glb_path, &gltf_path, &tmf_path] {
+        let out = Command::new(bin)
+            .args([
+                "build",
+                model_path.to_str().unwrap(),
+                "-o",
+                p.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "build {} failed: {}",
+            p.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let d = Command::new(bin)
+            .args([
+                "diff",
+                stl_path.to_str().unwrap(),
+                p.to_str().unwrap(),
+                "--tol",
+                "0.01",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            d.status.success(),
+            "diff stl vs {} failed: {}",
+            p.display(),
+            String::from_utf8_lossy(&d.stdout)
+        );
+    }
+
+    // 13. import-dxf -> 3D Pad exported directly to .glb
+    let sample_dxf_path = dir.join("flange.dxf");
+    let dxf_glb_path = dir.join("flange.glb");
+    let dxf_src = "\
+0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLWPOLYLINE\n8\nOUTER\n90\n4\n70\n1\n\
+10\n0\n20\n0\n10\n30\n20\n0\n10\n30\n20\n20\n10\n0\n20\n20\n\
+0\nENDSEC\n0\nEOF\n";
+    fs::write(&sample_dxf_path, dxf_src).unwrap();
+    let out_idxf = Command::new(bin)
+        .args([
+            "import-dxf",
+            sample_dxf_path.to_str().unwrap(),
+            "--height",
+            "8",
+            "-o",
+            dxf_glb_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_idxf.status.success(),
+        "import-dxf failed: {}",
+        String::from_utf8_lossy(&out_idxf.stderr)
+    );
+    let idxf_stdout = String::from_utf8_lossy(&out_idxf.stdout);
+    assert!(idxf_stdout.contains("volume:       4800.000000"));
+    assert!(idxf_stdout.contains("watertight:   true"));
+
     let _ = fs::remove_dir_all(&dir);
 }

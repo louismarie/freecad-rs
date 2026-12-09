@@ -1,0 +1,107 @@
+{
+  "kind": "spreadsheet_incremental",
+  "tolerance_pct": 0.5,
+  "expected_params": {
+    "length": 50.8,
+    "width": 30.0,
+    "depth": 10.0,
+    "hole_dia": 10.0,
+    "count": 3.0,
+    "wall_thickness": 5.0
+  },
+  "initial_expected_volume": 14829.60,
+  "cell_mutation": {
+    "sheet": "Params",
+    "cell": "B5",
+    "value": "=floor(length / 12)"
+  },
+  "mutated_expected_volume": 14954.60,
+  "expected_skipped": ["sk", "plate", "drilled", "boss"],
+  "expected_evaluated": ["boss_row", "out"],
+  "document": {
+    "name": "spreadsheet_driven_flange",
+    "spreadsheets": [
+      {
+        "name": "Params",
+        "cells": {
+          "B1": { "value": "2 in", "alias": "length" },
+          "B2": { "value": "3 cm", "alias": "width" },
+          "B3": { "value": "=sin(30 deg) * 20", "alias": "depth" },
+          "B4": { "value": "=min(max(sqrt(100), 6), 12)", "alias": "hole_dia" },
+          "B5": { "value": "=floor(length / 15)", "alias": "count" }
+        }
+      }
+    ],
+    "varsets": [
+      {
+        "name": "Walls",
+        "properties": {
+          "wall_thickness": "0.005 m"
+        }
+      }
+    ],
+    "features": [
+      {
+        "id": "sk",
+        "op": "sketch",
+        "sketch": {
+          "points": [
+            { "id": "p0", "x": 0.0, "y": 0.0 },
+            { "id": "p1", "x": 20.0, "y": 0.1 },
+            { "id": "p2", "x": 20.1, "y": 10.0 },
+            { "id": "p3", "x": -0.1, "y": 10.2 }
+          ],
+          "rectangles": [
+            { "id": "r0", "p0": "p0", "p1": "p1", "p2": "p2", "p3": "p3" }
+          ],
+          "constraints": [
+            { "type": "fixed", "point": "p0", "x": 0.0, "y": 0.0 },
+            { "type": "horizontal_distance", "p1": "p0", "p2": "p1", "value": 20.0 },
+            { "type": "vertical_distance", "p1": "p1", "p2": "p2", "value": 10.0 }
+          ],
+          "profile": ["p0", "p1", "p2", "p3"],
+          "expressions": {
+            "hdist.p0.p1": "<<Params>>.length",
+            "vdist.p1.p2": "Params.width"
+          }
+        }
+      },
+      {
+        "id": "plate",
+        "op": "pad",
+        "sketch": "sk",
+        "height": "Params.depth"
+      },
+      {
+        "id": "drilled",
+        "op": "hole",
+        "input": "plate",
+        "origin": ["length / 2", "width / 2", "depth"],
+        "direction": [0.0, 0.0, -1.0],
+        "diameter": "hole_dia",
+        "segments": 48
+      },
+      {
+        "id": "boss",
+        "op": "box",
+        "sx": "Walls.wall_thickness",
+        "sy": "wall_thickness",
+        "sz": "wall_thickness"
+      },
+      {
+        "id": "boss_row",
+        "op": "linear_pattern",
+        "input": "boss",
+        "direction": [1.0, 0.0, 0.0],
+        "spacing": 12.0,
+        "count": "Params.count"
+      },
+      {
+        "id": "out",
+        "op": "compound",
+        "inputs": ["drilled", "boss_row"]
+      }
+    ],
+    "output": "out"
+  }
+}

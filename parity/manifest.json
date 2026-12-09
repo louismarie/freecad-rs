@@ -284,6 +284,96 @@
       "category": "security_hardening",
       "description": "Adversarial .FCStd ZIP decompression zip-bomb and ../ path-traversal rejection",
       "fixture": "fixtures/47_security_fcstd_zipbomb_traversal.json"
+    },
+    {
+      "id": "48_spreadsheet_expressions_units",
+      "category": "parametric_expressions",
+      "description": "Spreadsheet/VarSet expressions with unit conversions (mm/cm/m/in/deg/rad), trig/min/max/sqrt driving sketch, pad, hole diameter & pattern count",
+      "fixture": "fixtures/48_spreadsheet_expressions_units.json"
+    },
+    {
+      "id": "49_spreadsheet_cycle_and_incremental_dag",
+      "category": "parametric_expressions",
+      "description": "Spreadsheet cyclic cell reference rejection (A -> B -> A) and incremental single-cell DAG recomputation skipping untouched branch",
+      "fixture": "fixtures/49_spreadsheet_cycle_and_incremental_dag.json"
+    },
+    {
+      "id": "50_dxf_r12_import_extrude",
+      "category": "dxf_import",
+      "description": "2D DXF R12 (AC1009) LINE + ARC rounded flange with CIRCLE bore imported to Sketch and extruded to watertight genus-1 solid (Euler=0)",
+      "fixture": "fixtures/50_dxf_r12_import_extrude.json"
+    },
+    {
+      "id": "51_dxf_r2000_lwpolyline_revolve",
+      "category": "dxf_import",
+      "description": "2D DXF R2000 (AC1015) closed LWPOLYLINE with bulge arc imported and revolved 360 deg matching Pappus analytical volume (Euler=0)",
+      "fixture": "fixtures/51_dxf_r2000_lwpolyline_revolve.json"
+    },
+    {
+      "id": "52_feature_helix_coil_spring",
+      "category": "features_mechanical",
+      "description": "3D Helical sweep (Helix) of circular wire cross-section verifying analytical coil spring volume, watertight, Euler=2",
+      "fixture": "fixtures/52_feature_helix_coil_spring.json"
+    },
+    {
+      "id": "53_feature_iso_metric_thread",
+      "category": "features_mechanical",
+      "description": "ISO 68-1 metric M10x1.5 threaded shaft (Thread) verifying major/minor radii, analytical Cavalieri volume, watertight, Euler=2",
+      "fixture": "fixtures/53_feature_iso_metric_thread.json"
+    },
+    {
+      "id": "54_feature_draft_tapered_pad",
+      "category": "features_mechanical",
+      "description": "Draft-angled Tapered Pad (5 deg) verifying exact analytical frustum volume, watertight, Euler=2",
+      "fixture": "fixtures/54_feature_draft_tapered_pad.json"
+    },
+    {
+      "id": "55_feature_pocket_and_rib",
+      "category": "features_mechanical",
+      "description": "Subtractive Pocket cavity + additive reinforcing Rib gusset on mounting block verifying exact volume, watertight, Euler=2",
+      "fixture": "fixtures/55_feature_pocket_and_rib.json"
+    },
+    {
+      "id": "56_feature_groove_revolve_cut",
+      "category": "features_mechanical",
+      "description": "Subtractive Groove (360-deg revolve cut) forming O-ring channel around shaft verifying analytical volume, watertight, Euler=2",
+      "fixture": "fixtures/56_feature_groove_revolve_cut.json"
+    },
+    {
+      "id": "57_export_gltf_glb_roundtrip",
+      "category": "export_gltf_3mf",
+      "description": "Binary GLB and ASCII glTF 2.0 export (positions, normals, indices, bounding min/max) and geometric round-trip conservation",
+      "fixture": "fixtures/57_export_gltf_glb_roundtrip.json"
+    },
+    {
+      "id": "58_export_3mf_roundtrip",
+      "category": "export_gltf_3mf",
+      "description": "3MF OPC ZIP package export ([Content_Types].xml, _rels/.rels, 3D/3dmodel.model) and geometric round-trip conservation",
+      "fixture": "fixtures/58_export_3mf_roundtrip.json"
+    },
+    {
+      "id": "59_step_conical_spherical_toroidal",
+      "category": "step_interchange",
+      "description": "Analytical STEP AP242 CONICAL_SURFACE, SPHERICAL_SURFACE, and TOROIDAL_SURFACE import with comments, E-notation, and round-trip conservation",
+      "fixture": "fixtures/59_step_conical_spherical_toroidal.json"
+    },
+    {
+      "id": "60_step_bspline_surface_and_multishell",
+      "category": "step_interchange",
+      "description": "STEP AP242 B_SPLINE_SURFACE_WITH_KNOTS tessellation and multi-shell assembly (PRODUCT, NEXT_ASSEMBLY_USAGE_OCCURRENCE, ITEM_DEFINED_TRANSFORMATION)",
+      "fixture": "fixtures/60_step_bspline_surface_and_multishell.json"
+    },
+    {
+      "id": "61_security_step_deep_parens_and_malformed",
+      "category": "security_hardening",
+      "description": "Adversarial deeply nested STEP/expression parentheses, unterminated comments/strings, and malformed GLB/DXF rejection",
+      "fixture": "fixtures/61_security_step_deep_parens_and_malformed.json"
+    },
+    {
+      "id": "62_bench_50_feature_mechanical_assembly",
+      "category": "benchmark",
+      "description": "53-feature Spreadsheet/VarSet parametric mechanical assembly (plates, pockets, holes, ribs, draft boss) full vs parallel vs incremental recompute benchmark",
+      "fixture": "fixtures/62_bench_50_feature_mechanical_assembly.json"
     }
   ]
 }

@@ -1,5 +1,6 @@
 use crate::error::{CadError, CadResult};
 use crate::math::{numerical_rank, solve_linear_system, Vec2};
+use crate::spreadsheet::ExprValue;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,6 +144,16 @@ pub struct Sketch2D {
     /// Optional explicit ordered point IDs forming the closed 2D profile.
     #[serde(default)]
     pub profile: Vec<String>,
+    /// Optional parametric dimension expressions bound to sketch points, radii, or constraints.
+    /// Supported keys:
+    /// - `point.<id>.x`, `point.<id>.y`
+    /// - `circle.<id>.radius`, `circle.<id>.diameter`, `arc.<id>.radius`
+    /// - `constraint.<idx>` (Distance/HorizontalDistance/VerticalDistance/Radius/Angle)
+    /// - `constraint.<idx>.x`, `constraint.<idx>.y` (Fixed)
+    /// - `distance.<p1>.<p2>`, `hdist.<p1>.<p2>`, `vdist.<p1>.<p2>`
+    /// - `radius.<entity>`, `angle.<line1>.<line2>`
+    #[serde(default)]
+    pub expressions: BTreeMap<String, ExprValue>,
 }
 
 impl Sketch2D {
@@ -226,6 +237,210 @@ impl Sketch2D {
     pub fn add_constraint(&mut self, c: Constraint2D) -> &mut Self {
         self.constraints.push(c);
         self
+    }
+
+    /// Bind a parametric expression to a sketch dimension/constraint key.
+    pub fn add_expression(
+        &mut self,
+        target: impl Into<String>,
+        expr: impl Into<ExprValue>,
+    ) -> &mut Self {
+        self.expressions.insert(target.into(), expr.into());
+        self
+    }
+
+    /// Collect all parameter identifiers referenced by sketch expressions.
+    pub fn referenced_params(&self) -> BTreeSet<String> {
+        let mut refs = BTreeSet::new();
+        for expr in self.expressions.values() {
+            refs.extend(expr.referenced_params());
+        }
+        refs
+    }
+
+    /// Produce a concrete copy of this sketch with all parametric `expressions` evaluated
+    /// against `params` and applied to the targeted points, circles, arcs, and constraints.
+    pub fn with_evaluated_expressions(&self, params: &BTreeMap<String, f64>) -> CadResult<Self> {
+        if self.expressions.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut out = self.clone();
+        for (target, expr) in &self.expressions {
+            let val = expr.eval(params)?;
+            let parts: Vec<&str> = target.split('.').collect();
+            match parts.as_slice() {
+                ["point", pid, "x"] => {
+                    let pt = out
+                        .points
+                        .iter_mut()
+                        .find(|p| p.id == *pid)
+                        .ok_or_else(|| CadError::SketchEntityNotFound((*pid).to_string()))?;
+                    pt.x = val;
+                }
+                ["point", pid, "y"] => {
+                    let pt = out
+                        .points
+                        .iter_mut()
+                        .find(|p| p.id == *pid)
+                        .ok_or_else(|| CadError::SketchEntityNotFound((*pid).to_string()))?;
+                    pt.y = val;
+                }
+                ["circle", cid, "radius"] => {
+                    let c = out
+                        .circles
+                        .iter_mut()
+                        .find(|c| c.id == *cid)
+                        .ok_or_else(|| CadError::SketchEntityNotFound((*cid).to_string()))?;
+                    c.radius = val;
+                }
+                ["circle", cid, "diameter"] => {
+                    let c = out
+                        .circles
+                        .iter_mut()
+                        .find(|c| c.id == *cid)
+                        .ok_or_else(|| CadError::SketchEntityNotFound((*cid).to_string()))?;
+                    c.radius = val * 0.5;
+                }
+                ["arc", aid, "radius"] => {
+                    let a = out
+                        .arcs
+                        .iter_mut()
+                        .find(|a| a.id == *aid)
+                        .ok_or_else(|| CadError::SketchEntityNotFound((*aid).to_string()))?;
+                    a.radius = val;
+                }
+                ["constraint", idx_str] => {
+                    let idx: usize = idx_str.parse().map_err(|_| CadError::InvalidParameter {
+                        name: target.clone(),
+                        reason: "invalid constraint index".to_string(),
+                    })?;
+                    let c = out.constraints.get_mut(idx).ok_or_else(|| {
+                        CadError::SketchEntityNotFound(format!("constraint[{idx}]"))
+                    })?;
+                    match c {
+                        Constraint2D::Distance { value, .. }
+                        | Constraint2D::HorizontalDistance { value, .. }
+                        | Constraint2D::VerticalDistance { value, .. }
+                        | Constraint2D::Radius { value, .. } => *value = val,
+                        Constraint2D::Angle { angle_deg, .. } => *angle_deg = val,
+                        _ => {
+                            return Err(CadError::InvalidParameter {
+                                name: target.clone(),
+                                reason: "constraint does not accept a scalar expression"
+                                    .to_string(),
+                            });
+                        }
+                    }
+                }
+                ["constraint", idx_str, axis] if *axis == "x" || *axis == "y" => {
+                    let idx: usize = idx_str.parse().map_err(|_| CadError::InvalidParameter {
+                        name: target.clone(),
+                        reason: "invalid constraint index".to_string(),
+                    })?;
+                    let c = out.constraints.get_mut(idx).ok_or_else(|| {
+                        CadError::SketchEntityNotFound(format!("constraint[{idx}]"))
+                    })?;
+                    match c {
+                        Constraint2D::Fixed { x, y, .. } => {
+                            if *axis == "x" {
+                                *x = val;
+                            } else {
+                                *y = val;
+                            }
+                        }
+                        _ => {
+                            return Err(CadError::InvalidParameter {
+                                name: target.clone(),
+                                reason: "only Fixed constraints accept .x/.y expressions"
+                                    .to_string(),
+                            });
+                        }
+                    }
+                }
+                ["distance", a, b] => {
+                    let mut matched = false;
+                    for c in &mut out.constraints {
+                        if let Constraint2D::Distance { p1, p2, value } = c {
+                            if (p1 == a && p2 == b) || (p1 == b && p2 == a) {
+                                *value = val;
+                                matched = true;
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(CadError::SketchEntityNotFound(target.clone()));
+                    }
+                }
+                ["hdist", a, b] => {
+                    let mut matched = false;
+                    for c in &mut out.constraints {
+                        if let Constraint2D::HorizontalDistance { p1, p2, value } = c {
+                            if (p1 == a && p2 == b) || (p1 == b && p2 == a) {
+                                *value = val;
+                                matched = true;
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(CadError::SketchEntityNotFound(target.clone()));
+                    }
+                }
+                ["vdist", a, b] => {
+                    let mut matched = false;
+                    for c in &mut out.constraints {
+                        if let Constraint2D::VerticalDistance { p1, p2, value } = c {
+                            if (p1 == a && p2 == b) || (p1 == b && p2 == a) {
+                                *value = val;
+                                matched = true;
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(CadError::SketchEntityNotFound(target.clone()));
+                    }
+                }
+                ["radius", ent] => {
+                    let mut matched = false;
+                    for c in &mut out.constraints {
+                        if let Constraint2D::Radius { entity, value } = c {
+                            if entity == ent {
+                                *value = val;
+                                matched = true;
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(CadError::SketchEntityNotFound(target.clone()));
+                    }
+                }
+                ["angle", l1, l2] => {
+                    let mut matched = false;
+                    for c in &mut out.constraints {
+                        if let Constraint2D::Angle {
+                            line1,
+                            line2,
+                            angle_deg,
+                        } = c
+                        {
+                            if (line1 == l1 && line2 == l2) || (line1 == l2 && line2 == l1) {
+                                *angle_deg = val;
+                                matched = true;
+                            }
+                        }
+                    }
+                    if !matched {
+                        return Err(CadError::SketchEntityNotFound(target.clone()));
+                    }
+                }
+                _ => {
+                    return Err(CadError::InvalidParameter {
+                        name: target.clone(),
+                        reason: "unsupported sketch expression target key".to_string(),
+                    });
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Solve the sketch using damped Newton-Raphson / Levenberg-Marquardt with

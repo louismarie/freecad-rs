@@ -1,0 +1,36 @@
+{
+  "kind": "step_multisurface",
+  "curve_segments": 48,
+  "cases": [
+    {
+      "name": "conical_frustum",
+      "expected_surface_type": "CONICAL_SURFACE",
+      "expected_volume_approx": 1218.94,
+      "tolerance_pct": 1.0,
+      "expect_watertight": true,
+      "expected_euler": 2,
+      "roundtrip": true,
+      "step": "ISO-10303-21;\nHEADER;\n/* Conical frustum with scientific notation */\nFILE_DESCRIPTION(('Conical STEP AP242'),'2;1');\nFILE_NAME('cone.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('CONE_FRUSTUM','CONE_FRUSTUM','',());\n#2=CARTESIAN_POINT('',(0.0E+00,0.0E+00,0.0E+00));\n#3=CARTESIAN_POINT('',(0.0E+00,0.0E+00,1.2E+01));\n#4=DIRECTION('',(0.0,0.0,1.0));\n#5=DIRECTION('',(1.0,0.0,0.0));\n#6=AXIS2_PLACEMENT_3D('bot_ax',#2,#4,#5);\n#7=AXIS2_PLACEMENT_3D('top_ax',#3,#4,#5);\n#8=CARTESIAN_POINT('',(8.0E+00,0.0,0.0));\n#9=CARTESIAN_POINT('',(3.0E+00,0.0,1.2E+01));\n#10=VERTEX_POINT('v_bot',#8);\n#11=VERTEX_POINT('v_top',#9);\n#12=CIRCLE('c_bot',#6,8.0E+00);\n#13=CIRCLE('c_top',#7,3.0E+00);\n#14=EDGE_CURVE('ec_bot',#10,#10,#12,.T.);\n#15=EDGE_CURVE('ec_top',#11,#11,#13,.T.);\n#16=ORIENTED_EDGE('',*,*,#14,.T.);\n#17=ORIENTED_EDGE('',*,*,#15,.T.);\n#18=EDGE_LOOP('el_bot',(#16));\n#19=EDGE_LOOP('el_top',(#17));\n#20=FACE_OUTER_BOUND('fb_bot',#18,.T.);\n#21=FACE_OUTER_BOUND('fb_top',#19,.T.);\n#22=PLANE('p_bot',#6);\n#23=PLANE('p_top',#7);\n#24=CONICAL_SURFACE('cone_surf',#6,8.0E+00,-3.9479111969976155E-01);\n#25=ADVANCED_FACE('af_bot',(#20),#22,.F.);\n#26=ADVANCED_FACE('af_top',(#21),#23,.T.);\n#27=ADVANCED_FACE('af_side',(#20,#21),#24,.T.);\n#28=CLOSED_SHELL('cs',(#25,#26,#27));\n#29=MANIFOLD_SOLID_BREP('CONE_FRUSTUM',#28);\nENDSEC;\nEND-ISO-10303-21;\n"
+    },
+    {
+      "name": "spherical_solid",
+      "expected_surface_type": "SPHERICAL_SURFACE",
+      "expected_volume_approx": 4188.79,
+      "tolerance_pct": 1.5,
+      "expect_watertight": true,
+      "expected_euler": 2,
+      "roundtrip": true,
+      "step": "ISO-10303-21;\nHEADER;\n/* Analytical sphere with inline comment and E-notation */\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('SPHERE_SOLID','SPHERE_SOLID','',());\n#2=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#3=DIRECTION('',(0.0,0.0,1.0));\n#4=DIRECTION('',(1.0,0.0,0.0));\n#5=AXIS2_PLACEMENT_3D('ax',#2,#3,#4);\n#6=SPHERICAL_SURFACE('sphere',#5,/* radius 10mm */ 1.0E+01);\n#7=ADVANCED_FACE('af',(),#6,.T.);\n#8=CLOSED_SHELL('cs',(#7));\n#9=MANIFOLD_SOLID_BREP('SPHERE_SOLID',#8);\nENDSEC;\nEND-ISO-10303-21;\n"
+    },
+    {
+      "name": "toroidal_ring",
+      "expected_surface_type": "TOROIDAL_SURFACE",
+      "expected_volume_approx": 4737.41,
+      "tolerance_pct": 2.0,
+      "expect_watertight": true,
+      "expected_euler": 0,
+      "roundtrip": true,
+      "step": "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('TORUS_RING','TORUS_RING','',());\n#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=DIRECTION('',(0.,0.,1.));\n#4=DIRECTION('',(1.,0.,0.));\n#5=AXIS2_PLACEMENT_3D('ax',#2,#3,#4);\n#6=TOROIDAL_SURFACE('torus',#5,1.5E+01,4.0E+00);\n#7=ADVANCED_FACE('af',(),#6,.T.);\n#8=CLOSED_SHELL('cs',(#7));\n#9=MANIFOLD_SOLID_BREP('TORUS_RING',#8);\nENDSEC;\nEND-ISO-10303-21;\n"
+    }
+  ]
+}
