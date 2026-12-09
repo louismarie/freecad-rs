@@ -1,0 +1,39 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "mirror_and_linear_pattern",
+    "parameters": {
+      "w": 6.0,
+      "d": 4.0,
+      "h": 5.0,
+      "pitch": 10.0
+    },
+    "features": [
+      { "id": "rib", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "rib_pos", "op": "translate", "input": "rib", "dx": 5.0, "dy": 0.0, "dz": 0.0 },
+      {
+        "id": "mirrored",
+        "op": "mirror",
+        "input": "rib_pos",
+        "plane_point": [0.0, 0.0, 0.0],
+        "plane_normal": [1.0, 0.0, 0.0]
+      },
+      { "id": "pair", "op": "compound", "inputs": ["rib_pos", "mirrored"] },
+      {
+        "id": "row",
+        "op": "linear_pattern",
+        "input": "pair",
+        "direction": [0.0, 1.0, 0.0],
+        "spacing": "pitch",
+        "count": 4,
+        "fuse": false
+      }
+    ],
+    "output": "row"
+  },
+  "expected_volume": 960.0,
+  "expected_bbox_min": [-11.0, 0.0, 0.0],
+  "expected_bbox_max": [11.0, 34.0, 5.0],
+  "expected_euler": 16,
+  "expect_watertight": true
+}

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod assembly;
 pub mod csg;
 pub mod dag;
 pub mod drawing;
@@ -9,11 +10,16 @@ pub mod features;
 pub mod io;
 pub mod math;
 pub mod mesh;
+pub mod nurbs;
 pub mod primitives;
 pub mod sketch;
 pub mod step;
 
 // Top-level re-exports for ergonomic API and backwards compatibility
+pub use assembly::{
+    Assembly, AssemblyCheckReport, AssemblyPart, AssemblyPartSpec, AssemblySpec, InterferencePair,
+    Mate, MateResidualReport, SolvedPartReport, Transform3D,
+};
 pub use csg::{csg_common, csg_cut, csg_union};
 pub use dag::{
     Document, DocumentSpec, ExprValue, FeatureNode, FeatureOp, LoftSectionSpec, NodeOutput,
@@ -26,12 +32,14 @@ pub use drawing::{
 };
 pub use error::{CadError, CadResult};
 pub use fcstd::{
-    inspect_fcstd_bytes, pack_fcstd_xml, read_fcstd_bytes, write_fcstd_bytes, FcstdArchiveSummary,
+    inspect_fcstd_bytes, inspect_fcstd_bytes_with_limits, pack_fcstd_xml, read_fcstd_bytes,
+    read_fcstd_bytes_with_limits, write_fcstd_bytes, FcstdArchiveSummary, FcstdSecurityLimits,
 };
 pub use features::{
     chamfer_box, chamfer_box_analytical_volume, chamfer_mesh, chamfer_polygon_2d, fillet_box,
-    fillet_box_analytical_volume, fillet_mesh, fillet_polygon_2d, loft_sections, polar_pattern,
-    shell_box, shell_mesh, EdgeSelector,
+    fillet_box_analytical_volume, fillet_mesh, fillet_polygon_2d, hole_analytical_volume,
+    hole_mesh, loft_sections, polar_pattern, shell_box, shell_mesh, sweep_profile_along_nurbs,
+    sweep_profile_along_points, EdgeSelector, HoleHead, HoleSpec, SweepFrameMode,
 };
 pub use io::{
     parse_step_summary, read_obj, read_stl_ascii, read_stl_auto, read_stl_binary, write_obj,
@@ -39,8 +47,13 @@ pub use io::{
 };
 pub use math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 pub use mesh::{
-    analyze_mesh, compact_mesh, diff_meshes, hausdorff_distance, resolve_t_junctions,
-    weld_vertices, MeshDiffReport, MeshMetrics, TriangleMesh,
+    analyze_mesh, compact_mesh, compute_mass_properties, diagnose_mesh, diff_meshes,
+    hausdorff_distance, repair_mesh, resolve_t_junctions, weld_vertices, MassProperties,
+    MeshDiagnostics, MeshDiffReport, MeshMetrics, MeshRepairReport, TriangleMesh,
+};
+pub use nurbs::{
+    clamped_uniform_knots, cox_de_boor_basis, cox_de_boor_basis_ders, find_knot_span,
+    validate_knot_vector, NurbsCurve, NurbsSurface,
 };
 pub use primitives::{
     linear_pattern, make_box, make_cone, make_cylinder, make_sphere, make_torus, mirror_mesh,
@@ -52,6 +65,8 @@ pub use sketch::{
     SketchRectangle, SolvedSketch,
 };
 pub use step::{
-    export_step, export_step_ap214, export_step_ap242, import_step_mesh, parse_and_validate_step,
-    StepExportOptions, StepSchema, StepValidationReport,
+    export_step, export_step_ap214, export_step_ap242, import_step_mesh,
+    import_step_mesh_with_options, parse_and_validate_step, parse_and_validate_step_with_options,
+    verify_step_roundtrip, StepExportOptions, StepImportOptions, StepRoundTripReport, StepSchema,
+    StepValidationReport,
 };

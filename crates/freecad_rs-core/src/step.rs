@@ -1,9 +1,18 @@
 use crate::error::{CadError, CadResult};
-use crate::math::Vec3;
-use crate::mesh::{compact_mesh, weld_vertices, TriangleMesh};
+use crate::math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
+use crate::mesh::{analyze_mesh, compact_mesh, diff_meshes, weld_vertices, TriangleMesh};
+use crate::nurbs::NurbsCurve;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Sub;
+use std::f64::consts::PI;
+use std::ops::{Add, Sub};
+
+/// Default maximum entity count accepted by the STEP parser (DoS guard).
+pub const DEFAULT_MAX_STEP_ENTITIES: usize = 250_000;
+/// Maximum input byte size accepted by the STEP parser (64 MiB).
+pub const MAX_STEP_INPUT_BYTES: usize = 64 * 1024 * 1024;
+/// Default discretization segments for analytical `CIRCLE` and `B_SPLINE_CURVE_WITH_KNOTS` edges.
+pub const DEFAULT_STEP_CURVE_SEGMENTS: usize = 32;
 
 /// Supported ISO-10303-21 STEP Application Protocols.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -66,6 +75,25 @@ impl Default for StepExportOptions {
     }
 }
 
+/// Configuration & safety limits for ISO-10303-21 STEP import.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StepImportOptions {
+    /// Maximum allowed `#id` entities before rejecting with `CadError::StepError`.
+    pub max_entities: usize,
+    /// Angular/curve subdivision count for analytical `CIRCLE`, `B_SPLINE_CURVE_WITH_KNOTS`,
+    /// and `CYLINDRICAL_SURFACE` entities.
+    pub curve_segments: usize,
+}
+
+impl Default for StepImportOptions {
+    fn default() -> Self {
+        Self {
+            max_entities: DEFAULT_MAX_STEP_ENTITIES,
+            curve_segments: DEFAULT_STEP_CURVE_SEGMENTS,
+        }
+    }
+}
+
 /// Structural & topological validation report produced by parsing an ISO-10303-21 STEP file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StepValidationReport {
@@ -85,6 +113,27 @@ pub struct StepValidationReport {
     pub bbox_min: [f64; 3],
     pub bbox_max: [f64; 3],
     pub errors: Vec<String>,
+}
+
+/// Bidirectional STEP round-trip conservation report (`mesh -> STEP -> mesh`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StepRoundTripReport {
+    pub schema: String,
+    pub valid: bool,
+    pub entity_count: usize,
+    pub original_volume: f64,
+    pub imported_volume: f64,
+    pub volume_rel_diff: f64,
+    pub original_area: f64,
+    pub imported_area: f64,
+    pub area_rel_diff: f64,
+    pub bbox_max_diff: f64,
+    pub hausdorff_distance: f64,
+    pub original_watertight: bool,
+    pub imported_watertight: bool,
+    pub original_euler: i64,
+    pub imported_euler: i64,
+    pub conserved: bool,
 }
 
 fn sanitize_step_string(s: &str, fallback: &str) -> String {
@@ -378,7 +427,9 @@ pub fn export_step(mesh: &TriangleMesh, options: &StepExportOptions) -> CadResul
     );
     let brep_rep = emit(
         &mut out,
-        format!("ADVANCED_BREP_SHAPE_REPRESENTATION('{prod_name}',(#{global_axis},#{solid_id}),#{geom_ctx})"),
+        format!(
+            "ADVANCED_BREP_SHAPE_REPRESENTATION('{prod_name}',(#{global_axis},#{solid_id}),#{geom_ctx})"
+        ),
     );
     let _sdr = emit(
         &mut out,
@@ -399,8 +450,96 @@ struct ParsedStepEntity {
     refs: Vec<usize>,
 }
 
-/// Strip ISO-10303-21 block comments `/* ... */` while preserving single-quoted strings.
-fn strip_step_comments(input: &str) -> String {
+/// Orthonormal 3D frame decoded from `AXIS2_PLACEMENT_3D`.
+#[derive(Debug, Clone, Copy)]
+struct Axis2Placement3D {
+    origin: Vec3,
+    axis: Vec3,    // local Z
+    ref_dir: Vec3, // local X
+    y_dir: Vec3,   // local Y = axis x ref_dir
+}
+
+impl Axis2Placement3D {
+    fn from_vectors(origin: Vec3, axis_opt: Option<Vec3>, ref_opt: Option<Vec3>) -> Self {
+        let axis = axis_opt
+            .and_then(|v| v.normalized())
+            .unwrap_or(Vec3(0.0, 0.0, 1.0));
+        let candidate = ref_opt.unwrap_or_else(|| {
+            if axis.0.abs() < 0.9 {
+                Vec3(1.0, 0.0, 0.0)
+            } else {
+                Vec3(0.0, 1.0, 0.0)
+            }
+        });
+        let ortho = candidate.sub(axis.scale(candidate.dot(axis)));
+        let ref_dir = ortho.normalized().unwrap_or_else(|| {
+            let alt = if axis.0.abs() < 0.9 {
+                Vec3(1.0, 0.0, 0.0)
+            } else {
+                Vec3(0.0, 1.0, 0.0)
+            };
+            alt.sub(axis.scale(alt.dot(axis)))
+                .normalized()
+                .unwrap_or(Vec3(1.0, 0.0, 0.0))
+        });
+        let y_dir = axis
+            .cross(ref_dir)
+            .normalized()
+            .unwrap_or(Vec3(0.0, 1.0, 0.0));
+        Self {
+            origin,
+            axis,
+            ref_dir,
+            y_dir,
+        }
+    }
+}
+
+/// Decoded STEP curve geometry referenced by `EDGE_CURVE`.
+#[derive(Debug, Clone)]
+enum StepCurve {
+    Line {
+        #[allow(dead_code)]
+        point: Vec3,
+        #[allow(dead_code)]
+        dir: Vec3,
+    },
+    Circle {
+        placement: Axis2Placement3D,
+        radius: f64,
+    },
+    BSpline(NurbsCurve),
+}
+
+/// Decoded STEP surface geometry referenced by `ADVANCED_FACE`.
+#[derive(Debug, Clone, Copy)]
+enum StepSurface {
+    Plane(Axis2Placement3D),
+    Cylindrical {
+        placement: Axis2Placement3D,
+        radius: f64,
+    },
+}
+
+/// Decoded `EDGE_CURVE` record.
+#[derive(Debug, Clone, Copy)]
+struct StepEdgeCurve {
+    start_vp: usize,
+    end_vp: usize,
+    curve_id: Option<usize>,
+    same_sense: bool,
+}
+
+/// Strip ISO-10303-21 block comments `/* ... */` while preserving single-quoted strings
+/// and rejecting unterminated strings or comments.
+fn strip_step_comments(input: &str) -> CadResult<String> {
+    if input.len() > MAX_STEP_INPUT_BYTES {
+        return Err(CadError::StepError(format!(
+            "STEP input size {} exceeds maximum {} bytes",
+            input.len(),
+            MAX_STEP_INPUT_BYTES
+        )));
+    }
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
@@ -428,19 +567,31 @@ fn strip_step_comments(input: &str) -> String {
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
             i += 2;
+            let mut closed = false;
             while i + 1 < bytes.len() {
                 if bytes.get(i) == Some(&b'*') && bytes.get(i + 1) == Some(&b'/') {
                     i += 2;
+                    closed = true;
                     break;
                 }
                 i += 1;
+            }
+            if !closed {
+                return Err(CadError::StepError(
+                    "unterminated block comment `/*` in STEP file".to_string(),
+                ));
             }
             continue;
         }
         out.push(b as char);
         i += 1;
     }
-    out
+    if in_string {
+        return Err(CadError::StepError(
+            "unterminated single-quoted string literal in STEP file".to_string(),
+        ));
+    }
+    Ok(out)
 }
 
 /// Split STEP section text into `;`-terminated statements outside single-quoted strings.
@@ -480,6 +631,37 @@ fn split_step_statements(section: &str) -> Vec<String> {
         stmts.push(trimmed.to_string());
     }
     stmts
+}
+
+/// Verify balanced parentheses in an entity argument list outside single-quoted strings.
+fn has_balanced_parens(s: &str) -> bool {
+    let mut depth: i64 = 0;
+    let mut in_string = false;
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_string {
+            if ch == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    let _ = chars.next();
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    !in_string && depth == 0
 }
 
 /// Extract all `#<digits>` entity references outside single-quoted string literals.
@@ -609,19 +791,94 @@ fn parse_ref_token(tok: &str) -> Option<usize> {
     tok.trim().strip_prefix('#')?.trim().parse::<usize>().ok()
 }
 
-fn parse_cartesian_point_args(args: &str) -> Option<Vec3> {
+fn parse_f64_list(tok: &str) -> Option<Vec<f64>> {
+    let inner = tok.trim().strip_prefix('(')?.strip_suffix(')')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in inner.split(',') {
+        let v = part.trim().parse::<f64>().ok()?;
+        if !v.is_finite() {
+            return None;
+        }
+        out.push(v);
+    }
+    Some(out)
+}
+
+fn parse_usize_list(tok: &str) -> Option<Vec<usize>> {
+    let inner = tok.trim().strip_prefix('(')?.strip_suffix(')')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in inner.split(',') {
+        let v = part.trim().parse::<usize>().ok()?;
+        out.push(v);
+    }
+    Some(out)
+}
+
+fn parse_vec3_arg(args: &str) -> Option<Vec3> {
     let top = split_top_level_args(args);
     let coords_arg = top.get(1)?;
-    let inner = coords_arg.trim().strip_prefix('(')?.strip_suffix(')')?;
-    let mut parts = inner.split(',').map(|s| s.trim().parse::<f64>().ok());
-    let x = parts.next()??;
-    let y = parts.next()??;
-    let z = parts.next()??;
+    let vals = parse_f64_list(coords_arg)?;
+    let (&x, &y, &z) = (vals.first()?, vals.get(1)?, vals.get(2)?);
     if x.is_finite() && y.is_finite() && z.is_finite() {
         Some(Vec3(x, y, z))
     } else {
         None
     }
+}
+
+/// Iterative 3-color DFS cycle detector over the `#id` entity reference graph.
+/// Uses zero recursion so arbitrarily deep entity chains can never overflow the stack.
+fn detect_entity_ref_cycle(entities: &BTreeMap<usize, ParsedStepEntity>) -> Option<Vec<usize>> {
+    // 0 = unvisited, 1 = visiting (on stack), 2 = finished
+    let mut color: BTreeMap<usize, u8> = BTreeMap::new();
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
+
+    for &start_id in entities.keys() {
+        if color.get(&start_id).copied().unwrap_or(0) != 0 {
+            continue;
+        }
+        color.insert(start_id, 1);
+        stack.push((start_id, 0));
+        path.push(start_id);
+
+        while let Some((node_id, edge_idx)) = stack.last_mut() {
+            let cur_id = *node_id;
+            let idx = *edge_idx;
+            let next_ref = entities.get(&cur_id).and_then(|e| e.refs.get(idx).copied());
+
+            if let Some(target) = next_ref {
+                *edge_idx += 1;
+                if !entities.contains_key(&target) {
+                    continue;
+                }
+                let c = color.get(&target).copied().unwrap_or(0);
+                if c == 1 {
+                    // Found cycle: extract cycle slice from `path`
+                    let pos = path.iter().position(|&id| id == target).unwrap_or(0);
+                    let mut cycle = path.get(pos..).unwrap_or(&[]).to_vec();
+                    cycle.push(target);
+                    return Some(cycle);
+                } else if c == 0 {
+                    color.insert(target, 1);
+                    stack.push((target, 0));
+                    path.push(target);
+                }
+            } else {
+                color.insert(cur_id, 2);
+                stack.pop();
+                path.pop();
+            }
+        }
+    }
+
+    None
 }
 
 struct ParsedStepDocument {
@@ -632,8 +889,8 @@ struct ParsedStepDocument {
     errors: Vec<String>,
 }
 
-fn parse_step_document(text: &str) -> CadResult<ParsedStepDocument> {
-    let cleaned = strip_step_comments(text);
+fn parse_step_document(text: &str, options: StepImportOptions) -> CadResult<ParsedStepDocument> {
+    let cleaned = strip_step_comments(text)?;
     let stmts = split_step_statements(&cleaned);
 
     let mut errors: Vec<String> = Vec::new();
@@ -690,6 +947,12 @@ fn parse_step_document(text: &str) -> CadResult<ParsedStepDocument> {
                 }
             }
             Section::Data => {
+                if entities.len() >= options.max_entities {
+                    return Err(CadError::StepError(format!(
+                        "STEP entity count exceeds limit of {}",
+                        options.max_entities
+                    )));
+                }
                 let Some(rest) = s.strip_prefix('#') else {
                     errors.push(format!("malformed DATA statement without `#id`: `{s}`"));
                     continue;
@@ -704,10 +967,20 @@ fn parse_step_document(text: &str) -> CadResult<ParsedStepDocument> {
                 };
                 let rhs = rhs.trim();
                 let (entity_type, args) = if rhs.starts_with('(') {
+                    if !has_balanced_parens(rhs) {
+                        errors.push(format!("unbalanced parentheses in complex entity `#{id}`"));
+                        continue;
+                    }
                     ("COMPLEX_ENTITY".to_string(), rhs.to_string())
                 } else if let Some(paren) = rhs.find('(') {
                     let et = rhs.get(..paren).unwrap_or("").trim().to_ascii_uppercase();
                     let ar = rhs.get(paren..).unwrap_or("").trim().to_string();
+                    if et.is_empty() || !has_balanced_parens(&ar) {
+                        errors.push(format!(
+                            "malformed entity header or unbalanced parens for `#{id}`"
+                        ));
+                        continue;
+                    }
                     (et, ar)
                 } else {
                     errors.push(format!("malformed entity body for `#{id}`: `{rhs}`"));
@@ -749,6 +1022,18 @@ fn parse_step_document(text: &str) -> CadResult<ParsedStepDocument> {
         errors.push("missing DATA section".to_string());
     }
 
+    // Strict cycle guard on the `#id` entity reference graph (iterative DFS, zero recursion).
+    if let Some(cycle) = detect_entity_ref_cycle(&entities) {
+        let chain = cycle
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        return Err(CadError::StepError(format!(
+            "cyclic entity reference detected: {chain}"
+        )));
+    }
+
     Ok(ParsedStepDocument {
         schema,
         product_name,
@@ -758,16 +1043,31 @@ fn parse_step_document(text: &str) -> CadResult<ParsedStepDocument> {
     })
 }
 
-/// Structurally parse and validate an ISO-10303-21 STEP file, verifying all `#id` references,
-/// `CLOSED_SHELL` / `MANIFOLD_SOLID_BREP` topology chain, and bounding box.
+/// Structurally parse and validate an ISO-10303-21 STEP file using default limits.
 pub fn parse_and_validate_step(text: &str) -> CadResult<StepValidationReport> {
-    let (_, report) = import_step_internal(text, false)?;
+    parse_and_validate_step_with_options(text, StepImportOptions::default())
+}
+
+/// Structurally parse and validate an ISO-10303-21 STEP file with explicit options/limits.
+pub fn parse_and_validate_step_with_options(
+    text: &str,
+    options: StepImportOptions,
+) -> CadResult<StepValidationReport> {
+    let (_, report) = import_step_internal(text, false, options)?;
     Ok(report)
 }
 
 /// Parse, validate, and reconstruct a `TriangleMesh` from an ISO-10303-21 STEP B-Rep file.
 pub fn import_step_mesh(text: &str) -> CadResult<(TriangleMesh, StepValidationReport)> {
-    let (mesh_opt, report) = import_step_internal(text, true)?;
+    import_step_mesh_with_options(text, StepImportOptions::default())
+}
+
+/// Parse, validate, and reconstruct a `TriangleMesh` from a STEP B-Rep file with explicit options.
+pub fn import_step_mesh_with_options(
+    text: &str,
+    options: StepImportOptions,
+) -> CadResult<(TriangleMesh, StepValidationReport)> {
+    let (mesh_opt, report) = import_step_internal(text, true, options)?;
     let mesh = mesh_opt.ok_or_else(|| {
         CadError::StepError(format!(
             "failed to reconstruct solid mesh from STEP: {:?}",
@@ -777,9 +1077,475 @@ pub fn import_step_mesh(text: &str) -> CadResult<(TriangleMesh, StepValidationRe
     Ok((mesh, report))
 }
 
+/// Perform an end-to-end bidirectional STEP round-trip conservation check:
+/// `mesh -> export_step -> import_step_mesh -> compare volume, area, bbox, watertightness, Hausdorff`.
+pub fn verify_step_roundtrip(
+    mesh: &TriangleMesh,
+    export_opts: &StepExportOptions,
+    tol: f64,
+) -> CadResult<StepRoundTripReport> {
+    let m_orig = analyze_mesh(mesh);
+    let step_text = export_step(mesh, export_opts)?;
+    let (imported, val_report) = import_step_mesh(&step_text)?;
+    let diff = diff_meshes(mesh, &imported, tol);
+    let m_imp = diff.metrics_b;
+    let area_denom = m_orig.surface_area.max(m_imp.surface_area).max(1e-12);
+    let area_rel_diff = diff.area_diff / area_denom;
+
+    let conserved = val_report.valid
+        && val_report.dangling_refs.is_empty()
+        && val_report.duplicate_ids.is_empty()
+        && diff.within_tolerance
+        && diff.volume_rel_diff <= 1e-4
+        && area_rel_diff <= 1e-4
+        && m_imp.watertight == m_orig.watertight
+        && m_imp.euler_characteristic == m_orig.euler_characteristic;
+
+    Ok(StepRoundTripReport {
+        schema: val_report.schema,
+        valid: val_report.valid,
+        entity_count: val_report.total_entities,
+        original_volume: m_orig.volume,
+        imported_volume: m_imp.volume,
+        volume_rel_diff: diff.volume_rel_diff,
+        original_area: m_orig.surface_area,
+        imported_area: m_imp.surface_area,
+        area_rel_diff,
+        bbox_max_diff: diff.bbox_max_diff,
+        hausdorff_distance: diff.hausdorff_distance,
+        original_watertight: m_orig.watertight,
+        imported_watertight: m_imp.watertight,
+        original_euler: m_orig.euler_characteristic,
+        imported_euler: m_imp.euler_characteristic,
+        conserved,
+    })
+}
+
+/// Parse `B_SPLINE_CURVE_WITH_KNOTS` arguments into a validated `NurbsCurve`.
+fn parse_bspline_curve(args: &str, cp_coords: &BTreeMap<usize, Vec3>) -> Option<NurbsCurve> {
+    // B_SPLINE_CURVE_WITH_KNOTS('name', degree, (#cp1,...), .UNSPECIFIED., .F., .F., (m1,...), (k1,...), .UNSPECIFIED.)
+    let top = split_top_level_args(args);
+    let degree = top.get(1)?.trim().parse::<usize>().ok()?;
+    let cp_refs = extract_entity_refs(top.get(2)?);
+    if cp_refs.len() < 2 {
+        return None;
+    }
+    let mut control_points = Vec::with_capacity(cp_refs.len());
+    for id in cp_refs {
+        control_points.push(*cp_coords.get(&id)?);
+    }
+    let mults = parse_usize_list(top.get(6)?)?;
+    let unique_knots = parse_f64_list(top.get(7)?)?;
+    if mults.len() != unique_knots.len() {
+        return None;
+    }
+    let mut knots = Vec::new();
+    for (&m, &k) in mults.iter().zip(unique_knots.iter()) {
+        for _ in 0..m {
+            knots.push(k);
+        }
+    }
+    let weights = vec![1.0; control_points.len()];
+    NurbsCurve::new(control_points, weights, degree, knots, false).ok()
+}
+
+/// Sample a single directed STEP edge into a sequence of 3D points `[start, ..., end]`.
+fn sample_step_edge(
+    ec: StepEdgeCurve,
+    oe_sense: bool,
+    vp_coords: &BTreeMap<usize, Vec3>,
+    curves: &BTreeMap<usize, StepCurve>,
+    curve_segments: usize,
+) -> Option<Vec<Vec3>> {
+    let p_start_ec = *vp_coords.get(&ec.start_vp)?;
+    let p_end_ec = *vp_coords.get(&ec.end_vp)?;
+    let (p_start, p_end) = if oe_sense {
+        (p_start_ec, p_end_ec)
+    } else {
+        (p_end_ec, p_start_ec)
+    };
+    let effective_sense = ec.same_sense == oe_sense;
+    let seg = curve_segments.max(8);
+
+    match ec.curve_id.and_then(|cid| curves.get(&cid)) {
+        Some(StepCurve::Circle { placement, radius }) => {
+            let rel_s = p_start.sub(placement.origin);
+            let rel_e = p_end.sub(placement.origin);
+            let a_start = rel_s
+                .dot(placement.y_dir)
+                .atan2(rel_s.dot(placement.ref_dir));
+            let a_end = rel_e
+                .dot(placement.y_dir)
+                .atan2(rel_e.dot(placement.ref_dir));
+
+            let sweep = if ec.start_vp == ec.end_vp || p_start.dist(p_end) <= 1e-7 * radius.max(1.0)
+            {
+                if effective_sense {
+                    2.0 * PI
+                } else {
+                    -2.0 * PI
+                }
+            } else if effective_sense {
+                let mut d = (a_end - a_start).rem_euclid(2.0 * PI);
+                if d <= 1e-9 {
+                    d = 2.0 * PI;
+                }
+                d
+            } else {
+                let mut d = (a_start - a_end).rem_euclid(2.0 * PI);
+                if d <= 1e-9 {
+                    d = 2.0 * PI;
+                }
+                -d
+            };
+
+            let steps = (((sweep.abs() / (2.0 * PI)) * (seg as f64)).round() as usize).max(4);
+            let mut pts = Vec::with_capacity(steps + 1);
+            pts.push(p_start);
+            for i in 1..steps {
+                let ang = a_start + sweep * (i as f64) / (steps as f64);
+                let p = placement
+                    .origin
+                    .add(placement.ref_dir.scale(radius * ang.cos()))
+                    .add(placement.y_dir.scale(radius * ang.sin()));
+                pts.push(p);
+            }
+            pts.push(p_end);
+            Some(pts)
+        }
+        Some(StepCurve::BSpline(nurbs)) => {
+            let mut sampled = nurbs.sample(seg).ok()?;
+            if sampled.len() < 2 {
+                return Some(vec![p_start, p_end]);
+            }
+            // Match curve sampling direction to (p_start -> p_end)
+            let d_fwd = sampled
+                .first()
+                .map(|p| p.dist_sq(p_start))
+                .unwrap_or(f64::INFINITY)
+                + sampled
+                    .last()
+                    .map(|p| p.dist_sq(p_end))
+                    .unwrap_or(f64::INFINITY);
+            let d_rev = sampled
+                .first()
+                .map(|p| p.dist_sq(p_end))
+                .unwrap_or(f64::INFINITY)
+                + sampled
+                    .last()
+                    .map(|p| p.dist_sq(p_start))
+                    .unwrap_or(f64::INFINITY);
+            if d_rev < d_fwd {
+                sampled.reverse();
+            }
+            if let Some(first) = sampled.first_mut() {
+                *first = p_start;
+            }
+            if let Some(last) = sampled.last_mut() {
+                *last = p_end;
+            }
+            Some(sampled)
+        }
+        _ => Some(vec![p_start, p_end]),
+    }
+}
+
+/// Merge a 2D inner hole loop (CW) into a 2D outer polygon (CCW) via a valid bridge edge.
+fn merge_hole_into_outer_2d(outer: &[Vec2], hole: &[Vec2]) -> Vec<Vec2> {
+    if hole.len() < 3 || outer.len() < 3 {
+        return outer.to_vec();
+    }
+    // Ensure outer is CCW and hole is CW
+    let outer_ccw: Vec<Vec2> = if polygon_signed_area_2d(outer) >= 0.0 {
+        outer.to_vec()
+    } else {
+        outer.iter().copied().rev().collect()
+    };
+    let hole_cw: Vec<Vec2> = if polygon_signed_area_2d(hole) <= 0.0 {
+        hole.to_vec()
+    } else {
+        hole.iter().copied().rev().collect()
+    };
+
+    // Find rightmost vertex in hole, then closest outer vertex to the right (or overall closest)
+    let mut h_idx = 0usize;
+    let mut max_x = f64::NEG_INFINITY;
+    for (i, p) in hole_cw.iter().enumerate() {
+        if p.0 > max_x {
+            max_x = p.0;
+            h_idx = i;
+        }
+    }
+    let h_pt = hole_cw.get(h_idx).copied().unwrap_or(Vec2::ZERO);
+
+    let mut o_idx = 0usize;
+    let mut best_dist = f64::INFINITY;
+    for (i, p) in outer_ccw.iter().enumerate() {
+        let d = p.sub(h_pt).norm_sq();
+        if p.0 >= h_pt.0 - 1e-9 && d < best_dist {
+            best_dist = d;
+            o_idx = i;
+        }
+    }
+    if !best_dist.is_finite() {
+        for (i, p) in outer_ccw.iter().enumerate() {
+            let d = p.sub(h_pt).norm_sq();
+            if d < best_dist {
+                best_dist = d;
+                o_idx = i;
+            }
+        }
+    }
+
+    let mut merged = Vec::with_capacity(outer_ccw.len() + hole_cw.len() + 2);
+    for p in outer_ccw.iter().take(o_idx + 1) {
+        merged.push(*p);
+    }
+    for k in 0..hole_cw.len() {
+        if let Some(&hp) = hole_cw.get((h_idx + k) % hole_cw.len()) {
+            merged.push(hp);
+        }
+    }
+    merged.push(h_pt);
+    for p in outer_ccw.iter().skip(o_idx) {
+        merged.push(*p);
+    }
+    merged
+}
+
+/// Triangulate a planar STEP face (outer loop + optional inner `FACE_BOUND` holes) into `mesh_vertices`/`mesh_triangles`.
+fn triangulate_planar_step_face(
+    outer_pts: &[Vec3],
+    hole_loops: &[Vec<Vec3>],
+    plane_opt: Option<Axis2Placement3D>,
+    face_same_sense: bool,
+    bound_sense: bool,
+    mesh_vertices: &mut Vec<Vec3>,
+    mesh_triangles: &mut Vec<[usize; 3]>,
+) {
+    if outer_pts.len() < 3 {
+        return;
+    }
+
+    // Fast exact path for faceted triangular faces with no inner holes
+    if outer_pts.len() == 3 && hole_loops.is_empty() {
+        let base = mesh_vertices.len();
+        mesh_vertices.extend_from_slice(outer_pts);
+        let flip = face_same_sense != bound_sense;
+        if flip {
+            mesh_triangles.push([base, base + 2, base + 1]);
+        } else {
+            mesh_triangles.push([base, base + 1, base + 2]);
+        }
+        return;
+    }
+
+    // Compute plane frame (from explicit PLANE or Newell normal)
+    let frame = plane_opt.unwrap_or_else(|| {
+        let mut n = Vec3::ZERO;
+        let m = outer_pts.len();
+        for i in 0..m {
+            if let (Some(&a), Some(&b)) = (outer_pts.get(i), outer_pts.get((i + 1) % m)) {
+                n.0 += (a.1 - b.1) * (a.2 + b.2);
+                n.1 += (a.2 - b.2) * (a.0 + b.0);
+                n.2 += (a.0 - b.0) * (a.1 + b.1);
+            }
+        }
+        let origin = outer_pts.first().copied().unwrap_or(Vec3::ZERO);
+        Axis2Placement3D::from_vectors(origin, n.normalized(), None)
+    });
+
+    let desired_normal = if face_same_sense {
+        frame.axis
+    } else {
+        frame.axis.scale(-1.0)
+    };
+
+    let to_2d = |p: Vec3| -> Vec2 {
+        let d = p.sub(frame.origin);
+        Vec2(d.dot(frame.ref_dir), d.dot(frame.y_dir))
+    };
+    let from_2d = |q: Vec2| -> Vec3 {
+        frame
+            .origin
+            .add(frame.ref_dir.scale(q.0))
+            .add(frame.y_dir.scale(q.1))
+    };
+
+    let mut poly2d: Vec<Vec2> = outer_pts.iter().copied().map(to_2d).collect();
+    for hole in hole_loops {
+        let hole2d: Vec<Vec2> = hole.iter().copied().map(to_2d).collect();
+        poly2d = merge_hole_into_outer_2d(&poly2d, &hole2d);
+    }
+
+    let Ok(tris2d) = triangulate_polygon_2d(&poly2d) else {
+        // Fallback fan if polygon had minor numerical collinearity
+        let base = mesh_vertices.len();
+        mesh_vertices.extend_from_slice(outer_pts);
+        for i in 1..(outer_pts.len() - 1) {
+            let (Some(&a), Some(&b), Some(&c)) =
+                (outer_pts.first(), outer_pts.get(i), outer_pts.get(i + 1))
+            else {
+                continue;
+            };
+            let tri_n = b.sub(a).cross(c.sub(a));
+            if tri_n.dot(desired_normal) >= 0.0 {
+                mesh_triangles.push([base, base + i, base + i + 1]);
+            } else {
+                mesh_triangles.push([base, base + i + 1, base + i]);
+            }
+        }
+        return;
+    };
+
+    let base = mesh_vertices.len();
+    for &q in &poly2d {
+        mesh_vertices.push(from_2d(q));
+    }
+
+    for [i0, i1, i2] in tris2d {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            mesh_vertices.get(base + i0),
+            mesh_vertices.get(base + i1),
+            mesh_vertices.get(base + i2),
+        ) else {
+            continue;
+        };
+        let tri_n = b.sub(a).cross(c.sub(a));
+        if tri_n.dot(desired_normal) >= 0.0 {
+            mesh_triangles.push([base + i0, base + i1, base + i2]);
+        } else {
+            mesh_triangles.push([base + i0, base + i2, base + i1]);
+        }
+    }
+}
+
+/// Triangulate a `CYLINDRICAL_SURFACE` `ADVANCED_FACE` matching circular cap discretizations.
+fn triangulate_cylindrical_step_face(
+    bound_loops: &[Vec<Vec3>],
+    placement: Axis2Placement3D,
+    radius: f64,
+    face_same_sense: bool,
+    curve_segments: usize,
+    mesh_vertices: &mut Vec<Vec3>,
+    mesh_triangles: &mut Vec<[usize; 3]>,
+) {
+    let mut z_min = f64::INFINITY;
+    let mut z_max = f64::NEG_INFINITY;
+    let mut angles: Vec<f64> = Vec::new();
+    let mut distinct_rings = 0usize;
+
+    for lp in bound_loops {
+        if lp.is_empty() {
+            continue;
+        }
+        let mut lp_z_min = f64::INFINITY;
+        let mut lp_z_max = f64::NEG_INFINITY;
+        for &p in lp {
+            let rel = p.sub(placement.origin);
+            let z = rel.dot(placement.axis);
+            z_min = z_min.min(z);
+            z_max = z_max.max(z);
+            lp_z_min = lp_z_min.min(z);
+            lp_z_max = lp_z_max.max(z);
+            let ang = rel.dot(placement.y_dir).atan2(rel.dot(placement.ref_dir));
+            angles.push(ang);
+        }
+        if (lp_z_max - lp_z_min).abs() < 1e-4 {
+            distinct_rings += 1;
+        }
+    }
+
+    if !z_min.is_finite() || !z_max.is_finite() || (z_max - z_min) <= 1e-9 {
+        return;
+    }
+
+    let seg = curve_segments.max(8);
+    // Find starting anchor angle so seam vertices align exactly with circular cap vertices
+    let start_angle = angles.first().copied().unwrap_or(0.0);
+    let is_full = distinct_rings >= 2 || bound_loops.iter().any(|lp| lp.len() >= seg);
+
+    if is_full {
+        let base = mesh_vertices.len();
+        for i in 0..seg {
+            let ang = start_angle + 2.0 * PI * (i as f64) / (seg as f64);
+            let radial = placement
+                .ref_dir
+                .scale(radius * ang.cos())
+                .add(placement.y_dir.scale(radius * ang.sin()));
+            let p_bot = placement
+                .origin
+                .add(placement.axis.scale(z_min))
+                .add(radial);
+            let p_top = placement
+                .origin
+                .add(placement.axis.scale(z_max))
+                .add(radial);
+            mesh_vertices.push(p_bot);
+            mesh_vertices.push(p_top);
+        }
+        for i in 0..seg {
+            let next = (i + 1) % seg;
+            let b0 = base + 2 * i;
+            let t0 = b0 + 1;
+            let b1 = base + 2 * next;
+            let t1 = b1 + 1;
+            if face_same_sense {
+                mesh_triangles.push([b0, b1, t1]);
+                mesh_triangles.push([b0, t1, t0]);
+            } else {
+                mesh_triangles.push([b0, t1, b1]);
+                mesh_triangles.push([b0, t0, t1]);
+            }
+        }
+    } else if angles.len() >= 2 {
+        // Partial cylindrical sector
+        let mut sorted: Vec<f64> = angles.iter().map(|a| a.rem_euclid(2.0 * PI)).collect();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let a0 = sorted.first().copied().unwrap_or(0.0);
+        let a1 = sorted.last().copied().unwrap_or(PI);
+        let sweep = (a1 - a0).max(1e-4);
+        let steps = (((sweep / (2.0 * PI)) * (seg as f64)).round() as usize).max(4);
+        let base = mesh_vertices.len();
+        for i in 0..=steps {
+            let ang = a0 + sweep * (i as f64) / (steps as f64);
+            let radial = placement
+                .ref_dir
+                .scale(radius * ang.cos())
+                .add(placement.y_dir.scale(radius * ang.sin()));
+            mesh_vertices.push(
+                placement
+                    .origin
+                    .add(placement.axis.scale(z_min))
+                    .add(radial),
+            );
+            mesh_vertices.push(
+                placement
+                    .origin
+                    .add(placement.axis.scale(z_max))
+                    .add(radial),
+            );
+        }
+        for i in 0..steps {
+            let b0 = base + 2 * i;
+            let t0 = b0 + 1;
+            let b1 = base + 2 * (i + 1);
+            let t1 = b1 + 1;
+            if face_same_sense {
+                mesh_triangles.push([b0, b1, t1]);
+                mesh_triangles.push([b0, t1, t0]);
+            } else {
+                mesh_triangles.push([b0, t1, b1]);
+                mesh_triangles.push([b0, t0, t1]);
+            }
+        }
+    }
+}
+
 fn import_step_internal(
     text: &str,
     reconstruct_mesh: bool,
+    options: StepImportOptions,
 ) -> CadResult<(Option<TriangleMesh>, StepValidationReport)> {
     let ParsedStepDocument {
         schema,
@@ -787,7 +1553,7 @@ fn import_step_internal(
         entities,
         duplicate_ids,
         mut errors,
-    } = parse_step_document(text)?;
+    } = parse_step_document(text, options)?;
 
     let mut entity_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut dangling_refs: Vec<(usize, usize)> = Vec::new();
@@ -811,11 +1577,12 @@ fn import_step_internal(
         ));
     }
 
-    // Parse all CARTESIAN_POINT coordinates & map VERTEX_POINT -> Vec3
+    // 1. Parse CARTESIAN_POINT & DIRECTION
     let mut cp_coords: BTreeMap<usize, Vec3> = BTreeMap::new();
+    let mut directions: BTreeMap<usize, Vec3> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "CARTESIAN_POINT" {
-            if let Some(p) = parse_cartesian_point_args(&ent.args) {
+            if let Some(p) = parse_vec3_arg(&ent.args) {
                 cp_coords.insert(ent.id, p);
             } else {
                 errors.push(format!(
@@ -823,9 +1590,154 @@ fn import_step_internal(
                     ent.id
                 ));
             }
+        } else if ent.entity_type == "DIRECTION" {
+            if let Some(d) = parse_vec3_arg(&ent.args) {
+                directions.insert(ent.id, d.normalized().unwrap_or(Vec3(0.0, 0.0, 1.0)));
+            } else {
+                errors.push(format!(
+                    "failed to parse DIRECTION components in #{}",
+                    ent.id
+                ));
+            }
         }
     }
 
+    // 2. Parse AXIS2_PLACEMENT_3D & VECTOR
+    let mut placements: BTreeMap<usize, Axis2Placement3D> = BTreeMap::new();
+    let mut vectors: BTreeMap<usize, Vec3> = BTreeMap::new();
+    for ent in entities.values() {
+        if ent.entity_type == "AXIS2_PLACEMENT_3D" {
+            let args = split_top_level_args(&ent.args);
+            let origin = args
+                .get(1)
+                .and_then(|t| parse_ref_token(t))
+                .and_then(|id| cp_coords.get(&id).copied());
+            let axis = args
+                .get(2)
+                .and_then(|t| parse_ref_token(t))
+                .and_then(|id| directions.get(&id).copied());
+            let ref_dir = args
+                .get(3)
+                .and_then(|t| parse_ref_token(t))
+                .and_then(|id| directions.get(&id).copied());
+            if let Some(orig) = origin {
+                placements.insert(ent.id, Axis2Placement3D::from_vectors(orig, axis, ref_dir));
+            } else {
+                errors.push(format!(
+                    "AXIS2_PLACEMENT_3D #{} missing valid CARTESIAN_POINT origin",
+                    ent.id
+                ));
+            }
+        } else if ent.entity_type == "VECTOR" {
+            let args = split_top_level_args(&ent.args);
+            let dir = args
+                .get(1)
+                .and_then(|t| parse_ref_token(t))
+                .and_then(|id| directions.get(&id).copied())
+                .unwrap_or(Vec3(1.0, 0.0, 0.0));
+            let mag = args
+                .get(2)
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(1.0);
+            vectors.insert(ent.id, dir.scale(mag));
+        }
+    }
+
+    // 3. Parse Curves: LINE, CIRCLE, B_SPLINE_CURVE_WITH_KNOTS
+    let mut curves: BTreeMap<usize, StepCurve> = BTreeMap::new();
+    for ent in entities.values() {
+        match ent.entity_type.as_str() {
+            "LINE" => {
+                let args = split_top_level_args(&ent.args);
+                let pt = args
+                    .get(1)
+                    .and_then(|t| parse_ref_token(t))
+                    .and_then(|id| cp_coords.get(&id).copied());
+                let vec = args
+                    .get(2)
+                    .and_then(|t| parse_ref_token(t))
+                    .and_then(|id| vectors.get(&id).copied());
+                if let (Some(point), Some(dir)) = (pt, vec) {
+                    curves.insert(ent.id, StepCurve::Line { point, dir });
+                }
+            }
+            "CIRCLE" => {
+                let args = split_top_level_args(&ent.args);
+                let pl = args
+                    .get(1)
+                    .and_then(|t| parse_ref_token(t))
+                    .and_then(|id| placements.get(&id).copied());
+                let rad = args
+                    .get(2)
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|r| r.is_finite() && *r > 0.0);
+                if let (Some(placement), Some(radius)) = (pl, rad) {
+                    curves.insert(ent.id, StepCurve::Circle { placement, radius });
+                } else {
+                    errors.push(format!(
+                        "CIRCLE #{} has invalid placement or radius",
+                        ent.id
+                    ));
+                }
+            }
+            "B_SPLINE_CURVE_WITH_KNOTS" => {
+                if let Some(nurbs) = parse_bspline_curve(&ent.args, &cp_coords) {
+                    curves.insert(ent.id, StepCurve::BSpline(nurbs));
+                } else {
+                    errors.push(format!(
+                        "B_SPLINE_CURVE_WITH_KNOTS #{} failed validation",
+                        ent.id
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 4. Parse Surfaces: PLANE, CYLINDRICAL_SURFACE
+    let mut surfaces: BTreeMap<usize, StepSurface> = BTreeMap::new();
+    for ent in entities.values() {
+        match ent.entity_type.as_str() {
+            "PLANE" => {
+                let args = split_top_level_args(&ent.args);
+                if let Some(pl) = args
+                    .get(1)
+                    .and_then(|t| parse_ref_token(t))
+                    .and_then(|id| placements.get(&id).copied())
+                {
+                    surfaces.insert(ent.id, StepSurface::Plane(pl));
+                } else {
+                    errors.push(format!(
+                        "PLANE #{} missing valid AXIS2_PLACEMENT_3D",
+                        ent.id
+                    ));
+                }
+            }
+            "CYLINDRICAL_SURFACE" => {
+                let args = split_top_level_args(&ent.args);
+                let pl = args
+                    .get(1)
+                    .and_then(|t| parse_ref_token(t))
+                    .and_then(|id| placements.get(&id).copied());
+                let rad = args
+                    .get(2)
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|r| r.is_finite() && *r > 0.0);
+                if let (Some(placement), Some(radius)) = (pl, rad) {
+                    surfaces.insert(ent.id, StepSurface::Cylindrical { placement, radius });
+                } else {
+                    errors.push(format!(
+                        "CYLINDRICAL_SURFACE #{} has invalid placement or radius",
+                        ent.id
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 5. Parse VERTEX_POINT -> Vec3
     let mut vp_coords: BTreeMap<usize, Vec3> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "VERTEX_POINT" {
@@ -848,16 +1760,26 @@ fn import_step_internal(
         }
     }
 
-    // Parse EDGE_CURVE -> (start_vp, end_vp)
-    let mut edge_curves: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    // 6. Parse EDGE_CURVE
+    let mut edge_curves: BTreeMap<usize, StepEdgeCurve> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "EDGE_CURVE" {
             let args = split_top_level_args(&ent.args);
             let v1 = args.get(1).and_then(|t| parse_ref_token(t));
             let v2 = args.get(2).and_then(|t| parse_ref_token(t));
+            let curve_id = args.get(3).and_then(|t| parse_ref_token(t));
+            let same_sense = args.get(4).map(|s| s.trim() != ".F.").unwrap_or(true);
             match (v1, v2) {
                 (Some(a), Some(b)) if vp_coords.contains_key(&a) && vp_coords.contains_key(&b) => {
-                    edge_curves.insert(ent.id, (a, b));
+                    edge_curves.insert(
+                        ent.id,
+                        StepEdgeCurve {
+                            start_vp: a,
+                            end_vp: b,
+                            curve_id,
+                            same_sense,
+                        },
+                    );
                 }
                 _ => {
                     errors.push(format!(
@@ -869,7 +1791,7 @@ fn import_step_internal(
         }
     }
 
-    // Parse ORIENTED_EDGE -> (edge_curve_id, same_sense)
+    // 7. Parse ORIENTED_EDGE -> (edge_curve_id, same_sense)
     let mut oriented_edges: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "ORIENTED_EDGE" {
@@ -893,7 +1815,7 @@ fn import_step_internal(
         }
     }
 
-    // Parse EDGE_LOOP -> Vec<oriented_edge_id>
+    // 8. Parse EDGE_LOOP -> Vec<oriented_edge_id>
     let mut edge_loops: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "EDGE_LOOP" {
@@ -902,32 +1824,43 @@ fn import_step_internal(
                 .get(1)
                 .map(|s| extract_entity_refs(s))
                 .unwrap_or_default();
-            if oe_refs.len() < 3 {
+            let has_curved = oe_refs.iter().any(|oe_id| {
+                oriented_edges
+                    .get(oe_id)
+                    .and_then(|(ec_id, _)| edge_curves.get(ec_id))
+                    .and_then(|ec| ec.curve_id)
+                    .and_then(|cid| curves.get(&cid))
+                    .map(|c| matches!(c, StepCurve::Circle { .. } | StepCurve::BSpline(_)))
+                    .unwrap_or(false)
+            });
+            if oe_refs.is_empty() || (!has_curved && oe_refs.len() < 3) {
                 errors.push(format!(
-                    "EDGE_LOOP #{} has fewer than 3 oriented edges",
-                    ent.id
+                    "EDGE_LOOP #{} has insufficient oriented edges ({})",
+                    ent.id,
+                    oe_refs.len()
                 ));
             }
             edge_loops.insert(ent.id, oe_refs);
         }
     }
 
-    // Parse FACE_OUTER_BOUND / FACE_BOUND -> (loop_id, same_sense)
-    let mut face_bounds: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
+    // 9. Parse FACE_OUTER_BOUND / FACE_BOUND -> (loop_id, same_sense, is_outer)
+    let mut face_bounds: BTreeMap<usize, (usize, bool, bool)> = BTreeMap::new();
     for ent in entities.values() {
         if ent.entity_type == "FACE_OUTER_BOUND" || ent.entity_type == "FACE_BOUND" {
+            let is_outer = ent.entity_type == "FACE_OUTER_BOUND";
             let args = split_top_level_args(&ent.args);
             let loop_id = args.get(1).and_then(|t| parse_ref_token(t));
             let sense = args.get(2).map(|s| s.trim() != ".F.").unwrap_or(true);
             if let Some(lid) = loop_id {
-                face_bounds.insert(ent.id, (lid, sense));
+                face_bounds.insert(ent.id, (lid, sense, is_outer));
             } else {
                 errors.push(format!("{} #{} missing loop ref", ent.entity_type, ent.id));
             }
         }
     }
 
-    // Validate MANIFOLD_SOLID_BREP -> CLOSED_SHELL -> ADVANCED_FACE chain
+    // 10. Validate MANIFOLD_SOLID_BREP -> CLOSED_SHELL -> ADVANCED_FACE chain
     let closed_shells: Vec<&ParsedStepEntity> = entities
         .values()
         .filter(|e| e.entity_type == "CLOSED_SHELL")
@@ -959,32 +1892,9 @@ fn import_step_internal(
         }
     }
 
-    // Reconstruct vertex bounding box from VERTEX_POINT coordinates
-    let mut bbox_min = [f64::INFINITY; 3];
-    let mut bbox_max = [f64::NEG_INFINITY; 3];
-    for p in vp_coords.values() {
-        bbox_min[0] = bbox_min[0].min(p.0);
-        bbox_min[1] = bbox_min[1].min(p.1);
-        bbox_min[2] = bbox_min[2].min(p.2);
-        bbox_max[0] = bbox_max[0].max(p.0);
-        bbox_max[1] = bbox_max[1].max(p.1);
-        bbox_max[2] = bbox_max[2].max(p.2);
-    }
-    if vp_coords.is_empty() {
-        bbox_min = [0.0, 0.0, 0.0];
-        bbox_max = [0.0, 0.0, 0.0];
-    }
-
-    // Walk CLOSED_SHELL -> ADVANCED_FACE loops (both to validate loop continuity & rebuild mesh)
+    // Reconstruct mesh faces from CLOSED_SHELL -> ADVANCED_FACE
     let mut mesh_vertices: Vec<Vec3> = Vec::new();
-    let mut vp_to_mesh_idx: BTreeMap<usize, usize> = BTreeMap::new();
     let mut mesh_triangles: Vec<[usize; 3]> = Vec::new();
-
-    for (&vp_id, &pos) in &vp_coords {
-        let idx = mesh_vertices.len();
-        mesh_vertices.push(pos);
-        vp_to_mesh_idx.insert(vp_id, idx);
-    }
 
     for shell in &closed_shells {
         let args = split_top_level_args(&shell.args);
@@ -996,6 +1906,7 @@ fn import_step_internal(
             errors.push(format!("CLOSED_SHELL #{} contains zero faces", shell.id));
             continue;
         }
+
         for af_id in face_refs {
             let Some(af_ent) = entities.get(&af_id) else {
                 continue;
@@ -1012,83 +1923,142 @@ fn import_step_internal(
                 .get(1)
                 .map(|s| extract_entity_refs(s))
                 .unwrap_or_default();
+            let surf_ref = af_args.get(2).and_then(|t| parse_ref_token(t));
             let face_same_sense = af_args.get(3).map(|s| s.trim() != ".F.").unwrap_or(true);
 
-            let Some(&first_bound_id) = bound_refs.first() else {
+            if bound_refs.is_empty() {
                 errors.push(format!("ADVANCED_FACE #{af_id} has no face bounds"));
                 continue;
-            };
-            let Some(&(loop_id, bound_sense)) = face_bounds.get(&first_bound_id) else {
-                errors.push(format!(
-                    "ADVANCED_FACE #{af_id} references unknown bound #{first_bound_id}"
-                ));
-                continue;
-            };
-            let Some(oe_list) = edge_loops.get(&loop_id) else {
-                errors.push(format!(
-                    "FACE_OUTER_BOUND #{first_bound_id} references unknown EDGE_LOOP #{loop_id}"
-                ));
-                continue;
-            };
+            }
 
-            let mut loop_vps: Vec<usize> = Vec::with_capacity(oe_list.len());
-            let mut prev_end: Option<usize> = None;
-            let mut loop_valid = true;
+            let mut outer_loop_pts: Option<(Vec<Vec3>, bool)> = None;
+            let mut inner_loops_pts: Vec<Vec<Vec3>> = Vec::new();
+            let mut all_bound_loops: Vec<Vec<Vec3>> = Vec::new();
 
-            for &oe_id in oe_list {
-                let Some(&(ec_id, oe_sense)) = oriented_edges.get(&oe_id) else {
-                    loop_valid = false;
-                    break;
+            for &bid in &bound_refs {
+                let Some(&(loop_id, bound_sense, is_outer)) = face_bounds.get(&bid) else {
+                    errors.push(format!(
+                        "ADVANCED_FACE #{af_id} references unknown bound #{bid}"
+                    ));
+                    continue;
                 };
-                let Some(&(v_start, v_end)) = edge_curves.get(&ec_id) else {
-                    loop_valid = false;
-                    break;
+                let Some(oe_list) = edge_loops.get(&loop_id) else {
+                    errors.push(format!(
+                        "FACE_BOUND #{bid} references unknown EDGE_LOOP #{loop_id}"
+                    ));
+                    continue;
                 };
-                let (s, e) = if oe_sense {
-                    (v_start, v_end)
-                } else {
-                    (v_end, v_start)
-                };
-                if let Some(pe) = prev_end {
-                    if pe != s {
-                        errors.push(format!(
-                            "discontinuous EDGE_LOOP #{loop_id} in ADVANCED_FACE #{af_id}"
-                        ));
+
+                let mut prev_end: Option<usize> = None;
+                let mut first_vp: Option<usize> = None;
+                let mut loop_valid = true;
+                let mut poly_pts: Vec<Vec3> = Vec::new();
+
+                for &oe_id in oe_list {
+                    let Some(&(ec_id, oe_sense)) = oriented_edges.get(&oe_id) else {
                         loop_valid = false;
                         break;
-                    }
-                }
-                loop_vps.push(s);
-                prev_end = Some(e);
-            }
-
-            if loop_valid {
-                if let (Some(&first_vp), Some(last_end)) = (loop_vps.first(), prev_end) {
-                    if first_vp != last_end {
-                        errors.push(format!(
-                            "unclosed EDGE_LOOP #{loop_id} in ADVANCED_FACE #{af_id}"
-                        ));
+                    };
+                    let Some(&ec) = edge_curves.get(&ec_id) else {
                         loop_valid = false;
+                        break;
+                    };
+                    let (s, e) = if oe_sense {
+                        (ec.start_vp, ec.end_vp)
+                    } else {
+                        (ec.end_vp, ec.start_vp)
+                    };
+                    if first_vp.is_none() {
+                        first_vp = Some(s);
+                    }
+                    if let Some(pe) = prev_end {
+                        if pe != s {
+                            errors.push(format!(
+                                "discontinuous EDGE_LOOP #{loop_id} in ADVANCED_FACE #{af_id}"
+                            ));
+                            loop_valid = false;
+                            break;
+                        }
+                    }
+                    prev_end = Some(e);
+
+                    if reconstruct_mesh {
+                        if let Some(edge_pts) = sample_step_edge(
+                            ec,
+                            oe_sense,
+                            &vp_coords,
+                            &curves,
+                            options.curve_segments,
+                        ) {
+                            // Push all points except the closing endpoint (which begins the next edge)
+                            for p in edge_pts.iter().take(edge_pts.len().saturating_sub(1)) {
+                                poly_pts.push(*p);
+                            }
+                        }
+                    }
+                }
+
+                if loop_valid {
+                    if let (Some(fvp), Some(last_end)) = (first_vp, prev_end) {
+                        if fvp != last_end {
+                            errors.push(format!(
+                                "unclosed EDGE_LOOP #{loop_id} in ADVANCED_FACE #{af_id}"
+                            ));
+                            loop_valid = false;
+                        }
+                    }
+                }
+
+                if loop_valid && reconstruct_mesh && poly_pts.len() >= 3 {
+                    all_bound_loops.push(poly_pts.clone());
+                    if is_outer || outer_loop_pts.is_none() {
+                        if let Some((prev_outer, _)) = outer_loop_pts.take() {
+                            inner_loops_pts.push(prev_outer);
+                        }
+                        outer_loop_pts = Some((poly_pts, bound_sense));
+                    } else {
+                        inner_loops_pts.push(poly_pts);
                     }
                 }
             }
 
-            if loop_valid && reconstruct_mesh && loop_vps.len() >= 3 {
-                let mut ring: Vec<usize> = Vec::with_capacity(loop_vps.len());
-                for vp in &loop_vps {
-                    if let Some(&idx) = vp_to_mesh_idx.get(vp) {
-                        ring.push(idx);
+            if reconstruct_mesh && !all_bound_loops.is_empty() {
+                match surf_ref.and_then(|sid| surfaces.get(&sid).copied()) {
+                    Some(StepSurface::Cylindrical { placement, radius }) => {
+                        triangulate_cylindrical_step_face(
+                            &all_bound_loops,
+                            placement,
+                            radius,
+                            face_same_sense,
+                            options.curve_segments,
+                            &mut mesh_vertices,
+                            &mut mesh_triangles,
+                        );
                     }
-                }
-                let flip = face_same_sense != bound_sense;
-                if flip {
-                    ring.reverse();
-                }
-                if ring.len() >= 3 {
-                    let v0 = ring.first().copied().unwrap_or(0);
-                    for i in 1..(ring.len() - 1) {
-                        if let (Some(&v1), Some(&v2)) = (ring.get(i), ring.get(i + 1)) {
-                            mesh_triangles.push([v0, v1, v2]);
+                    Some(StepSurface::Plane(pl)) => {
+                        if let Some((outer, b_sense)) = outer_loop_pts {
+                            triangulate_planar_step_face(
+                                &outer,
+                                &inner_loops_pts,
+                                Some(pl),
+                                face_same_sense,
+                                b_sense,
+                                &mut mesh_vertices,
+                                &mut mesh_triangles,
+                            );
+                        }
+                    }
+                    None => {
+                        if let Some((outer, b_sense)) = outer_loop_pts {
+                            triangulate_planar_step_face(
+                                &outer,
+                                &inner_loops_pts,
+                                None,
+                                face_same_sense,
+                                b_sense,
+                                &mut mesh_vertices,
+                                &mut mesh_triangles,
+                            );
                         }
                     }
                 }
@@ -1103,6 +2073,38 @@ fn import_step_internal(
         && has_closed_shell
         && has_manifold_solid_brep
         && advanced_face_count > 0;
+
+    let mesh_opt = if reconstruct_mesh && valid && !mesh_triangles.is_empty() {
+        Some(weld_vertices(
+            &TriangleMesh {
+                vertices: mesh_vertices,
+                triangles: mesh_triangles,
+            },
+            1e-5,
+        ))
+    } else {
+        None
+    };
+
+    // Compute bounding box from reconstructed mesh (captures analytical arcs/cylinders) or VERTEX_POINTs
+    let (bbox_min, bbox_max) = if let Some(ref m) = mesh_opt {
+        let met = analyze_mesh(m);
+        (met.bbox_min, met.bbox_max)
+    } else if !vp_coords.is_empty() {
+        let mut bmin = [f64::INFINITY; 3];
+        let mut bmax = [f64::NEG_INFINITY; 3];
+        for p in vp_coords.values() {
+            bmin[0] = bmin[0].min(p.0);
+            bmin[1] = bmin[1].min(p.1);
+            bmin[2] = bmin[2].min(p.2);
+            bmax[0] = bmax[0].max(p.0);
+            bmax[1] = bmax[1].max(p.1);
+            bmax[2] = bmax[2].max(p.2);
+        }
+        (bmin, bmax)
+    } else {
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+    };
 
     let report = StepValidationReport {
         valid,
@@ -1121,18 +2123,6 @@ fn import_step_internal(
         bbox_min,
         bbox_max,
         errors,
-    };
-
-    let mesh_opt = if reconstruct_mesh && valid && !mesh_triangles.is_empty() {
-        Some(weld_vertices(
-            &TriangleMesh {
-                vertices: mesh_vertices,
-                triangles: mesh_triangles,
-            },
-            1e-6,
-        ))
-    } else {
-        None
     };
 
     Ok((mesh_opt, report))

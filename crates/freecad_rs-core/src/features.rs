@@ -1,7 +1,8 @@
-use crate::csg::csg_union;
+use crate::csg::{csg_cut, csg_union};
 use crate::error::{CadError, CadResult};
 use crate::math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 use crate::mesh::{analyze_mesh, TriangleMesh};
+use crate::nurbs::NurbsCurve;
 use crate::primitives::{pad_polygon, rotate_mesh, translate_mesh};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1194,4 +1195,620 @@ pub fn shell_mesh(mesh: &TriangleMesh, thickness: f64, open_top: bool) -> CadRes
     let mut out = mesh.clone();
     out.append(&inner);
     Ok(out)
+}
+
+/// Moving frame strategy along a 3D sweep/pipe spine curve.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SweepFrameMode {
+    /// Rotation-minimizing Bishop parallel-transport frame (eliminates inflection-point twisting).
+    #[default]
+    Bishop,
+    /// Classical Frenet-Serret frame with smooth parallel-transport fallback on straight segments.
+    Frenet,
+}
+
+fn rodrigues_rotate(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
+    let (c, s) = (angle.cos(), angle.sin());
+    v.scale(c)
+        .add(axis.cross(v).scale(s))
+        .add(axis.scale(axis.dot(v) * (1.0 - c)))
+}
+
+/// Compute smooth moving frames `(tangent, normal, binormal)` along a 3D spine polyline.
+fn compute_sweep_frames(
+    spine: &[Vec3],
+    explicit_tangents: Option<&[Vec3]>,
+    closed: bool,
+    mode: SweepFrameMode,
+) -> CadResult<Vec<(Vec3, Vec3, Vec3)>> {
+    let m = spine.len();
+    if m < 2 {
+        return Err(CadError::InvalidGeometry(
+            "sweep spine must have at least 2 points".to_string(),
+        ));
+    }
+
+    let mut tangents = Vec::with_capacity(m);
+    for i in 0..m {
+        let t_opt = explicit_tangents
+            .and_then(|ts| ts.get(i).copied())
+            .and_then(|v| v.normalized());
+        let t = if let Some(tv) = t_opt {
+            tv
+        } else if closed {
+            let prev = spine.get((i + m - 1) % m).copied().unwrap_or(Vec3::ZERO);
+            let next = spine.get((i + 1) % m).copied().unwrap_or(Vec3::ZERO);
+            next.sub(prev).normalized().ok_or_else(|| {
+                CadError::InvalidGeometry(format!("degenerate closed sweep tangent at station {i}"))
+            })?
+        } else if i == 0 {
+            let p0 = spine.first().copied().unwrap_or(Vec3::ZERO);
+            let p1 = spine.get(1).copied().unwrap_or(Vec3::ZERO);
+            p1.sub(p0).normalized().ok_or_else(|| {
+                CadError::InvalidGeometry("degenerate sweep start segment".to_string())
+            })?
+        } else if i + 1 == m {
+            let p0 = spine.get(m - 2).copied().unwrap_or(Vec3::ZERO);
+            let p1 = spine.get(m - 1).copied().unwrap_or(Vec3::ZERO);
+            p1.sub(p0).normalized().ok_or_else(|| {
+                CadError::InvalidGeometry("degenerate sweep end segment".to_string())
+            })?
+        } else {
+            let prev = spine.get(i - 1).copied().unwrap_or(Vec3::ZERO);
+            let next = spine.get(i + 1).copied().unwrap_or(Vec3::ZERO);
+            next.sub(prev)
+                .normalized()
+                .or_else(|| {
+                    let cur = spine.get(i).copied().unwrap_or(Vec3::ZERO);
+                    next.sub(cur).normalized()
+                })
+                .ok_or_else(|| {
+                    CadError::InvalidGeometry(format!("degenerate sweep tangent at station {i}"))
+                })?
+        };
+        tangents.push(t);
+    }
+
+    // Build initial orthonormal frame at station 0
+    let t0 = tangents.first().copied().unwrap_or(Vec3(0.0, 0.0, 1.0));
+    let seed = if t0.2.abs() < 0.9 {
+        Vec3(0.0, 0.0, 1.0)
+    } else {
+        Vec3(1.0, 0.0, 0.0)
+    };
+    let mut n_cur = seed
+        .sub(t0.scale(seed.dot(t0)))
+        .normalized()
+        .unwrap_or(Vec3(1.0, 0.0, 0.0));
+    let mut b_cur = t0.cross(n_cur).normalized().unwrap_or(Vec3(0.0, 1.0, 0.0));
+
+    let mut frames = Vec::with_capacity(m);
+    frames.push((t0, n_cur, b_cur));
+
+    for i in 1..m {
+        let t_prev = tangents.get(i - 1).copied().unwrap_or(t0);
+        let t_next = tangents.get(i).copied().unwrap_or(t_prev);
+
+        // Parallel transport n_cur from t_prev to t_next
+        let cross = t_prev.cross(t_next);
+        let sin_a = cross.norm();
+        let cos_a = t_prev.dot(t_next).clamp(-1.0, 1.0);
+        let mut n_pt = if sin_a > 1e-12 {
+            let axis = cross.scale(1.0 / sin_a);
+            let angle = sin_a.atan2(cos_a);
+            rodrigues_rotate(n_cur, axis, angle)
+        } else {
+            n_cur
+        };
+        n_pt = n_pt
+            .sub(t_next.scale(n_pt.dot(t_next)))
+            .normalized()
+            .unwrap_or(n_cur);
+
+        let n_next = match mode {
+            SweepFrameMode::Bishop => n_pt,
+            SweepFrameMode::Frenet => {
+                let dt = t_next.sub(t_prev);
+                let ortho = dt.sub(t_next.scale(dt.dot(t_next)));
+                if let Some(frenet_n) = ortho.normalized() {
+                    // Keep consistent sign with transported frame to avoid 180-deg flip
+                    if frenet_n.dot(n_pt) < 0.0 {
+                        frenet_n.scale(-1.0)
+                    } else {
+                        frenet_n
+                    }
+                } else {
+                    n_pt
+                }
+            }
+        };
+        let b_next = t_next.cross(n_next).normalized().unwrap_or(b_cur);
+        n_cur = n_next;
+        b_cur = b_next;
+        frames.push((t_next, n_cur, b_cur));
+    }
+
+    // For closed spines, smoothly remove any loop holonomy twist so seam aligns cleanly
+    if closed && m >= 3 {
+        let t_last = tangents.last().copied().unwrap_or(t0);
+        let cross = t_last.cross(t0);
+        let sin_a = cross.norm();
+        let cos_a = t_last.dot(t0).clamp(-1.0, 1.0);
+        let n_end = if sin_a > 1e-12 {
+            rodrigues_rotate(n_cur, cross.scale(1.0 / sin_a), sin_a.atan2(cos_a))
+        } else {
+            n_cur
+        };
+        if let Some((_, n0, b0)) = frames.first().copied() {
+            let twist = n_end.dot(b0).atan2(n_end.dot(n0));
+            if twist.abs() > 1e-12 {
+                for (i, (ti, ni, bi)) in frames.iter_mut().enumerate() {
+                    let frac = (i as f64) / (m as f64);
+                    let ang = -twist * frac;
+                    let n_adj = rodrigues_rotate(*ni, *ti, ang).normalized().unwrap_or(*ni);
+                    let b_adj = ti.cross(n_adj).normalized().unwrap_or(*bi);
+                    *ni = n_adj;
+                    *bi = b_adj;
+                }
+            }
+        }
+    }
+
+    Ok(frames)
+}
+
+/// Sweep / Pipe a closed 2D profile polygon along a 3D spine polyline.
+/// Uses Bishop parallel-transport frame by default to prevent twisting.
+pub fn sweep_profile_along_points(
+    profile: &[Vec2],
+    spine: &[Vec3],
+    closed: bool,
+    frame_mode: SweepFrameMode,
+) -> CadResult<TriangleMesh> {
+    sweep_profile_internal(profile, spine, None, closed, frame_mode)
+}
+
+/// Sweep / Pipe a closed 2D profile polygon along a 3D NURBS spine curve.
+/// Uses analytical curve tangents and Bishop parallel-transport frame by default.
+pub fn sweep_profile_along_nurbs(
+    profile: &[Vec2],
+    curve: &NurbsCurve,
+    spine_segments: usize,
+    frame_mode: SweepFrameMode,
+) -> CadResult<TriangleMesh> {
+    curve.validate()?;
+    let seg = spine_segments.max(4);
+    let (u0, u1) = curve.domain()?;
+    let closed = curve.periodic;
+
+    let count = if closed { seg } else { seg + 1 };
+    let mut spine = Vec::with_capacity(count);
+    let mut tangents = Vec::with_capacity(count);
+    for i in 0..count {
+        let t = (i as f64) / (seg as f64);
+        let u = u0 + (u1 - u0) * t;
+        let (pt, d1, _) = curve.evaluate_derivatives(u)?;
+        spine.push(pt);
+        tangents.push(d1.normalized().unwrap_or(Vec3(0.0, 0.0, 1.0)));
+    }
+    sweep_profile_internal(profile, &spine, Some(&tangents), closed, frame_mode)
+}
+
+fn sweep_profile_internal(
+    profile: &[Vec2],
+    spine: &[Vec3],
+    explicit_tangents: Option<&[Vec3]>,
+    closed: bool,
+    frame_mode: SweepFrameMode,
+) -> CadResult<TriangleMesh> {
+    if profile.len() < 3 {
+        return Err(CadError::InvalidProfile(
+            "sweep profile must have at least 3 vertices".to_string(),
+        ));
+    }
+    let area = polygon_signed_area_2d(profile);
+    if !area.is_finite() || area.abs() < 1e-12 {
+        return Err(CadError::InvalidProfile(
+            "sweep profile has zero or non-finite area".to_string(),
+        ));
+    }
+    for p in profile {
+        if !p.is_finite() {
+            return Err(CadError::InvalidProfile(
+                "sweep profile contains non-finite coordinates".to_string(),
+            ));
+        }
+    }
+    for p in spine {
+        if !p.is_finite() {
+            return Err(CadError::InvalidGeometry(
+                "sweep spine contains non-finite coordinates".to_string(),
+            ));
+        }
+    }
+
+    let ccw_profile: Vec<Vec2> = if area > 0.0 {
+        profile.to_vec()
+    } else {
+        profile.iter().copied().rev().collect()
+    };
+
+    // Deduplicate consecutive identical spine points
+    let mut clean_spine: Vec<Vec3> = Vec::with_capacity(spine.len());
+    let mut clean_tangents: Vec<Vec3> = Vec::with_capacity(spine.len());
+    for (i, &p) in spine.iter().enumerate() {
+        if let Some(&last) = clean_spine.last() {
+            if p.dist_sq(last) <= 1e-18 {
+                continue;
+            }
+        }
+        clean_spine.push(p);
+        if let Some(ts) = explicit_tangents {
+            if let Some(&tv) = ts.get(i) {
+                clean_tangents.push(tv);
+            }
+        }
+    }
+    if closed && clean_spine.len() > 2 {
+        if let (Some(&first), Some(&last)) = (clean_spine.first(), clean_spine.last()) {
+            if first.dist_sq(last) <= 1e-14 {
+                clean_spine.pop();
+                if !clean_tangents.is_empty() {
+                    clean_tangents.pop();
+                }
+            }
+        }
+    }
+
+    let m = clean_spine.len();
+    let k = ccw_profile.len();
+    if m < 2 || (closed && m < 3) {
+        return Err(CadError::InvalidGeometry(
+            "sweep spine has insufficient distinct stations".to_string(),
+        ));
+    }
+
+    let tangent_slice = if clean_tangents.len() == m {
+        Some(clean_tangents.as_slice())
+    } else {
+        None
+    };
+    let frames = compute_sweep_frames(&clean_spine, tangent_slice, closed, frame_mode)?;
+
+    let mut vertices = Vec::with_capacity(m * k);
+    for (s_idx, &center) in clean_spine.iter().enumerate() {
+        let (_, n, b) = frames.get(s_idx).copied().unwrap_or((
+            Vec3(0.0, 0.0, 1.0),
+            Vec3(1.0, 0.0, 0.0),
+            Vec3(0.0, 1.0, 0.0),
+        ));
+        for &q in &ccw_profile {
+            vertices.push(center.add(n.scale(q.0)).add(b.scale(q.1)));
+        }
+    }
+
+    let mut triangles = Vec::new();
+    let ring_pairs = if closed { m } else { m - 1 };
+    for s in 0..ring_pairs {
+        let s_next = (s + 1) % m;
+        for j in 0..k {
+            let j_next = (j + 1) % k;
+            let a = s * k + j;
+            let b = s * k + j_next;
+            let c = s_next * k + j_next;
+            let d = s_next * k + j;
+            push_quad(&mut triangles, a, b, c, d);
+        }
+    }
+
+    if !closed {
+        let cap_tris = triangulate_polygon_2d(&ccw_profile)?;
+        // Start cap (normal -T[0])
+        for &[i0, i1, i2] in &cap_tris {
+            triangles.push([i0, i2, i1]);
+        }
+        // End cap (normal +T[m-1])
+        let end_off = (m - 1) * k;
+        for &[i0, i1, i2] in &cap_tris {
+            triangles.push([end_off + i0, end_off + i1, end_off + i2]);
+        }
+    }
+
+    let mut mesh = TriangleMesh {
+        vertices,
+        triangles,
+    };
+    if analyze_mesh(&mesh).signed_volume < 0.0 {
+        mesh.flip_winding();
+    }
+    Ok(mesh)
+}
+
+/// Top-opening head profile of a drilled `Hole` feature.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[serde(tag = "head_type", rename_all = "snake_case")]
+pub enum HoleHead {
+    /// Straight cylindrical hole.
+    #[default]
+    Simple,
+    /// Stepped cylindrical counterbore recess (`radius > hole_radius`, `depth > 0`).
+    Counterbore { radius: f64, depth: f64 },
+    /// Conical countersink chamfer (`top_radius > hole_radius`, `angle_deg` included cone angle, e.g. 90 deg).
+    Countersink { top_radius: f64, angle_deg: f64 },
+}
+
+/// Parameters describing a machined hole feature (through or blind, with optional counterbore/countersink).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct HoleSpec {
+    /// Entry center point on the target face.
+    pub origin: Vec3,
+    /// Drill axis direction pointing INTO the part (e.g. `(0, 0, -1)` from top face).
+    pub direction: Vec3,
+    /// Main shaft radius.
+    pub radius: f64,
+    /// Blind depth (`Some(d)`) or through-all (`None`).
+    pub depth: Option<f64>,
+    /// Head recess type (`Simple`, `Counterbore`, or `Countersink`).
+    pub head: HoleHead,
+    /// Radial tessellation segments (default 32).
+    pub segments: usize,
+}
+
+/// Exact analytical removed volume of a `HoleSpec` drilled through material of thickness `material_depth`.
+/// For blind holes (`spec.depth == Some(d)`), uses `d.min(material_depth)`.
+pub fn hole_analytical_volume(spec: &HoleSpec, material_depth: f64) -> CadResult<f64> {
+    validate_positive("radius", spec.radius)?;
+    validate_positive("material_depth", material_depth)?;
+    let eff_depth = match spec.depth {
+        Some(d) => {
+            validate_positive("depth", d)?;
+            d.min(material_depth)
+        }
+        None => material_depth,
+    };
+    let r = spec.radius;
+    match spec.head {
+        HoleHead::Simple => Ok(PI * r * r * eff_depth),
+        HoleHead::Counterbore {
+            radius: r_cb,
+            depth: d_cb,
+        } => {
+            validate_positive("cb_radius", r_cb)?;
+            validate_positive("cb_depth", d_cb)?;
+            if r_cb <= r + 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cb_radius".to_string(),
+                    reason: "counterbore radius must exceed hole radius".to_string(),
+                });
+            }
+            if d_cb >= eff_depth - 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cb_depth".to_string(),
+                    reason: "counterbore depth must be less than effective hole depth".to_string(),
+                });
+            }
+            Ok(PI * r_cb * r_cb * d_cb + PI * r * r * (eff_depth - d_cb))
+        }
+        HoleHead::Countersink {
+            top_radius: r_cs,
+            angle_deg,
+        } => {
+            validate_positive("cs_top_radius", r_cs)?;
+            if !angle_deg.is_finite() || angle_deg <= 1.0 || angle_deg >= 179.0 {
+                return Err(CadError::InvalidParameter {
+                    name: "angle_deg".to_string(),
+                    reason: "countersink angle must be in (1, 179) degrees".to_string(),
+                });
+            }
+            if r_cs <= r + 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cs_top_radius".to_string(),
+                    reason: "countersink top_radius must exceed hole radius".to_string(),
+                });
+            }
+            let half_rad = (angle_deg * 0.5).to_radians();
+            let d_cs = (r_cs - r) / half_rad.tan();
+            if d_cs >= eff_depth - 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cs_top_radius".to_string(),
+                    reason: "countersink depth exceeds effective hole depth".to_string(),
+                });
+            }
+            let v_frustum = (PI / 3.0) * d_cs * (r_cs * r_cs + r_cs * r + r * r);
+            let v_shaft = PI * r * r * (eff_depth - d_cs);
+            Ok(v_frustum + v_shaft)
+        }
+    }
+}
+
+/// Build a watertight revolved cutter solid along local `+Z` from a monotone `(radius, z)` ring profile.
+fn build_stepped_revolved_cutter(rings: &[(f64, f64)], segments: usize) -> CadResult<TriangleMesh> {
+    if rings.len() < 2 {
+        return Err(CadError::InvalidGeometry(
+            "cutter profile requires at least 2 rings".to_string(),
+        ));
+    }
+    let seg = segments.max(12);
+    let n_rings = rings.len();
+    let mut vertices = Vec::with_capacity(2 + n_rings * seg);
+
+    let z_first = rings.first().map(|r| r.1).unwrap_or(0.0);
+    let z_last = rings.last().map(|r| r.1).unwrap_or(1.0);
+    // Index 0 = bottom cap center (z_first), Index 1 = top cap center (z_last)
+    vertices.push(Vec3(0.0, 0.0, z_first));
+    vertices.push(Vec3(0.0, 0.0, z_last));
+
+    for &(rad, z) in rings {
+        for i in 0..seg {
+            let ang = 2.0 * PI * (i as f64) / (seg as f64);
+            vertices.push(Vec3(rad * ang.cos(), rad * ang.sin(), z));
+        }
+    }
+
+    let ring_v = |r_idx: usize, i: usize| -> usize { 2 + r_idx * seg + (i % seg) };
+    let mut triangles = Vec::with_capacity(2 * seg * n_rings);
+
+    // First cap (at z_first, normal -Z)
+    for i in 0..seg {
+        let a = ring_v(0, i);
+        let b = ring_v(0, i + 1);
+        triangles.push([0, b, a]);
+    }
+    // Side walls & horizontal steps between consecutive rings
+    for r_idx in 0..(n_rings - 1) {
+        for i in 0..seg {
+            let a = ring_v(r_idx, i);
+            let b = ring_v(r_idx, i + 1);
+            let c = ring_v(r_idx + 1, i + 1);
+            let d = ring_v(r_idx + 1, i);
+            push_quad(&mut triangles, a, b, c, d);
+        }
+    }
+    // Last cap (at z_last, normal +Z)
+    let last_ring = n_rings - 1;
+    for i in 0..seg {
+        let a = ring_v(last_ring, i);
+        let b = ring_v(last_ring, i + 1);
+        triangles.push([1, a, b]);
+    }
+
+    let mut mesh = TriangleMesh {
+        vertices,
+        triangles,
+    };
+    if analyze_mesh(&mesh).signed_volume < 0.0 {
+        mesh.flip_winding();
+    }
+    Ok(mesh)
+}
+
+/// Drill a through or blind `Hole` (with optional `Counterbore` or `Countersink` head) into `base`
+/// via exact BSP CSG subtraction.
+pub fn hole_mesh(base: &TriangleMesh, spec: &HoleSpec) -> CadResult<TriangleMesh> {
+    if !spec.origin.is_finite() {
+        return Err(CadError::InvalidParameter {
+            name: "origin".to_string(),
+            reason: "hole origin must be finite".to_string(),
+        });
+    }
+    let dir = spec
+        .direction
+        .normalized()
+        .ok_or_else(|| CadError::InvalidParameter {
+            name: "direction".to_string(),
+            reason: "hole direction must be non-zero and finite".to_string(),
+        })?;
+    validate_positive("radius", spec.radius)?;
+
+    let m = analyze_mesh(base);
+    if !m.watertight {
+        return Err(CadError::InvalidGeometry(
+            "hole_mesh requires a watertight base solid".to_string(),
+        ));
+    }
+
+    // Compute maximum projection depth of base vertices along `dir` from `spec.origin`
+    let mut max_proj = 0.0f64;
+    for &v in &base.vertices {
+        let p = v.sub(spec.origin).dot(dir);
+        if p > max_proj {
+            max_proj = p;
+        }
+    }
+    let overshoot = 0.5;
+    let effective_depth = match spec.depth {
+        Some(d) => {
+            validate_positive("depth", d)?;
+            d
+        }
+        None => max_proj.max(1.0) + overshoot,
+    };
+
+    let r = spec.radius;
+    let rings: Vec<(f64, f64)> = match spec.head {
+        HoleHead::Simple => vec![(r, -overshoot), (r, effective_depth)],
+        HoleHead::Counterbore {
+            radius: r_cb,
+            depth: d_cb,
+        } => {
+            validate_positive("cb_radius", r_cb)?;
+            validate_positive("cb_depth", d_cb)?;
+            if r_cb <= r + 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cb_radius".to_string(),
+                    reason: "counterbore radius must exceed hole radius".to_string(),
+                });
+            }
+            if d_cb >= effective_depth - 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cb_depth".to_string(),
+                    reason: "counterbore depth must be less than hole depth".to_string(),
+                });
+            }
+            vec![
+                (r_cb, -overshoot),
+                (r_cb, d_cb),
+                (r, d_cb),
+                (r, effective_depth),
+            ]
+        }
+        HoleHead::Countersink {
+            top_radius: r_cs,
+            angle_deg,
+        } => {
+            validate_positive("cs_top_radius", r_cs)?;
+            if !angle_deg.is_finite() || angle_deg <= 1.0 || angle_deg >= 179.0 {
+                return Err(CadError::InvalidParameter {
+                    name: "angle_deg".to_string(),
+                    reason: "countersink angle must be in (1, 179) degrees".to_string(),
+                });
+            }
+            if r_cs <= r + 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cs_top_radius".to_string(),
+                    reason: "countersink top_radius must exceed hole radius".to_string(),
+                });
+            }
+            let half_rad = (angle_deg * 0.5).to_radians();
+            let d_cs = (r_cs - r) / half_rad.tan();
+            if d_cs >= effective_depth - 1e-9 {
+                return Err(CadError::InvalidParameter {
+                    name: "cs_top_radius".to_string(),
+                    reason: "countersink depth exceeds hole depth".to_string(),
+                });
+            }
+            vec![
+                (r_cs, -overshoot),
+                (r_cs, 0.0),
+                (r, d_cs),
+                (r, effective_depth),
+            ]
+        }
+    };
+
+    let mut cutter = build_stepped_revolved_cutter(&rings, spec.segments)?;
+
+    // Build orthonormal basis (u, v, dir) and orient local +Z -> dir, origin -> spec.origin
+    let seed = if dir.2.abs() < 0.9 {
+        Vec3(0.0, 0.0, 1.0)
+    } else {
+        Vec3(1.0, 0.0, 0.0)
+    };
+    let u = seed
+        .sub(dir.scale(seed.dot(dir)))
+        .normalized()
+        .unwrap_or(Vec3(1.0, 0.0, 0.0));
+    let v = dir.cross(u).normalized().unwrap_or(Vec3(0.0, 1.0, 0.0));
+
+    for vert in &mut cutter.vertices {
+        let p = *vert;
+        *vert = spec
+            .origin
+            .add(u.scale(p.0))
+            .add(v.scale(p.1))
+            .add(dir.scale(p.2));
+    }
+
+    csg_cut(base, &cutter)
 }

@@ -2,10 +2,11 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, diff_meshes, export_drawing_dxf, export_drawing_svg, export_step,
-    import_step_mesh, read_fcstd_bytes, read_obj, read_stl_auto, write_fcstd_bytes, write_obj,
-    write_stl_ascii, write_stl_binary, Document, DrawingOptions, StepExportOptions, StepSchema,
-    TriangleMesh,
+    analyze_mesh, compute_mass_properties, diagnose_mesh, diff_meshes, export_drawing_dxf,
+    export_drawing_svg, export_step, import_step_mesh, import_step_mesh_with_options,
+    read_fcstd_bytes, read_obj, read_stl_auto, repair_mesh, write_fcstd_bytes, write_obj,
+    write_stl_ascii, write_stl_binary, Assembly, Document, DrawingOptions, StepExportOptions,
+    StepImportOptions, StepSchema, TriangleMesh,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ impl From<CliStepSchema> for StepSchema {
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD kernel, 2D constraint sketch solver, 3D feature/CSG engine, STEP AP214/AP242, .FCStd ZIP, and SVG/DXF 2D drawing pipeline."
+    about = "Parametric Rust CAD kernel, 2D constraint sketch solver, 3D feature/CSG/NURBS engine, bidirectional STEP AP214/AP242, .FCStd ZIP, Assembly mates, mass properties, and SVG/DXF 2D drawings."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -70,12 +71,74 @@ enum Command {
         stats: bool,
     },
 
-    /// Inspect a CAD/mesh file (.stl, .obj, .step/.stp, or .fcstd) and print invariants
+    /// Import and validate an ISO-10303-21 STEP AP214/AP242 file and optionally convert to STL/OBJ/STEP
+    ImportStep {
+        /// Path to input .step or .stp file
+        input: PathBuf,
+
+        /// Optional output mesh path (.stl, .obj, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// STEP schema when re-exporting to .step/.stp
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Discretization segments for analytical CIRCLE / B_SPLINE / CYLINDRICAL_SURFACE entities
+        #[arg(long, default_value_t = 32)]
+        segments: usize,
+
+        /// Apply outward-normal winding & manifold repair to the imported mesh
+        #[arg(long)]
+        repair: bool,
+
+        /// Emit machine-readable JSON import + geometry report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Inspect a CAD/mesh file (.stl, .obj, .step/.stp, or .fcstd) with mass properties & diagnostics
     Inspect {
         /// Path to CAD or mesh file
         mesh: PathBuf,
 
-        /// Emit machine-readable JSON metrics
+        /// Material density for mass & inertia tensor computation (default 1.0)
+        #[arg(long, default_value_t = 1.0)]
+        density: f64,
+
+        /// Emit machine-readable JSON metrics, diagnostics, and mass properties
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Repair a mesh/CAD solid (weld vertices, drop degenerates, fix winding & outward normals)
+    Repair {
+        /// Input file (.stl, .obj, .step/.stp, or .fcstd)
+        input: PathBuf,
+
+        /// Output path (.stl, .obj, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+
+        /// Vertex weld tolerance (mm)
+        #[arg(long, default_value_t = 1e-6)]
+        tol: f64,
+
+        /// Emit machine-readable JSON repair report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Solve 3D assembly mates (Rigid/Coaxial/Coplanar/Distance) and detect part interference
+    CheckAssembly {
+        /// Path to declarative assembly JSON specification
+        assembly: PathBuf,
+
+        /// Mate constraint residual tolerance (mm)
+        #[arg(long, default_value_t = 1e-4)]
+        tol: f64,
+
+        /// Emit machine-readable JSON assembly check report
         #[arg(long)]
         json: bool,
     },
@@ -152,6 +215,50 @@ fn load_mesh(path: &Path) -> Result<TriangleMesh, String> {
     }
 }
 
+fn write_mesh_output(
+    mesh: &TriangleMesh,
+    name: &str,
+    output: &Path,
+    ascii: bool,
+    schema: StepSchema,
+) -> Result<(), String> {
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create output dir `{}`: {e}", parent.display()))?;
+        }
+    }
+    let ext = file_ext_lower(output);
+    match ext.as_str() {
+        "obj" => {
+            let text = write_obj(mesh, name).map_err(|e| e.to_string())?;
+            fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+        }
+        "step" | "stp" => {
+            let opts = StepExportOptions {
+                schema,
+                product_name: name.to_string(),
+                ..StepExportOptions::default()
+            };
+            let text = export_step(mesh, &opts).map_err(|e| e.to_string())?;
+            fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+        }
+        _ => {
+            if ascii {
+                let text = write_stl_ascii(mesh, name).map_err(|e| e.to_string())?;
+                fs::write(output, text)
+                    .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+            } else {
+                let bytes = write_stl_binary(mesh, name).map_err(|e| e.to_string())?;
+                fs::write(output, bytes)
+                    .map_err(|e| format!("failed to write `{}`: {e}", output.display()))
+            }
+        }
+    }
+}
+
 fn run_build(
     model: &Path,
     output: &Path,
@@ -182,21 +289,6 @@ fn run_build(
     let ext = file_ext_lower(output);
 
     match ext.as_str() {
-        "obj" => {
-            let text = write_obj(mesh, &doc.name).map_err(|e| e.to_string())?;
-            fs::write(output, text)
-                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
-        }
-        "step" | "stp" => {
-            let opts = StepExportOptions {
-                schema: schema.into(),
-                product_name: doc.name.clone(),
-                ..StepExportOptions::default()
-            };
-            let text = export_step(mesh, &opts).map_err(|e| e.to_string())?;
-            fs::write(output, text)
-                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
-        }
         "fcstd" => {
             let bytes = write_fcstd_bytes(&doc, Some(mesh)).map_err(|e| e.to_string())?;
             fs::write(output, bytes)
@@ -220,17 +312,7 @@ fn run_build(
             fs::write(output, text)
                 .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
         }
-        _ => {
-            if ascii {
-                let text = write_stl_ascii(mesh, &doc.name).map_err(|e| e.to_string())?;
-                fs::write(output, text)
-                    .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
-            } else {
-                let bytes = write_stl_binary(mesh, &doc.name).map_err(|e| e.to_string())?;
-                fs::write(output, bytes)
-                    .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
-            }
-        }
+        _ => write_mesh_output(mesh, &doc.name, output, ascii, schema.into())?,
     }
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -264,18 +346,88 @@ fn run_build(
     Ok(())
 }
 
-fn run_inspect(path: &Path, json: bool) -> Result<(), String> {
+fn run_import_step(
+    input: &Path,
+    output: Option<&Path>,
+    schema: CliStepSchema,
+    segments: usize,
+    do_repair: bool,
+    json: bool,
+) -> Result<(), String> {
+    let text = fs::read_to_string(input)
+        .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
+    let opts = StepImportOptions {
+        curve_segments: segments.max(8),
+        ..StepImportOptions::default()
+    };
+    let (mut mesh, step_rep) = import_step_mesh_with_options(&text, opts)
+        .map_err(|e| format!("STEP import failed for `{}`: {e}", input.display()))?;
+    let repair_rep = if do_repair {
+        let (fixed, rep) = repair_mesh(&mesh, 1e-6);
+        mesh = fixed;
+        Some(rep)
+    } else {
+        None
+    };
+
+    if let Some(out_path) = output {
+        write_mesh_output(
+            &mesh,
+            &step_rep.product_name,
+            out_path,
+            false,
+            schema.into(),
+        )?;
+    }
+
+    let m = analyze_mesh(&mesh);
+    let mass = compute_mass_properties(&mesh, 1.0).ok();
+
+    if json {
+        let val = serde_json::json!({
+            "step": step_rep,
+            "mesh": m,
+            "mass_properties": mass,
+            "repair": repair_rep,
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!("Imported STEP: {}", input.display());
+        println!("  schema:        {}", step_rep.schema);
+        println!("  product:       {}", step_rep.product_name);
+        println!("  valid:         {}", step_rep.valid);
+        println!("  entities:      {}", step_rep.total_entities);
+        println!("  faces:         {}", step_rep.advanced_face_count);
+        println!("  triangles:     {}", m.triangle_count);
+        println!("  vertices:      {}", m.vertex_count);
+        println!("  volume:        {:.6}", m.volume);
+        println!("  area:          {:.6}", m.surface_area);
+        println!("  watertight:    {}", m.watertight);
+        println!("  euler:         {}", m.euler_characteristic);
+        if let Some(out_path) = output {
+            println!("  exported:      {}", out_path.display());
+        }
+    }
+    Ok(())
+}
+
+fn run_inspect(path: &Path, density: f64, json: bool) -> Result<(), String> {
     let ext = file_ext_lower(path);
     if ext == "step" || ext == "stp" {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
         let (mesh, step_rep) = import_step_mesh(&text)
             .map_err(|e| format!("STEP validation failed for `{}`: {e}", path.display()))?;
-        let m = analyze_mesh(&mesh);
+        let diag = diagnose_mesh(&mesh);
+        let mass = compute_mass_properties(&mesh, density).ok();
+        let m = &diag.metrics;
         if json {
             let val = serde_json::json!({
                 "step": step_rep,
                 "mesh": m,
+                "diagnostics": diag,
+                "mass_properties": mass,
             });
             let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
             println!("{out}");
@@ -291,15 +443,32 @@ fn run_inspect(path: &Path, json: bool) -> Result<(), String> {
             println!("  volume:        {:.6}", m.volume);
             println!("  watertight:    {}", m.watertight);
             println!("  euler:         {}", m.euler_characteristic);
+            if let Some(mp) = mass {
+                println!(
+                    "  center_of_mass:[{:.6}, {:.6}, {:.6}]",
+                    mp.center_of_mass[0], mp.center_of_mass[1], mp.center_of_mass[2]
+                );
+                println!(
+                    "  inertia_com:   Ixx={:.6} Iyy={:.6} Izz={:.6} Ixy={:.6} Ixz={:.6} Iyz={:.6}",
+                    mp.ixx, mp.iyy, mp.izz, mp.ixy, mp.ixz, mp.iyz
+                );
+            }
         }
         return Ok(());
     }
 
     let mesh = load_mesh(path)?;
-    let m = analyze_mesh(&mesh);
+    let diag = diagnose_mesh(&mesh);
+    let mass = compute_mass_properties(&mesh, density).ok();
+    let m = &diag.metrics;
 
     if json {
-        let out = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        let val = serde_json::json!({
+            "mesh": m,
+            "diagnostics": diag,
+            "mass_properties": mass,
+        });
+        let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
         println!("{out}");
     } else {
         println!("Mesh: {}", path.display());
@@ -319,9 +488,97 @@ fn run_inspect(path: &Path, json: bool) -> Result<(), String> {
         println!("  area:          {:.6}", m.surface_area);
         println!("  watertight:    {}", m.watertight);
         println!("  euler:         {}", m.euler_characteristic);
+        println!(
+            "  components:    {} (inverted={})",
+            diag.connected_components, diag.inverted_components
+        );
+        if let Some(mp) = mass {
+            println!(
+                "  mass:          {:.6} (density={:.4})",
+                mp.mass, mp.density
+            );
+            println!(
+                "  center_of_mass:[{:.6}, {:.6}, {:.6}]",
+                mp.center_of_mass[0], mp.center_of_mass[1], mp.center_of_mass[2]
+            );
+            println!(
+                "  inertia_com:   Ixx={:.6} Iyy={:.6} Izz={:.6} Ixy={:.6} Ixz={:.6} Iyz={:.6}",
+                mp.ixx, mp.iyy, mp.izz, mp.ixy, mp.ixz, mp.iyz
+            );
+        }
     }
 
     Ok(())
+}
+
+fn run_repair(input: &Path, output: &Path, tol: f64, json: bool) -> Result<(), String> {
+    let mesh = load_mesh(input)?;
+    let (repaired, rep) = repair_mesh(&mesh, tol);
+    let name = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("repaired");
+    write_mesh_output(&repaired, name, output, false, StepSchema::Ap242)?;
+
+    if json {
+        let out = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!("Repaired: {} -> {}", input.display(), output.display());
+        println!("  welded_vertices:    {}", rep.welded_vertices);
+        println!("  flipped_triangles:  {}", rep.flipped_triangles);
+        println!("  inverted_fixed:     {}", rep.inverted_components_fixed);
+        println!(
+            "  watertight:         {} -> {}",
+            rep.before.metrics.watertight, rep.after.metrics.watertight
+        );
+        println!(
+            "  signed_volume:      {:.6} -> {:.6}",
+            rep.before.metrics.signed_volume, rep.after.metrics.signed_volume
+        );
+        println!(
+            "  euler:              {} -> {}",
+            rep.before.metrics.euler_characteristic, rep.after.metrics.euler_characteristic
+        );
+    }
+    Ok(())
+}
+
+fn run_check_assembly(path: &Path, tol: f64, json: bool) -> Result<bool, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+    let asm = Assembly::from_json(&raw)
+        .map_err(|e| format!("invalid assembly JSON `{}`: {e}", path.display()))?;
+    let (_, rep) = asm
+        .solve_and_check(tol)
+        .map_err(|e| format!("assembly solve failed: {e}"))?;
+
+    if json {
+        let out = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        println!("{out}");
+    } else {
+        println!("Assembly: {}", rep.name);
+        println!("  parts:              {}", rep.part_count);
+        println!(
+            "  mates:              {} (satisfied={}, max_res={:.2e}, iters={})",
+            rep.mate_count, rep.mates_satisfied, rep.max_mate_residual, rep.iterations
+        );
+        println!("  broadphase_pairs:   {}", rep.broadphase_pairs);
+        println!(
+            "  interference:       {} (pairs={}, total_vol={:.6})",
+            rep.has_interference,
+            rep.collisions.len(),
+            rep.total_interference_volume
+        );
+        for c in &rep.collisions {
+            println!(
+                "    COLLISION {} <-> {}: vol={:.6} (tri_hits={})",
+                c.part_a, c.part_b, c.interference_volume, c.intersecting_triangle_pairs
+            );
+        }
+    }
+
+    Ok(rep.mates_satisfied && !rep.has_interference)
 }
 
 fn run_diff(a_path: &Path, b_path: &Path, tol: f64, json: bool) -> Result<bool, String> {
@@ -398,8 +655,50 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Some(Command::Inspect { mesh, json }) => match run_inspect(&mesh, json) {
+        Some(Command::ImportStep {
+            input,
+            output,
+            schema,
+            segments,
+            repair,
+            json,
+        }) => match run_import_step(&input, output.as_deref(), schema, segments, repair, json) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Inspect {
+            mesh,
+            density,
+            json,
+        }) => match run_inspect(&mesh, density, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Repair {
+            input,
+            output,
+            tol,
+            json,
+        }) => match run_repair(&input, &output, tol, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::CheckAssembly {
+            assembly,
+            tol,
+            json,
+        }) => match run_check_assembly(&assembly, tol, json) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
             Err(e) => {
                 eprintln!("error: {e}");
                 ExitCode::FAILURE
@@ -415,7 +714,7 @@ fn main() -> ExitCode {
         },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/inspect/diff commands or `cargo run -p freecad_rs-parity -- verify` for the parity harness.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/import-step/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

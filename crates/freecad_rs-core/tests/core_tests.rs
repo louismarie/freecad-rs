@@ -1207,3 +1207,560 @@ fn parallel_dag_matches_sequential_bit_for_bit() {
     assert_eq!(r_seq.evaluated_nodes.len(), r_par.evaluated_nodes.len());
     assert_eq!(seq.output_mesh().unwrap(), par.output_mesh().unwrap());
 }
+
+// =============================================================================
+// 8. Pass 3 Unit Tests: Bidirectional STEP, NURBS, Sweep, Hole, Assembly, Mass, Repair, Security
+// =============================================================================
+
+#[test]
+fn step_analytical_cylindrical_surface_and_bspline_import_watertight() {
+    // Hand-authored ISO-10303-21 STEP AP242 analytical cylinder (R=5, H=10) with
+    // CYLINDRICAL_SURFACE, PLANE caps, CIRCLE edges, and B_SPLINE_CURVE_WITH_KNOTS validation.
+    let step = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Analytical cylinder B-Rep'),'2;1');
+FILE_NAME('cyl.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'freecad-rs','freecad-rs','');
+FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));
+ENDSEC;
+DATA;
+#1=PRODUCT('ANALYTICAL_CYL','ANALYTICAL_CYL','',());
+#2=CARTESIAN_POINT('',(0.0,0.0,0.0));
+#3=CARTESIAN_POINT('',(0.0,0.0,10.0));
+#4=DIRECTION('',(0.0,0.0,1.0));
+#5=DIRECTION('',(1.0,0.0,0.0));
+#6=AXIS2_PLACEMENT_3D('',#2,#4,#5);
+#7=AXIS2_PLACEMENT_3D('',#3,#4,#5);
+#8=CARTESIAN_POINT('',(5.0,0.0,0.0));
+#9=CARTESIAN_POINT('',(5.0,0.0,10.0));
+#10=VERTEX_POINT('',#8);
+#11=VERTEX_POINT('',#9);
+#12=CIRCLE('',#6,5.0);
+#13=CIRCLE('',#7,5.0);
+#14=EDGE_CURVE('',#10,#10,#12,.T.);
+#15=EDGE_CURVE('',#11,#11,#13,.T.);
+#16=ORIENTED_EDGE('',*,*,#14,.F.);
+#17=ORIENTED_EDGE('',*,*,#15,.T.);
+#18=ORIENTED_EDGE('',*,*,#14,.T.);
+#19=ORIENTED_EDGE('',*,*,#15,.F.);
+#20=EDGE_LOOP('',(#16));
+#21=EDGE_LOOP('',(#17));
+#22=EDGE_LOOP('',(#18));
+#23=EDGE_LOOP('',(#19));
+#24=FACE_OUTER_BOUND('',#20,.T.);
+#25=FACE_OUTER_BOUND('',#21,.T.);
+#26=FACE_OUTER_BOUND('',#22,.T.);
+#27=FACE_BOUND('',#23,.T.);
+#28=PLANE('',#6);
+#29=PLANE('',#7);
+#30=CYLINDRICAL_SURFACE('',#6,5.0);
+#31=ADVANCED_FACE('',(#24),#28,.F.);
+#32=ADVANCED_FACE('',(#25),#29,.T.);
+#33=ADVANCED_FACE('',(#26,#27),#30,.T.);
+#34=CLOSED_SHELL('',(#31,#32,#33));
+#35=MANIFOLD_SOLID_BREP('ANALYTICAL_CYL',#34);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let opts = StepImportOptions {
+        curve_segments: 48,
+        ..StepImportOptions::default()
+    };
+    let (mesh, rep) = import_step_mesh_with_options(step, opts).unwrap();
+    assert!(rep.valid, "errors: {:?}", rep.errors);
+    assert_eq!(rep.product_name, "ANALYTICAL_CYL");
+    let m = analyze_mesh(&mesh);
+    assert!(m.watertight, "analytical cylinder must weld watertight");
+    assert_eq!(m.euler_characteristic, 2);
+    let expected_vol = PI * 25.0 * 10.0;
+    assert!(
+        ((m.volume - expected_vol).abs() / expected_vol) < 0.005,
+        "vol={} expected={}",
+        m.volume,
+        expected_vol
+    );
+    assert!((m.bbox_min[0] + 5.0).abs() < 1e-3);
+    assert!((m.bbox_max[0] - 5.0).abs() < 1e-3);
+    assert!((m.bbox_max[2] - 10.0).abs() < 1e-6);
+}
+
+#[test]
+fn step_cyclic_refs_and_excessive_entity_count_rejected() {
+    let cyclic = r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+DATA;
+#1=EDGE_LOOP('',(#2));
+#2=ORIENTED_EDGE('',*,*,#3,.T.);
+#3=EDGE_CURVE('',#1,#2,#1,.T.);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let err = parse_and_validate_step(cyclic).unwrap_err();
+    assert!(
+        err.to_string().contains("cyclic entity reference"),
+        "expected cyclic error, got: {err}"
+    );
+
+    let self_loop = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=EDGE_LOOP('',(#1));\nENDSEC;\nEND-ISO-10303-21;\n";
+    assert!(parse_and_validate_step(self_loop).is_err());
+
+    // Entity count limit check
+    let mut big = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+    for i in 1..=50 {
+        big.push_str(&format!("#{i}=CARTESIAN_POINT('',(0.0,0.0,0.0));\n"));
+    }
+    big.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let strict_opts = StepImportOptions {
+        max_entities: 20,
+        ..StepImportOptions::default()
+    };
+    let err_lim = parse_and_validate_step_with_options(&big, strict_opts).unwrap_err();
+    assert!(err_lim.to_string().contains("exceeds limit"));
+}
+
+#[test]
+fn nurbs_rational_circle_and_surface_derivatives_exact() {
+    // 1. Exact rational quadratic NURBS full circle of radius 10
+    let arc = NurbsCurve::rational_circle_arc(
+        Vec3(1.0, 2.0, 3.0),
+        Vec3(1.0, 0.0, 0.0),
+        Vec3(0.0, 1.0, 0.0),
+        10.0,
+        0.0,
+        2.0 * PI,
+    )
+    .unwrap();
+    for k in 0..=40 {
+        let u = (k as f64) / 40.0;
+        let p = arc.evaluate(u).unwrap();
+        let r = ((p.0 - 1.0).powi(2) + (p.1 - 2.0).powi(2)).sqrt();
+        assert!((r - 10.0).abs() < 1e-12, "u={u} r={r}");
+        assert!((p.2 - 3.0).abs() < 1e-12);
+
+        // Analytical tangent must be orthogonal to radius vector
+        let t = arc.tangent(u).unwrap();
+        let rad_vec = Vec3(p.0 - 1.0, p.1 - 2.0, 0.0);
+        assert!(t.dot(rad_vec).abs() < 1e-10);
+    }
+    let len = arc.arc_length(256).unwrap();
+    assert!((len - 20.0 * PI).abs() < 1e-2);
+
+    // 2. Periodic closed cubic B-spline
+    let per = NurbsCurve::periodic_uniform(
+        vec![
+            Vec3(10.0, 0.0, 0.0),
+            Vec3(0.0, 10.0, 0.0),
+            Vec3(-10.0, 0.0, 0.0),
+            Vec3(0.0, -10.0, 0.0),
+        ],
+        3,
+    )
+    .unwrap();
+    let (u0, u1) = per.domain().unwrap();
+    let p_start = per.evaluate(u0).unwrap();
+    let p_end = per.evaluate(u1).unwrap();
+    assert!(p_start.dist(p_end) < 1e-12);
+    let t_start = per.tangent(u0).unwrap();
+    let t_end = per.tangent(u1).unwrap();
+    assert!(t_start.dist(t_end) < 1e-12);
+
+    // 3. NURBS bilinear/bicubic surface derivatives & normal
+    let grid = vec![
+        vec![
+            Vec3(0.0, 0.0, 0.0),
+            Vec3(0.0, 5.0, 0.0),
+            Vec3(0.0, 10.0, 0.0),
+        ],
+        vec![
+            Vec3(5.0, 0.0, 0.0),
+            Vec3(5.0, 5.0, 4.0),
+            Vec3(5.0, 10.0, 0.0),
+        ],
+        vec![
+            Vec3(10.0, 0.0, 0.0),
+            Vec3(10.0, 5.0, 0.0),
+            Vec3(10.0, 10.0, 0.0),
+        ],
+    ];
+    let surf = NurbsSurface::clamped_uniform(grid, None, 2, 2).unwrap();
+    let (s_mid, su, sv) = surf.derivatives(0.5, 0.5).unwrap();
+    // At center of symmetric dome, dS/du and dS/dv have zero Z component -> normal is +Z
+    assert!((s_mid.0 - 5.0).abs() < 1e-12);
+    assert!((s_mid.1 - 5.0).abs() < 1e-12);
+    assert!((s_mid.2 - 1.0).abs() < 1e-12); // B_{1,2}(0.5)^2 * 4 = 0.5^2 * 4 = 1.0
+    assert!(su.2.abs() < 1e-12);
+    assert!(sv.2.abs() < 1e-12);
+    let n = surf.normal(0.5, 0.5).unwrap();
+    assert!(n.dist(Vec3(0.0, 0.0, 1.0)) < 1e-12);
+    let mesh = surf.tessellate(8, 8).unwrap();
+    assert_eq!(mesh.triangles.len(), 128);
+}
+
+#[test]
+fn sweep_bishop_frame_and_hole_countersink_counterbore_exact() {
+    // 1. Sweep square profile along 3D S-curve NURBS spine (has inflection point!)
+    let square = vec![
+        Vec2(-1.0, -1.0),
+        Vec2(1.0, -1.0),
+        Vec2(1.0, 1.0),
+        Vec2(-1.0, 1.0),
+    ];
+    let spine = NurbsCurve::clamped_uniform(
+        vec![
+            Vec3(0.0, 0.0, 0.0),
+            Vec3(10.0, 8.0, 4.0),
+            Vec3(20.0, -8.0, 8.0),
+            Vec3(30.0, 0.0, 12.0),
+        ],
+        None,
+        3,
+    )
+    .unwrap();
+    let pipe = sweep_profile_along_nurbs(&square, &spine, 40, SweepFrameMode::Bishop).unwrap();
+    let mp = analyze_mesh(&pipe);
+    assert!(mp.watertight);
+    assert_eq!(mp.euler_characteristic, 2);
+    let expected_vol = 4.0 * spine.arc_length(200).unwrap();
+    assert!(
+        ((mp.volume - expected_vol).abs() / expected_vol) < 0.02,
+        "pipe vol={} expected={}",
+        mp.volume,
+        expected_vol
+    );
+
+    // 2. Blind Counterbore & Through Countersink holes on 40x40x12 plate
+    let plate = make_box(40.0, 40.0, 12.0, false);
+    let cb_spec = HoleSpec {
+        origin: Vec3(12.0, 20.0, 12.0),
+        direction: Vec3(0.0, 0.0, -1.0),
+        radius: 3.0,
+        depth: Some(9.0),
+        head: HoleHead::Counterbore {
+            radius: 5.5,
+            depth: 3.0,
+        },
+        segments: 36,
+    };
+    let with_cb = hole_mesh(&plate, &cb_spec).unwrap();
+    let m_cb = analyze_mesh(&with_cb);
+    let v_cb_removed = hole_analytical_volume(&cb_spec, 12.0).unwrap();
+    assert!(m_cb.watertight);
+    assert_eq!(m_cb.euler_characteristic, 2); // blind hole keeps genus 0
+    assert!(
+        ((m_cb.volume - (19200.0 - v_cb_removed)).abs() / v_cb_removed) < 0.015,
+        "cb vol={} exp={}",
+        m_cb.volume,
+        19200.0 - v_cb_removed
+    );
+
+    let cs_spec = HoleSpec {
+        origin: Vec3(28.0, 20.0, 12.0),
+        direction: Vec3(0.0, 0.0, -1.0),
+        radius: 3.0,
+        depth: None, // through hole
+        head: HoleHead::Countersink {
+            top_radius: 6.0,
+            angle_deg: 90.0,
+        },
+        segments: 36,
+    };
+    let with_both = hole_mesh(&with_cb, &cs_spec).unwrap();
+    let m_both = analyze_mesh(&with_both);
+    let v_cs_removed = hole_analytical_volume(&cs_spec, 12.0).unwrap();
+    assert!(m_both.watertight);
+    assert_eq!(m_both.euler_characteristic, 0); // 1 through-hole => genus 1 => Euler 0
+    let exp_final = 19200.0 - v_cb_removed - v_cs_removed;
+    assert!(
+        ((m_both.volume - exp_final).abs() / exp_final) < 0.005,
+        "both vol={} exp={}",
+        m_both.volume,
+        exp_final
+    );
+}
+
+#[test]
+fn assembly_mates_and_interference_detection() {
+    // Grounded plate [0..30, 0..30, 0..10] with coaxial pin & coplanar cap + distance spacer
+    let plate = make_box(30.0, 30.0, 10.0, false);
+    let pin = make_cylinder(4.0, 15.0, 32);
+    let block = make_box(10.0, 10.0, 10.0, false);
+
+    let mut asm = Assembly::new("precision_stack");
+    asm.add_part("plate", plate.clone(), true, Transform3D::identity())
+        .unwrap();
+    asm.add_part(
+        "pin",
+        pin,
+        false,
+        Transform3D::from_euler_deg([45.0, 30.0, 10.0], [100.0, -50.0, 20.0]),
+    )
+    .unwrap();
+    asm.add_part("spacer", block, false, Transform3D::identity())
+        .unwrap();
+
+    // Pin coaxial with (15, 15, *) along +Z and bottom face coplanar with plate top face z=10
+    asm.add_mate(Mate::Coaxial {
+        part_a: "plate".into(),
+        axis_a_origin: [15.0, 15.0, 10.0],
+        axis_a_dir: [0.0, 0.0, 1.0],
+        part_b: "pin".into(),
+        axis_b_origin: [0.0, 0.0, 0.0],
+        axis_b_dir: [0.0, 0.0, 1.0],
+        offset: None,
+        flip: false,
+    })
+    .unwrap();
+    asm.add_mate(Mate::Coplanar {
+        part_a: "plate".into(),
+        plane_a_point: [15.0, 15.0, 10.0],
+        plane_a_normal: [0.0, 0.0, 1.0],
+        part_b: "pin".into(),
+        plane_b_point: [0.0, 0.0, 0.0],
+        plane_b_normal: [0.0, 0.0, -1.0],
+        anti_aligned: true,
+        offset: 0.0,
+    })
+    .unwrap();
+    // Spacer placed at exact distance 5 mm past plate +X face (x = 35..45)
+    asm.add_mate(Mate::Distance {
+        part_a: "plate".into(),
+        point_a: [30.0, 0.0, 0.0],
+        part_b: "spacer".into(),
+        point_b: [0.0, 0.0, 0.0],
+        direction: [1.0, 0.0, 0.0],
+        distance: 5.0,
+    })
+    .unwrap();
+
+    let (_, rep) = asm.solve_and_check(1e-6).unwrap();
+    assert!(rep.mates_satisfied, "residuals: {:?}", rep.mate_residuals);
+    assert!(rep.max_mate_residual < 1e-9);
+    assert!(
+        !rep.has_interference,
+        "flush mated assembly must not collide"
+    );
+
+    // Colliding assembly: two 10x10x10 boxes overlapping by 4x10x10 = 400 mm^3
+    let mut bad = Assembly::new("collision_case");
+    bad.add_part(
+        "box_a",
+        make_box(10.0, 10.0, 10.0, false),
+        true,
+        Transform3D::identity(),
+    )
+    .unwrap();
+    bad.add_part(
+        "box_b",
+        make_box(10.0, 10.0, 10.0, false),
+        false,
+        Transform3D::identity(),
+    )
+    .unwrap();
+    bad.add_mate(Mate::Rigid {
+        part_a: "box_a".into(),
+        part_b: "box_b".into(),
+        offset: [6.0, 0.0, 0.0],
+        rotation_deg: [0.0, 0.0, 0.0],
+    })
+    .unwrap();
+    let (_, bad_rep) = bad.solve_and_check(1e-6).unwrap();
+    assert!(bad_rep.mates_satisfied);
+    assert!(bad_rep.has_interference);
+    assert_eq!(bad_rep.collisions.len(), 1);
+    assert!((bad_rep.total_interference_volume - 400.0).abs() < 1e-4);
+}
+
+#[test]
+fn mass_properties_match_closed_form_analytical_inertia() {
+    // 1. Box 10 x 20 x 30 shifted far from origin, density = 2.7
+    let b = translate_mesh(make_box(10.0, 20.0, 30.0, false), 500.0, -300.0, 120.0);
+    let rho = 2.7;
+    let mp = compute_mass_properties(&b, rho).unwrap();
+    let m = 10.0 * 20.0 * 30.0 * rho;
+    assert!((mp.volume - 6000.0).abs() < 1e-6);
+    assert!((mp.mass - m).abs() < 1e-6);
+    assert!((mp.center_of_mass[0] - 505.0).abs() < 1e-9);
+    assert!((mp.center_of_mass[1] + 290.0).abs() < 1e-9);
+    assert!((mp.center_of_mass[2] - 135.0).abs() < 1e-9);
+    assert!((mp.ixx - m * (400.0 + 900.0) / 12.0).abs() < 1e-5);
+    assert!((mp.iyy - m * (100.0 + 900.0) / 12.0).abs() < 1e-5);
+    assert!((mp.izz - m * (100.0 + 400.0) / 12.0).abs() < 1e-5);
+    assert!(mp.ixy.abs() < 1e-6);
+    assert!(mp.ixz.abs() < 1e-6);
+    assert!(mp.iyz.abs() < 1e-6);
+
+    // 2. Cylinder R=6, H=20
+    let cyl = make_cylinder(6.0, 20.0, 96);
+    let mpc = compute_mass_properties(&cyl, 1.0).unwrap();
+    let exp_izz = 0.5 * mpc.mass * 36.0;
+    let exp_ixx = mpc.mass * (3.0 * 36.0 + 400.0) / 12.0;
+    assert!(((mpc.izz - exp_izz).abs() / exp_izz) < 0.005);
+    assert!(((mpc.ixx - exp_ixx).abs() / exp_ixx) < 0.005);
+    assert!((mpc.center_of_mass[2] - 10.0).abs() < 1e-6);
+
+    // 3. Sphere R=10: I = 2/5 m R^2
+    let sph = make_sphere(10.0, 64, 32).unwrap();
+    let mps = compute_mass_properties(&sph, 1.0).unwrap();
+    let exp_is = 0.4 * mps.mass * 100.0;
+    assert!(((mps.ixx - exp_is).abs() / exp_is) < 0.01);
+    assert!(((mps.iyy - exp_is).abs() / exp_is) < 0.01);
+    assert!(((mps.izz - exp_is).abs() / exp_is) < 0.01);
+}
+
+#[test]
+fn repair_mesh_fixes_scrambled_winding_and_inverted_normals() {
+    let mut b = make_box(10.0, 20.0, 30.0, false);
+    // Flip half the triangles arbitrarily + duplicate vertices
+    for (idx, tri) in b.triangles.iter_mut().enumerate() {
+        if idx % 2 == 0 {
+            tri.swap(1, 2);
+        }
+    }
+    let diag_bad = diagnose_mesh(&b);
+    assert!(!diag_bad.metrics.watertight);
+    assert!(diag_bad.inconsistently_oriented_edges > 0);
+
+    let (repaired, rep) = repair_mesh(&b, 1e-6);
+    assert!(rep.after.metrics.watertight);
+    assert!(rep.after.metrics.signed_volume > 0.0);
+    assert!((rep.after.metrics.volume - 6000.0).abs() < 1e-6);
+    assert_eq!(rep.after.metrics.euler_characteristic, 2);
+    assert_eq!(rep.after.inconsistently_oriented_edges, 0);
+    assert!(rep.flipped_triangles > 0);
+    assert_eq!(analyze_mesh(&repaired).euler_characteristic, 2);
+}
+
+#[test]
+fn fcstd_security_rejects_zip_bomb_and_path_traversal() {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    // 1. Path traversal `../evil.txt`
+    let mut trav_buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut trav_buf);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zw.start_file("../evil.txt", opts).unwrap();
+        zw.write_all(b"pwned").unwrap();
+        zw.start_file("Document.xml", opts).unwrap();
+        zw.write_all(b"<Document SchemaVersion=\"4\"/>").unwrap();
+        zw.finish().unwrap();
+    }
+    let err_trav = read_fcstd_bytes(&trav_buf.into_inner()).unwrap_err();
+    assert!(
+        err_trav.to_string().contains("path traversal"),
+        "expected path traversal error, got: {err_trav}"
+    );
+
+    // 2. High-ratio deflate zip-bomb (512 KiB of zeroes compresses to < 1 KiB -> > 500x ratio)
+    let mut bomb_buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut bomb_buf);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zw.start_file("Document.xml", opts).unwrap();
+        zw.write_all(&vec![b'A'; 512 * 1024]).unwrap();
+        zw.finish().unwrap();
+    }
+    let err_bomb = read_fcstd_bytes(&bomb_buf.into_inner()).unwrap_err();
+    assert!(
+        err_bomb.to_string().contains("zip-bomb guard"),
+        "expected zip-bomb error, got: {err_bomb}"
+    );
+}
+
+// =============================================================================
+// 9. Pass 3 Adversarial Proptest Fuzzing
+// =============================================================================
+
+proptest! {
+    #[test]
+    fn prop_cyclic_and_malformed_step_never_panics(
+        n in 2usize..20,
+        body in "[A-Z0-9_#(),.' ;\\-\\n]{0,200}"
+    ) {
+        // Explicit synthetic cyclic STEP file must always return Err(StepError)
+        let mut cyc = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+        for i in 1..=n {
+            let next = if i == n { 1 } else { i + 1 };
+            cyc.push_str(&format!("#{i}=EDGE_LOOP('',(#{next}));\n"));
+        }
+        cyc.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+        prop_assert!(parse_and_validate_step(&cyc).is_err());
+
+        // Random STEP-like payload must never panic
+        let wrapped = format!("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n{body}\nENDSEC;\nEND-ISO-10303-21;\n");
+        let _ = parse_and_validate_step(&wrapped);
+        let _ = import_step_mesh(&wrapped);
+    }
+
+    #[test]
+    fn prop_extreme_nurbs_inputs_never_panic(
+        degree in 0usize..12,
+        n_ctrl in 0usize..10,
+        knots in prop::collection::vec(-100.0f64..100.0, 0..24),
+        weights in prop::collection::vec(-10.0f64..10.0, 0..10),
+        u in -5.0f64..5.0,
+    ) {
+        let pts: Vec<Vec3> = (0..n_ctrl)
+            .map(|i| Vec3(i as f64, (i * i) as f64, 0.0))
+            .collect();
+        if let Ok(curve) = NurbsCurve::new(pts, weights, degree, knots, false) {
+            let _ = curve.evaluate(u);
+            let _ = curve.evaluate_derivatives(u);
+            let _ = curve.sample(8);
+        }
+    }
+
+    #[test]
+    fn prop_mass_properties_box_exact_inertia(
+        sx in 1.0f64..40.0,
+        sy in 1.0f64..40.0,
+        sz in 1.0f64..40.0,
+        ox in -200.0f64..200.0,
+        oy in -200.0f64..200.0,
+        oz in -200.0f64..200.0,
+        density in 0.5f64..10.0,
+    ) {
+        let b = translate_mesh(make_box(sx, sy, sz, false), ox, oy, oz);
+        let mp = compute_mass_properties(&b, density).unwrap();
+        let m = sx * sy * sz * density;
+        prop_assert!(((mp.mass - m).abs() / m) < 1e-9);
+        prop_assert!((mp.center_of_mass[0] - (ox + sx * 0.5)).abs() < 1e-8);
+        prop_assert!((mp.center_of_mass[1] - (oy + sy * 0.5)).abs() < 1e-8);
+        prop_assert!((mp.center_of_mass[2] - (oz + sz * 0.5)).abs() < 1e-8);
+        let exp_ixx = m * (sy * sy + sz * sz) / 12.0;
+        let exp_iyy = m * (sx * sx + sz * sz) / 12.0;
+        let exp_izz = m * (sx * sx + sy * sy) / 12.0;
+        prop_assert!(((mp.ixx - exp_ixx).abs() / exp_ixx) < 1e-8);
+        prop_assert!(((mp.iyy - exp_iyy).abs() / exp_iyy) < 1e-8);
+        prop_assert!(((mp.izz - exp_izz).abs() / exp_izz) < 1e-8);
+        prop_assert!(mp.ixy.abs() < 1e-6 * exp_ixx.max(1.0));
+    }
+
+    #[test]
+    fn prop_degenerate_features_never_panic(
+        r in -5.0f64..20.0,
+        d in -5.0f64..20.0,
+        cb_r in -5.0f64..20.0,
+        cb_d in -5.0f64..20.0,
+    ) {
+        let base = make_box(20.0, 20.0, 10.0, false);
+        let spec = HoleSpec {
+            origin: Vec3(10.0, 10.0, 10.0),
+            direction: Vec3(0.0, 0.0, -1.0),
+            radius: r,
+            depth: Some(d),
+            head: HoleHead::Counterbore { radius: cb_r, depth: cb_d },
+            segments: 16,
+        };
+        let _ = hole_analytical_volume(&spec, 10.0);
+        if r > 0.5 && r < 4.0 && d > 2.0 && d < 9.0 && cb_r > r + 0.5 && cb_r < 6.0 && cb_d > 0.5 && cb_d < d - 0.5 {
+            let res = hole_mesh(&base, &spec);
+            prop_assert!(res.is_ok());
+        } else if r <= 0.0 || d <= 0.0 || cb_r <= r || cb_d <= 0.0 || cb_d >= d {
+            prop_assert!(hole_mesh(&base, &spec).is_err());
+        }
+    }
+}

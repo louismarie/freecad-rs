@@ -1,0 +1,24 @@
+{
+  "kind": "step_roundtrip",
+  "schema": "ap242",
+  "max_hausdorff": 1e-4,
+  "document": {
+    "name": "step_rt_csg_boolean",
+    "features": [
+      { "id": "a", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 10.0 },
+      { "id": "b_raw", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 10.0 },
+      { "id": "b", "op": "translate", "input": "b_raw", "dx": 10.0, "dy": 0.0, "dz": 0.0 },
+      { "id": "fused", "op": "boolean_union", "left": "a", "right": "b" },
+      { "id": "hole_cyl", "op": "cylinder", "radius": 4.0, "height": 14.0, "segments": 24 },
+      { "id": "hole_pos", "op": "translate", "input": "hole_cyl", "dx": 15.0, "dy": 10.0, "dz": -2.0 },
+      { "id": "solid", "op": "boolean_cut", "base": "fused", "tool": "hole_pos" }
+    ],
+    "output": "solid"
+  },
+  "expected_volume_approx": 5497.34518,
+  "tolerance_pct": 0.6,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [30.0, 20.0, 10.0],
+  "expected_euler": 0,
+  "expect_watertight": true
+}

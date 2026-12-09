@@ -2,12 +2,14 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, diff_meshes, export_drawing_dxf, export_drawing_svg, export_step,
-    import_step_mesh, pack_fcstd_xml, pad_polygon, parse_step_summary, read_fcstd_bytes, read_obj,
-    read_stl_auto, validate_dxf_r12, validate_svg_drawing, write_fcstd_bytes, write_obj,
-    write_step_summary, write_stl_ascii, write_stl_binary, Document, DocumentSpec, DofStatus,
-    DrawingOptions, ExprValue, FeatureOp, MeshMetrics, ProjectionView, Sketch2D, StepExportOptions,
-    StepSchema,
+    analyze_mesh, compute_mass_properties, diff_meshes, export_drawing_dxf, export_drawing_svg,
+    export_step, import_step_mesh, import_step_mesh_with_options, pack_fcstd_xml, pad_polygon,
+    parse_and_validate_step, parse_and_validate_step_with_options, parse_step_summary,
+    read_fcstd_bytes, read_obj, read_stl_auto, repair_mesh, validate_dxf_r12, validate_svg_drawing,
+    verify_step_roundtrip, write_fcstd_bytes, write_obj, write_step_summary, write_stl_ascii,
+    write_stl_binary, Assembly, AssemblySpec, Document, DocumentSpec, DofStatus, DrawingOptions,
+    ExprValue, FeatureOp, MeshMetrics, NurbsCurve, NurbsSurface, ProjectionView, Sketch2D,
+    StepExportOptions, StepImportOptions, StepSchema, Vec3,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -908,6 +910,440 @@ fn eval_100_feature_parallel_bench_fixture(
     Ok((ok, detail))
 }
 
+fn eval_step_roundtrip_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let schema = match fixture
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ap214")
+    {
+        "ap242" => StepSchema::Ap242,
+        _ => StepSchema::Ap214,
+    };
+    let max_hd = fixture
+        .get("max_hausdorff")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-4);
+
+    if let Some(raw_step) = fixture
+        .get("analytical_step")
+        .and_then(serde_json::Value::as_str)
+    {
+        let segs = fixture
+            .get("curve_segments")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(48) as usize;
+        let imp_opts = StepImportOptions {
+            curve_segments: segs,
+            ..StepImportOptions::default()
+        };
+        let (imported, val_rep) = import_step_mesh_with_options(raw_step, imp_opts)?;
+        let m_imp = analyze_mesh(&imported);
+        let exp_opts = StepExportOptions {
+            schema,
+            product_name: val_rep.product_name.clone(),
+            ..StepExportOptions::default()
+        };
+        let rt = verify_step_roundtrip(&imported, &exp_opts, max_hd)?;
+        let (mesh_ok, mesh_detail) = check_mesh_expectations(fixture, &m_imp);
+        let ok = val_rep.valid && rt.conserved && mesh_ok;
+        let detail = format!(
+            "analytical_ents={} rt_ents={} hd={:.2e} vol_rel={:.2e} | {mesh_detail}",
+            val_rep.total_entities, rt.entity_count, rt.hausdorff_distance, rt.volume_rel_diff
+        );
+        return Ok((ok, detail));
+    }
+
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?;
+    let exp_opts = StepExportOptions {
+        schema,
+        product_name: doc.name.clone(),
+        ..StepExportOptions::default()
+    };
+    let rt = verify_step_roundtrip(orig, &exp_opts, max_hd)?;
+    let (imported, _) = import_step_mesh(&export_step(orig, &exp_opts)?)?;
+    let m_imp = analyze_mesh(&imported);
+    let (mesh_ok, _) = check_mesh_expectations(fixture, &m_imp);
+    let ok = rt.conserved && mesh_ok;
+    let detail = format!(
+        "schema={} ents={} vol={:.3} vol_rel={:.2e} area_rel={:.2e} bbox_err={:.2e} hd={:.2e} wt={} euler={}",
+        rt.schema,
+        rt.entity_count,
+        rt.imported_volume,
+        rt.volume_rel_diff,
+        rt.area_rel_diff,
+        rt.bbox_max_diff,
+        rt.hausdorff_distance,
+        rt.imported_watertight,
+        rt.imported_euler
+    );
+    Ok((ok, detail))
+}
+
+fn eval_nurbs_eval_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let radius = fixture
+        .get("circle_radius")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(10.0);
+    let circle = NurbsCurve::rational_circle_arc(
+        Vec3::ZERO,
+        Vec3(1.0, 0.0, 0.0),
+        Vec3(0.0, 1.0, 0.0),
+        radius,
+        0.0,
+        2.0 * std::f64::consts::PI,
+    )?;
+
+    let mut max_rad_err = 0.0f64;
+    let mut max_tan_dot = 0.0f64;
+    for k in 0..=40 {
+        let u = (k as f64) / 40.0;
+        let p = circle.evaluate(u)?;
+        let t = circle.tangent(u)?;
+        max_rad_err = max_rad_err.max((p.norm() - radius).abs());
+        max_tan_dot = max_tan_dot.max(p.dot(t).abs());
+    }
+    let arc_len = circle.arc_length(256)?;
+    let expected_len = 2.0 * std::f64::consts::PI * radius;
+    let len_rel_err = (arc_len - expected_len).abs() / expected_len;
+
+    // Periodic cubic B-spline C2 seam continuity check
+    let periodic = NurbsCurve::periodic_uniform(
+        vec![
+            Vec3(radius, 0.0, 0.0),
+            Vec3(0.0, radius, 0.0),
+            Vec3(-radius, 0.0, 0.0),
+            Vec3(0.0, -radius, 0.0),
+        ],
+        3,
+    )?;
+    let (u0, u1) = periodic.domain()?;
+    let seam_pos_err = periodic.evaluate(u0)?.dist(periodic.evaluate(u1)?);
+    let seam_tan_err = periodic.tangent(u0)?.dist(periodic.tangent(u1)?);
+
+    // Quadratic tensor-product NURBS dome surface
+    let dome_h = fixture
+        .get("dome_control_z")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(8.0);
+    let grid = vec![
+        vec![
+            Vec3(0.0, 0.0, 0.0),
+            Vec3(0.0, 5.0, 0.0),
+            Vec3(0.0, 10.0, 0.0),
+        ],
+        vec![
+            Vec3(5.0, 0.0, 0.0),
+            Vec3(5.0, 5.0, dome_h),
+            Vec3(5.0, 10.0, 0.0),
+        ],
+        vec![
+            Vec3(10.0, 0.0, 0.0),
+            Vec3(10.0, 5.0, 0.0),
+            Vec3(10.0, 10.0, 0.0),
+        ],
+    ];
+    let surf = NurbsSurface::clamped_uniform(grid, None, 2, 2)?;
+    let center_pt = surf.evaluate(0.5, 0.5)?;
+    let center_n = surf.normal(0.5, 0.5)?;
+    let expected_center_z = 0.25 * dome_h; // B_{1,2}(0.5)^2 = 0.25
+    let surf_z_err = (center_pt.2 - expected_center_z).abs();
+    let surf_n_err = center_n.dist(Vec3(0.0, 0.0, 1.0));
+    let tess = surf.tessellate(8, 8)?;
+
+    let ok = max_rad_err < 1e-11
+        && max_tan_dot < 1e-9
+        && len_rel_err < 1e-3
+        && seam_pos_err < 1e-12
+        && seam_tan_err < 1e-12
+        && surf_z_err < 1e-12
+        && surf_n_err < 1e-12
+        && tess.triangles.len() == 128;
+
+    let detail = format!(
+        "circle_rad_err={max_rad_err:.2e} len_rel={len_rel_err:.2e} seam={seam_pos_err:.2e} dome_z={:.3} tris={}",
+        center_pt.2,
+        tess.triangles.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_assembly_check_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: AssemblySpec = serde_json::from_value(fixture["assembly"].clone())?;
+    let asm = Assembly::from_spec(spec)?;
+    let tol = fixture
+        .get("mate_tol")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-5);
+    let (_, rep) = asm.solve_and_check(tol)?;
+
+    let exp_sat = fixture
+        .get("expected_mates_satisfied")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    let exp_inter = fixture
+        .get("expected_has_interference")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+
+    let mut ok = rep.mates_satisfied == exp_sat && rep.has_interference == exp_inter;
+    if let Some(exp_cnt) = fixture
+        .get("expected_collision_count")
+        .and_then(serde_json::Value::as_u64)
+    {
+        if rep.collisions.len() != exp_cnt as usize {
+            ok = false;
+        }
+    }
+    if let Some(exp_vol) = fixture
+        .get("expected_interference_volume")
+        .and_then(serde_json::Value::as_f64)
+    {
+        let vol_tol = fixture
+            .get("volume_abs_tol")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(1e-2);
+        if (rep.total_interference_volume - exp_vol).abs() > vol_tol {
+            ok = false;
+        }
+    }
+
+    let detail = format!(
+        "parts={} mates={} max_res={:.2e} iters={} bp={} inter={} inter_vol={:.3}",
+        rep.part_count,
+        rep.mate_count,
+        rep.max_mate_residual,
+        rep.iterations,
+        rep.broadphase_pairs,
+        rep.has_interference,
+        rep.total_interference_volume
+    );
+    Ok((ok, detail))
+}
+
+fn eval_mass_properties_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+    let density = fixture
+        .get("density")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1.0);
+    let rel_tol = fixture
+        .get("rel_tol")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-6);
+    let mp = compute_mass_properties(mesh, density)?;
+
+    let mut ok = true;
+    let mut check_val = |key: &str, actual: f64| {
+        if let Some(exp) = fixture.get(key).and_then(serde_json::Value::as_f64) {
+            let denom = exp.abs().max(1.0);
+            if (actual - exp).abs() / denom > rel_tol {
+                ok = false;
+            }
+        }
+    };
+    check_val("expected_volume", mp.volume);
+    check_val("expected_mass", mp.mass);
+    check_val("expected_ixx", mp.ixx);
+    check_val("expected_iyy", mp.iyy);
+    check_val("expected_izz", mp.izz);
+    check_val("expected_ixy", mp.ixy);
+    check_val("expected_ixz", mp.ixz);
+    check_val("expected_iyz", mp.iyz);
+
+    if let Some(com) = fixture
+        .get("expected_com")
+        .and_then(serde_json::Value::as_array)
+    {
+        for (i, v) in com.iter().enumerate().take(3) {
+            if let Some(ev) = v.as_f64() {
+                if (mp.center_of_mass[i] - ev).abs() > 1e-4 {
+                    ok = false;
+                }
+            }
+        }
+    }
+
+    let detail = format!(
+        "vol={:.2} mass={:.2} com=[{:.2},{:.2},{:.2}] I=[{:.2},{:.2},{:.2}]",
+        mp.volume,
+        mp.mass,
+        mp.center_of_mass[0],
+        mp.center_of_mass[1],
+        mp.center_of_mass[2],
+        mp.ixx,
+        mp.iyy,
+        mp.izz
+    );
+    Ok((ok, detail))
+}
+
+fn eval_mesh_repair_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?.clone();
+    let m_orig = analyze_mesh(&orig);
+
+    let mut corrupt = orig.clone();
+    if fixture
+        .get("scramble_even_tris")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+    {
+        for (idx, tri) in corrupt.triangles.iter_mut().enumerate() {
+            if idx % 2 == 0 {
+                tri.swap(1, 2);
+            }
+        }
+    }
+    if fixture
+        .get("invert_all")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        corrupt.flip_winding();
+    }
+    if fixture
+        .get("duplicate_first_tri")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+    {
+        if let Some(&first) = corrupt.triangles.first() {
+            corrupt.triangles.push(first);
+        }
+    }
+
+    let (repaired, rep) = repair_mesh(&corrupt, 1e-6);
+    let m_after = analyze_mesh(&repaired);
+    let ok = !rep.before.metrics.watertight
+        && m_after.watertight
+        && m_after.signed_volume > 0.0
+        && (m_after.volume - m_orig.volume).abs() < 1e-4
+        && m_after.euler_characteristic == m_orig.euler_characteristic
+        && rep.after.inconsistently_oriented_edges == 0;
+
+    let detail = format!(
+        "wt:{}->{} svol:{:.1}->{:.1} flipped={} dup_drop={} euler={}",
+        rep.before.metrics.watertight,
+        m_after.watertight,
+        rep.before.metrics.signed_volume,
+        m_after.signed_volume,
+        rep.flipped_triangles,
+        rep.dropped_duplicate_triangles,
+        m_after.euler_characteristic
+    );
+    Ok((ok, detail))
+}
+
+fn eval_security_step_guard_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let cycle_len = fixture
+        .get("cycle_len")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(10) as usize;
+    let entity_limit = fixture
+        .get("entity_limit")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(50) as usize;
+
+    let mut cyc = String::from(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n",
+    );
+    for i in 1..=cycle_len {
+        let next = if i == cycle_len { 1 } else { i + 1 };
+        cyc.push_str(&format!("#{i}=EDGE_LOOP('',(#{next}));\n"));
+    }
+    cyc.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let cyc_rejected = match parse_and_validate_step(&cyc) {
+        Err(e) => e.to_string().contains("cyclic"),
+        Ok(_) => false,
+    };
+
+    let mut big = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+    for i in 1..=(entity_limit + 25) {
+        big.push_str(&format!("#{i}=CARTESIAN_POINT('',(0.0,0.0,0.0));\n"));
+    }
+    big.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let lim_rejected = match parse_and_validate_step_with_options(
+        &big,
+        StepImportOptions {
+            max_entities: entity_limit,
+            ..StepImportOptions::default()
+        },
+    ) {
+        Err(e) => e.to_string().contains("exceeds limit"),
+        Ok(_) => false,
+    };
+
+    let ok = cyc_rejected && lim_rejected;
+    let detail = format!("cyclic_rejected={cyc_rejected} limit_rejected={lim_rejected}");
+    Ok((ok, detail))
+}
+
+fn eval_security_fcstd_guard_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let bomb_kb = fixture
+        .get("bomb_kb")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(512) as usize;
+
+    // 1. Path traversal archive
+    let mut trav_buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut trav_buf);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zw.start_file("../../escape.txt", opts)?;
+        zw.write_all(b"escape")?;
+        zw.start_file("Document.xml", opts)?;
+        zw.write_all(b"<Document SchemaVersion=\"4\"/>")?;
+        zw.finish()?;
+    }
+    let trav_rejected = match read_fcstd_bytes(&trav_buf.into_inner()) {
+        Err(e) => e.to_string().contains("path traversal"),
+        Ok(_) => false,
+    };
+
+    // 2. Deflate zip-bomb archive
+    let mut bomb_buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut bomb_buf);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zw.start_file("Document.xml", opts)?;
+        zw.write_all(&vec![b'0'; bomb_kb * 1024])?;
+        zw.finish()?;
+    }
+    let bomb_rejected = match read_fcstd_bytes(&bomb_buf.into_inner()) {
+        Err(e) => e.to_string().contains("zip-bomb guard"),
+        Ok(_) => false,
+    };
+
+    let ok = trav_rejected && bomb_rejected;
+    let detail = format!("traversal_rejected={trav_rejected} zipbomb_rejected={bomb_rejected}");
+    Ok((ok, detail))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -916,11 +1352,18 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("io_roundtrip") => eval_io_roundtrip_fixture(&fixture),
         Some("dag_50_feature_bench") => eval_50_feature_bench_fixture(&fixture),
         Some("step_brep") => eval_step_brep_fixture(&fixture),
+        Some("step_roundtrip") => eval_step_roundtrip_fixture(&fixture),
         Some("fcstd_roundtrip") => eval_fcstd_roundtrip_fixture(&fixture),
         Some("fcstd_native_xml") => eval_fcstd_native_xml_fixture(&fixture),
         Some("drawing_svg") => eval_drawing_svg_fixture(&fixture),
         Some("drawing_dxf") => eval_drawing_dxf_fixture(&fixture),
         Some("dag_100_feature_parallel_bench") => eval_100_feature_parallel_bench_fixture(&fixture),
+        Some("nurbs_eval") => eval_nurbs_eval_fixture(&fixture),
+        Some("assembly_check") => eval_assembly_check_fixture(&fixture),
+        Some("mass_properties") => eval_mass_properties_fixture(&fixture),
+        Some("mesh_repair") => eval_mesh_repair_fixture(&fixture),
+        Some("security_step_guard") => eval_security_step_guard_fixture(&fixture),
+        Some("security_fcstd_guard") => eval_security_fcstd_guard_fixture(&fixture),
         _ => eval_legacy_fixture(&fixture),
     }
 }

@@ -1,6 +1,7 @@
+use crate::error::{CadError, CadResult};
 use crate::math::{point_to_triangle_dist_sq, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{Add, Sub};
 
 /// Indexed triangle mesh representation.
@@ -610,4 +611,462 @@ pub fn diff_meshes(a: &TriangleMesh, b: &TriangleMesh, tolerance: f64) -> MeshDi
         tolerance,
         within_tolerance,
     }
+}
+
+/// Exact engineering mass properties of a solid mesh computed via signed-tetrahedron
+/// divergence-theorem integration (shift-stabilized for arbitrary world-space offsets).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MassProperties {
+    pub density: f64,
+    pub volume: f64,
+    pub mass: f64,
+    pub surface_area: f64,
+    pub center_of_mass: [f64; 3],
+    /// Principal-frame-aligned 3x3 inertia tensor about the center of mass:
+    /// `[[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]]`,
+    /// where `Ixx = rho * int (y^2 + z^2) dV` and `Ixy = -rho * int (x * y) dV`.
+    pub inertia_tensor_com: [[f64; 3]; 3],
+    pub ixx: f64,
+    pub iyy: f64,
+    pub izz: f64,
+    pub ixy: f64,
+    pub ixz: f64,
+    pub iyz: f64,
+}
+
+/// Compute exact analytical mass, volume, surface area, center of mass, and inertia tensor
+/// (`Ixx, Iyy, Izz, Ixy, Ixz, Iyz`) about the center of mass for a closed triangle mesh.
+pub fn compute_mass_properties(mesh: &TriangleMesh, density: f64) -> CadResult<MassProperties> {
+    if !density.is_finite() || density <= 0.0 {
+        return Err(CadError::InvalidParameter {
+            name: "density".to_string(),
+            reason: "density must be finite and strictly positive".to_string(),
+        });
+    }
+    if mesh.triangles.is_empty() || mesh.vertices.is_empty() {
+        return Err(CadError::InvalidGeometry(
+            "cannot compute mass properties of empty mesh".to_string(),
+        ));
+    }
+
+    // Shift vertices near the origin using the AABB center to avoid catastrophic cancellation
+    let m = analyze_mesh(mesh);
+    let shift = Vec3(
+        0.5 * (m.bbox_min[0] + m.bbox_max[0]),
+        0.5 * (m.bbox_min[1] + m.bbox_max[1]),
+        0.5 * (m.bbox_min[2] + m.bbox_max[2]),
+    );
+
+    let mut vol6_sum = 0.0;
+    let mut cx_sum = 0.0;
+    let mut cy_sum = 0.0;
+    let mut cz_sum = 0.0;
+    let mut m_xx = 0.0;
+    let mut m_yy = 0.0;
+    let mut m_zz = 0.0;
+    let mut m_xy = 0.0;
+    let mut m_xz = 0.0;
+    let mut m_yz = 0.0;
+    let mut area = 0.0;
+
+    for &[i0, i1, i2] in &mesh.triangles {
+        let (Some(&va), Some(&vb), Some(&vc)) = (
+            mesh.vertices.get(i0),
+            mesh.vertices.get(i1),
+            mesh.vertices.get(i2),
+        ) else {
+            continue;
+        };
+        if !va.is_finite() || !vb.is_finite() || !vc.is_finite() {
+            return Err(CadError::InvalidGeometry(
+                "mesh contains non-finite vertex coordinates".to_string(),
+            ));
+        }
+
+        let a = va.sub(shift);
+        let b = vb.sub(shift);
+        let c = vc.sub(shift);
+
+        area += 0.5 * b.sub(a).cross(c.sub(a)).norm();
+
+        let dv6 = a.dot(b.cross(c));
+        let dv = dv6 / 6.0;
+        vol6_sum += dv6;
+
+        cx_sum += dv6 * (a.0 + b.0 + c.0);
+        cy_sum += dv6 * (a.1 + b.1 + c.1);
+        cz_sum += dv6 * (a.2 + b.2 + c.2);
+
+        m_xx += dv * (a.0 * a.0 + b.0 * b.0 + c.0 * c.0 + a.0 * b.0 + b.0 * c.0 + c.0 * a.0) / 10.0;
+        m_yy += dv * (a.1 * a.1 + b.1 * b.1 + c.1 * c.1 + a.1 * b.1 + b.1 * c.1 + c.1 * a.1) / 10.0;
+        m_zz += dv * (a.2 * a.2 + b.2 * b.2 + c.2 * c.2 + a.2 * b.2 + b.2 * c.2 + c.2 * a.2) / 10.0;
+
+        m_xy += dv
+            * (2.0 * a.0 * a.1
+                + 2.0 * b.0 * b.1
+                + 2.0 * c.0 * c.1
+                + a.0 * b.1
+                + a.1 * b.0
+                + b.0 * c.1
+                + b.1 * c.0
+                + c.0 * a.1
+                + c.1 * a.0)
+            / 20.0;
+        m_xz += dv
+            * (2.0 * a.0 * a.2
+                + 2.0 * b.0 * b.2
+                + 2.0 * c.0 * c.2
+                + a.0 * b.2
+                + a.2 * b.0
+                + b.0 * c.2
+                + b.2 * c.0
+                + c.0 * a.2
+                + c.2 * a.0)
+            / 20.0;
+        m_yz += dv
+            * (2.0 * a.1 * a.2
+                + 2.0 * b.1 * b.2
+                + 2.0 * c.1 * c.2
+                + a.1 * b.2
+                + a.2 * b.1
+                + b.1 * c.2
+                + b.2 * c.1
+                + c.1 * a.2
+                + c.2 * a.1)
+            / 20.0;
+    }
+
+    let signed_vol = vol6_sum / 6.0;
+    if signed_vol.abs() <= 1e-15 {
+        return Err(CadError::InvalidGeometry(
+            "mesh has zero enclosed volume; mass properties undefined".to_string(),
+        ));
+    }
+
+    // Normalize sign if mesh winding was inverted
+    let sign = if signed_vol < 0.0 { -1.0 } else { 1.0 };
+    let volume = signed_vol * sign;
+    let mass = volume * density;
+
+    let com_local = Vec3(
+        (cx_sum * sign) / (24.0 * volume),
+        (cy_sum * sign) / (24.0 * volume),
+        (cz_sum * sign) / (24.0 * volume),
+    );
+    let com_world = com_local.add(shift);
+
+    // Parallel-axis shift to center of mass
+    let s_xx = m_xx * sign - volume * com_local.0 * com_local.0;
+    let s_yy = m_yy * sign - volume * com_local.1 * com_local.1;
+    let s_zz = m_zz * sign - volume * com_local.2 * com_local.2;
+    let s_xy = m_xy * sign - volume * com_local.0 * com_local.1;
+    let s_xz = m_xz * sign - volume * com_local.0 * com_local.2;
+    let s_yz = m_yz * sign - volume * com_local.1 * com_local.2;
+
+    let clean_zero = |v: f64| if v.abs() < 1e-12 { 0.0 } else { v };
+    let ixx = clean_zero(density * (s_yy + s_zz));
+    let iyy = clean_zero(density * (s_xx + s_zz));
+    let izz = clean_zero(density * (s_xx + s_yy));
+    let ixy = clean_zero(-density * s_xy);
+    let ixz = clean_zero(-density * s_xz);
+    let iyz = clean_zero(-density * s_yz);
+
+    Ok(MassProperties {
+        density,
+        volume,
+        mass,
+        surface_area: area,
+        center_of_mass: [com_world.0, com_world.1, com_world.2],
+        inertia_tensor_com: [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
+        ixx,
+        iyy,
+        izz,
+        ixy,
+        ixz,
+        iyz,
+    })
+}
+
+/// Topological and geometric health diagnostics for a triangle mesh.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MeshDiagnostics {
+    pub metrics: MeshMetrics,
+    pub degenerate_triangles: usize,
+    pub duplicate_triangles: usize,
+    pub connected_components: usize,
+    pub inverted_components: usize,
+    pub inconsistently_oriented_edges: usize,
+}
+
+/// Detailed summary produced by `repair_mesh`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MeshRepairReport {
+    pub before: MeshDiagnostics,
+    pub after: MeshDiagnostics,
+    pub welded_vertices: usize,
+    pub dropped_degenerate_triangles: usize,
+    pub dropped_duplicate_triangles: usize,
+    pub flipped_triangles: usize,
+    pub inverted_components_fixed: usize,
+}
+
+fn edge_direction_in_tri(tri: [usize; 3], u: usize, v: usize) -> Option<bool> {
+    for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+        if a == u && b == v {
+            return Some(true);
+        }
+        if a == v && b == u {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// Analyze mesh manifoldness, connected components, degeneracies, and winding consistency.
+pub fn diagnose_mesh(mesh: &TriangleMesh) -> MeshDiagnostics {
+    let metrics = analyze_mesh(mesh);
+    let mut degenerate_triangles = 0usize;
+    let mut duplicate_triangles = 0usize;
+    let mut seen_unordered: BTreeSet<[usize; 3]> = BTreeSet::new();
+    let mut directed: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut edge_to_tris: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+
+    for (t_idx, &[i0, i1, i2]) in mesh.triangles.iter().enumerate() {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            mesh.vertices.get(i0),
+            mesh.vertices.get(i1),
+            mesh.vertices.get(i2),
+        ) else {
+            degenerate_triangles += 1;
+            continue;
+        };
+        if !a.is_finite()
+            || !b.is_finite()
+            || !c.is_finite()
+            || i0 == i1
+            || i1 == i2
+            || i2 == i0
+            || b.sub(a).cross(c.sub(a)).norm_sq() <= 1e-22
+        {
+            degenerate_triangles += 1;
+            continue;
+        }
+        let mut sorted = [i0, i1, i2];
+        sorted.sort_unstable();
+        if !seen_unordered.insert(sorted) {
+            duplicate_triangles += 1;
+        }
+        for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+            *directed.entry((u, v)).or_insert(0) += 1;
+            edge_to_tris
+                .entry((u.min(v), u.max(v)))
+                .or_default()
+                .push(t_idx);
+        }
+    }
+
+    let mut inconsistently_oriented_edges = 0usize;
+    for &(u, v) in edge_to_tris.keys() {
+        let fwd = directed.get(&(u, v)).copied().unwrap_or(0);
+        let rev = directed.get(&(v, u)).copied().unwrap_or(0);
+        if fwd + rev == 2 && (fwd != 1 || rev != 1) {
+            inconsistently_oriented_edges += 1;
+        }
+    }
+
+    // Connected components over shared undirected edges
+    let n_tris = mesh.triangles.len();
+    let mut visited = vec![false; n_tris];
+    let mut connected_components = 0usize;
+    let mut inverted_components = 0usize;
+
+    for start in 0..n_tris {
+        if visited.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        connected_components += 1;
+        let mut comp_vol6 = 0.0;
+        let mut queue = VecDeque::new();
+        queue.push_back(start);
+        if let Some(slot) = visited.get_mut(start) {
+            *slot = true;
+        }
+        while let Some(t_idx) = queue.pop_front() {
+            if let Some(&[i0, i1, i2]) = mesh.triangles.get(t_idx) {
+                if let (Some(&a), Some(&b), Some(&c)) = (
+                    mesh.vertices.get(i0),
+                    mesh.vertices.get(i1),
+                    mesh.vertices.get(i2),
+                ) {
+                    comp_vol6 += a.dot(b.cross(c));
+                }
+                for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+                    if let Some(adj) = edge_to_tris.get(&(u.min(v), u.max(v))) {
+                        for &nb in adj {
+                            if !visited.get(nb).copied().unwrap_or(true) {
+                                if let Some(slot) = visited.get_mut(nb) {
+                                    *slot = true;
+                                }
+                                queue.push_back(nb);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if comp_vol6 < -1e-12 {
+            inverted_components += 1;
+        }
+    }
+
+    MeshDiagnostics {
+        metrics,
+        degenerate_triangles,
+        duplicate_triangles,
+        connected_components,
+        inverted_components,
+        inconsistently_oriented_edges,
+    }
+}
+
+/// Repair a triangle mesh: drop degenerates/duplicates, weld vertices within `weld_tol`,
+/// resolve T-junctions, propagate consistent manifold winding per connected component,
+/// and orient every closed component so face normals point outward (positive signed volume).
+pub fn repair_mesh(mesh: &TriangleMesh, weld_tol: f64) -> (TriangleMesh, MeshRepairReport) {
+    let before = diagnose_mesh(mesh);
+    let orig_vert_count = mesh.vertices.len();
+
+    // 1. Weld vertices & drop degenerate triangles
+    let welded = weld_vertices(mesh, weld_tol);
+    let welded_vertices = orig_vert_count.saturating_sub(welded.vertices.len());
+
+    // 2. Drop duplicate triangles ignoring orientation (same unordered vertex triple)
+    let mut unique_tris: Vec<[usize; 3]> = Vec::with_capacity(welded.triangles.len());
+    let mut seen_unordered: BTreeSet<[usize; 3]> = BTreeSet::new();
+    let mut dropped_duplicate_triangles = 0usize;
+    for &tri in &welded.triangles {
+        let mut sorted = tri;
+        sorted.sort_unstable();
+        if seen_unordered.insert(sorted) {
+            unique_tris.push(tri);
+        } else {
+            dropped_duplicate_triangles += 1;
+        }
+    }
+
+    let mut current = TriangleMesh {
+        vertices: welded.vertices,
+        triangles: unique_tris,
+    };
+
+    // 3. Resolve T-junctions if any open edges exist
+    if analyze_mesh(&current).boundary_edges > 0 {
+        current = resolve_t_junctions(&current, weld_tol);
+    }
+
+    // 4. Build undirected edge -> incident triangle adjacency and orient components consistently
+    let n_tris = current.triangles.len();
+    let mut edge_to_tris: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (t_idx, &[i0, i1, i2]) in current.triangles.iter().enumerate() {
+        for (u, v) in [(i0, i1), (i1, i2), (i2, i0)] {
+            edge_to_tris
+                .entry((u.min(v), u.max(v)))
+                .or_default()
+                .push(t_idx);
+        }
+    }
+
+    let mut visited = vec![false; n_tris];
+    let mut flipped_triangles = 0usize;
+    let mut inverted_components_fixed = 0usize;
+
+    for start in 0..n_tris {
+        if visited.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut comp_tris = Vec::new();
+        let mut queue = VecDeque::new();
+        queue.push_back(start);
+        if let Some(slot) = visited.get_mut(start) {
+            *slot = true;
+        }
+
+        while let Some(t_idx) = queue.pop_front() {
+            comp_tris.push(t_idx);
+            let Some(&cur_tri) = current.triangles.get(t_idx) else {
+                continue;
+            };
+            for (u, v) in [
+                (cur_tri[0], cur_tri[1]),
+                (cur_tri[1], cur_tri[2]),
+                (cur_tri[2], cur_tri[0]),
+            ] {
+                let key = (u.min(v), u.max(v));
+                let Some(adj) = edge_to_tris.get(&key) else {
+                    continue;
+                };
+                // Only propagate orientation across clean manifold edges (exactly 2 incident triangles)
+                if adj.len() != 2 {
+                    continue;
+                }
+                let Some(cur_dir) = edge_direction_in_tri(cur_tri, key.0, key.1) else {
+                    continue;
+                };
+                for &nb_idx in adj {
+                    if nb_idx == t_idx || visited.get(nb_idx).copied().unwrap_or(true) {
+                        continue;
+                    }
+                    if let Some(nb_tri) = current.triangles.get_mut(nb_idx) {
+                        if let Some(nb_dir) = edge_direction_in_tri(*nb_tri, key.0, key.1) {
+                            // Adjacent triangles must traverse shared edge in OPPOSITE directions
+                            if nb_dir == cur_dir {
+                                nb_tri.swap(1, 2);
+                                flipped_triangles += 1;
+                            }
+                        }
+                    }
+                    if let Some(slot) = visited.get_mut(nb_idx) {
+                        *slot = true;
+                    }
+                    queue.push_back(nb_idx);
+                }
+            }
+        }
+
+        // Check component signed volume; if negative, flip whole component outward
+        let mut comp_vol6 = 0.0;
+        for &t_idx in &comp_tris {
+            if let Some(&[i0, i1, i2]) = current.triangles.get(t_idx) {
+                if let (Some(&a), Some(&b), Some(&c)) = (
+                    current.vertices.get(i0),
+                    current.vertices.get(i1),
+                    current.vertices.get(i2),
+                ) {
+                    comp_vol6 += a.dot(b.cross(c));
+                }
+            }
+        }
+        if comp_vol6 < -1e-12 {
+            inverted_components_fixed += 1;
+            for &t_idx in &comp_tris {
+                if let Some(tri) = current.triangles.get_mut(t_idx) {
+                    tri.swap(1, 2);
+                    flipped_triangles += 1;
+                }
+            }
+        }
+    }
+
+    let repaired = compact_mesh(&current);
+    let after = diagnose_mesh(&repaired);
+    let report = MeshRepairReport {
+        dropped_degenerate_triangles: before.degenerate_triangles,
+        dropped_duplicate_triangles,
+        welded_vertices,
+        flipped_triangles,
+        inverted_components_fixed,
+        before,
+        after,
+    };
+    (repaired, report)
 }

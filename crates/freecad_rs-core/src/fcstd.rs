@@ -8,8 +8,68 @@ use crate::sketch::{Constraint2D, Sketch2D};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
+use std::path::{Component, Path};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
+
+/// Default maximum entry count in a `.FCStd` ZIP archive.
+pub const DEFAULT_MAX_FCSTD_ENTRIES: usize = 1024;
+/// Default maximum uncompressed size of any single `.FCStd` entry (16 MiB).
+pub const DEFAULT_MAX_FCSTD_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+/// Default maximum total uncompressed bytes across all entries in a `.FCStd` archive (64 MiB).
+pub const DEFAULT_MAX_FCSTD_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+/// Default maximum deflate expansion ratio allowed for entries > 64 KiB (zip-bomb guard).
+pub const DEFAULT_MAX_FCSTD_COMPRESSION_RATIO: f64 = 200.0;
+
+/// Security & resource confinement limits for `.FCStd` ZIP ingestion.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct FcstdSecurityLimits {
+    pub max_entries: usize,
+    pub max_entry_uncompressed_bytes: u64,
+    pub max_total_uncompressed_bytes: u64,
+    pub max_compression_ratio: f64,
+}
+
+impl Default for FcstdSecurityLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: DEFAULT_MAX_FCSTD_ENTRIES,
+            max_entry_uncompressed_bytes: DEFAULT_MAX_FCSTD_ENTRY_BYTES,
+            max_total_uncompressed_bytes: DEFAULT_MAX_FCSTD_TOTAL_BYTES,
+            max_compression_ratio: DEFAULT_MAX_FCSTD_COMPRESSION_RATIO,
+        }
+    }
+}
+
+/// Strictly confine a ZIP entry path so it cannot escape the archive root via path traversal.
+fn validate_fcstd_entry_path(name: &str) -> CadResult<()> {
+    if name.is_empty() || name.contains('\0') {
+        return Err(CadError::FcstdError(
+            "invalid empty or NUL-containing archive entry name".to_string(),
+        ));
+    }
+    if name.starts_with('/') || name.starts_with('\\') || name.contains('\\') {
+        return Err(CadError::FcstdError(format!(
+            "path traversal / absolute path rejected in .FCStd entry: `{name}`"
+        )));
+    }
+    if name.len() >= 2 && name.as_bytes().get(1) == Some(&b':') {
+        return Err(CadError::FcstdError(format!(
+            "drive-prefixed path rejected in .FCStd entry: `{name}`"
+        )));
+    }
+    for comp in Path::new(name).components() {
+        match comp {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(CadError::FcstdError(format!(
+                    "path traversal rejected in .FCStd entry: `{name}`"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Summary metadata extracted from a FreeCAD `.FCStd` ZIP archive.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -79,6 +139,8 @@ fn freecad_type_name(op: &FeatureOp) -> &'static str {
         FeatureOp::Fillet { .. } => "Part::Fillet",
         FeatureOp::Loft { .. } => "Part::Loft",
         FeatureOp::Shell { .. } => "Part::Thickness",
+        FeatureOp::Sweep { .. } => "Part::Sweep",
+        FeatureOp::Hole { .. } => "PartDesign::Hole",
         FeatureOp::Compound { .. } => "Part::Compound",
     }
 }
@@ -660,6 +722,12 @@ fn serialize_document_xml(doc: &Document) -> CadResult<String> {
                 );
                 emit_bool_prop(&mut props, "OpenTop", *open_top);
             }
+            FeatureOp::Sweep { .. } | FeatureOp::Hole { .. } => {
+                let json = serde_json::to_string(&feat.op).map_err(|e| {
+                    CadError::FcstdError(format!("failed to serialize feature JSON: {e}"))
+                })?;
+                emit_string_prop(&mut props, "FeatureJson", &json);
+            }
             FeatureOp::Compound { inputs } => {
                 let mut links = format!(
                     "          <Property name=\"Links\" type=\"App::PropertyLinkList\"><LinkList count=\"{}\">",
@@ -1235,18 +1303,76 @@ pub fn inspect_fcstd_bytes(bytes: &[u8]) -> CadResult<FcstdArchiveSummary> {
     Ok(summary)
 }
 
+/// Inspect a `.FCStd` ZIP archive with custom security/decompression limits.
+pub fn inspect_fcstd_bytes_with_limits(
+    bytes: &[u8],
+    limits: FcstdSecurityLimits,
+) -> CadResult<FcstdArchiveSummary> {
+    let (_, summary) = read_fcstd_bytes_with_limits(bytes, limits)?;
+    Ok(summary)
+}
+
 /// Read a real FreeCAD `.FCStd` ZIP archive directly into a recomputable parametric `Document`
-/// DAG along with archive summary metadata.
+/// DAG along with archive summary metadata, enforcing default zip-bomb & path-traversal limits.
 pub fn read_fcstd_bytes(bytes: &[u8]) -> CadResult<(Document, FcstdArchiveSummary)> {
+    read_fcstd_bytes_with_limits(bytes, FcstdSecurityLimits::default())
+}
+
+/// Read a `.FCStd` ZIP archive with explicit zip-bomb decompression & path-traversal confinement limits.
+pub fn read_fcstd_bytes_with_limits(
+    bytes: &[u8],
+    limits: FcstdSecurityLimits,
+) -> CadResult<(Document, FcstdArchiveSummary)> {
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor)
         .map_err(|e| CadError::FcstdError(format!("invalid .FCStd ZIP archive: {e}")))?;
 
+    if archive.len() > limits.max_entries {
+        return Err(CadError::FcstdError(format!(
+            ".FCStd archive contains {} entries, exceeding limit {}",
+            archive.len(),
+            limits.max_entries
+        )));
+    }
+
     let mut entries = Vec::with_capacity(archive.len());
+    let mut total_declared_bytes = 0u64;
     for i in 0..archive.len() {
-        if let Ok(file) = archive.by_index(i) {
-            entries.push(file.name().to_string());
+        let file = archive.by_index(i).map_err(|e| {
+            CadError::FcstdError(format!("failed to inspect .FCStd entry #{i}: {e}"))
+        })?;
+        let name = file.name().to_string();
+        validate_fcstd_entry_path(&name)?;
+        if file.enclosed_name().is_none() {
+            return Err(CadError::FcstdError(format!(
+                "path traversal rejected by enclosed_name check: `{name}`"
+            )));
         }
+        let uncomp = file.size();
+        let comp = file.compressed_size();
+        if uncomp > limits.max_entry_uncompressed_bytes {
+            return Err(CadError::FcstdError(format!(
+                ".FCStd entry `{name}` uncompressed size {uncomp} exceeds limit {} bytes (zip-bomb guard)",
+                limits.max_entry_uncompressed_bytes
+            )));
+        }
+        total_declared_bytes = total_declared_bytes.saturating_add(uncomp);
+        if total_declared_bytes > limits.max_total_uncompressed_bytes {
+            return Err(CadError::FcstdError(format!(
+                ".FCStd total uncompressed size {total_declared_bytes} exceeds limit {} bytes (zip-bomb guard)",
+                limits.max_total_uncompressed_bytes
+            )));
+        }
+        if uncomp > 64 * 1024 && comp > 0 {
+            let ratio = (uncomp as f64) / (comp as f64);
+            if ratio > limits.max_compression_ratio {
+                return Err(CadError::FcstdError(format!(
+                    ".FCStd entry `{name}` compression ratio {ratio:.1}x exceeds limit {:.1}x (zip-bomb guard)",
+                    limits.max_compression_ratio
+                )));
+            }
+        }
+        entries.push(name);
     }
     entries.sort();
 
@@ -1255,15 +1381,25 @@ pub fn read_fcstd_bytes(bytes: &[u8]) -> CadResult<(Document, FcstdArchiveSummar
         .iter()
         .any(|e| e.ends_with(".stl") || e.ends_with(".brp") || e.ends_with(".step"));
 
-    let mut doc_xml = String::new();
-    {
-        let mut doc_entry = archive.by_name("Document.xml").map_err(|_| {
+    // Bounded decompression of Document.xml (never trusts header size alone)
+    let doc_xml = {
+        let doc_entry = archive.by_name("Document.xml").map_err(|_| {
             CadError::FcstdError(".FCStd archive is missing required Document.xml".to_string())
         })?;
+        let limit = limits.max_entry_uncompressed_bytes;
+        let mut buf = Vec::new();
         doc_entry
-            .read_to_string(&mut doc_xml)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut buf)
             .map_err(|e| CadError::FcstdError(format!("failed to read Document.xml: {e}")))?;
-    }
+        if (buf.len() as u64) > limit {
+            return Err(CadError::FcstdError(format!(
+                "decompressed Document.xml exceeds byte limit of {limit} bytes (zip-bomb guard)"
+            )));
+        }
+        String::from_utf8(buf)
+            .map_err(|e| CadError::FcstdError(format!("Document.xml is not valid UTF-8: {e}")))?
+    };
 
     let root = parse_xml_root(&doc_xml)?;
     if root.tag != "Document" {
@@ -1581,6 +1717,14 @@ pub fn read_fcstd_bytes(bytes: &[u8]) -> CadResult<(Document, FcstdArchiveSummar
                 thickness: props.expr_val("Value", 1.0),
                 open_top: props.bools.get("OpenTop").copied().unwrap_or(true),
             },
+            "Part::Sweep" | "PartDesign::Hole" => {
+                let json = props.strings.get("FeatureJson").ok_or_else(|| {
+                    CadError::FcstdError(format!("{typ} `{name}` missing FeatureJson"))
+                })?;
+                serde_json::from_str::<FeatureOp>(json).map_err(|e| {
+                    CadError::FcstdError(format!("invalid FeatureJson in `{name}`: {e}"))
+                })?
+            }
             "Part::Compound" => FeatureOp::Compound {
                 inputs: props.link_lists.get("Links").cloned().unwrap_or_default(),
             },

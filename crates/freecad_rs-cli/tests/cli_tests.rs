@@ -177,5 +177,161 @@ fn cli_build_inspect_and_diff_pipeline() {
     assert!(dxf_content.contains("AC1009"));
     assert!(dxf_content.contains("ENTITIES"));
 
+    // 8. Bidirectional import-step -> STL and diff against original STL
+    let imported_stl = dir.join("imported_from_step.stl");
+    let out_imp = Command::new(bin)
+        .args([
+            "import-step",
+            step_path.to_str().unwrap(),
+            "-o",
+            imported_stl.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_imp.status.success(),
+        "import-step failed: {}",
+        String::from_utf8_lossy(&out_imp.stderr)
+    );
+    let imp_stdout = String::from_utf8_lossy(&out_imp.stdout);
+    assert!(imp_stdout.contains("valid:         true"));
+    assert!(imp_stdout.contains("volume:        1000.000000"));
+    assert!(imp_stdout.contains("watertight:    true"));
+
+    let out_diff_step = Command::new(bin)
+        .args([
+            "diff",
+            stl_path.to_str().unwrap(),
+            imported_stl.to_str().unwrap(),
+            "--tol",
+            "0.001",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_diff_step.status.success());
+
+    // 9. Inspect with mass properties & inertia tensor
+    let out_ins_mass = Command::new(bin)
+        .args(["inspect", stl_path.to_str().unwrap(), "--density", "2.0"])
+        .output()
+        .unwrap();
+    assert!(out_ins_mass.status.success());
+    let mass_stdout = String::from_utf8_lossy(&out_ins_mass.stdout);
+    assert!(mass_stdout.contains("center_of_mass:[10.000000, 5.000000, 2.500000]"));
+    assert!(mass_stdout.contains("mass:          2000.000000"));
+
+    // 10. Repair an inverted OBJ mesh and verify outward winding restoration
+    let inverted_obj = dir.join("inverted.obj");
+    let repaired_stl = dir.join("repaired.stl");
+    let mut inverted = freecad_rs_core::make_box(10.0, 10.0, 10.0, false);
+    inverted.flip_winding();
+    let inv_obj_txt = freecad_rs_core::write_obj(&inverted, "inv").unwrap();
+    fs::write(&inverted_obj, inv_obj_txt).unwrap();
+
+    let out_repair = Command::new(bin)
+        .args([
+            "repair",
+            inverted_obj.to_str().unwrap(),
+            "-o",
+            repaired_stl.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_repair.status.success());
+    let rep_stdout = String::from_utf8_lossy(&out_repair.stdout);
+    assert!(rep_stdout.contains("inverted_fixed:     1"));
+    assert!(rep_stdout.contains("signed_volume:      -1000.000000 -> 1000.000000"));
+
+    // 11. check-assembly: passing clearance assembly vs failing colliding assembly
+    let asm_ok_path = dir.join("asm_ok.json");
+    let asm_ok_json = r#"{
+      "name": "clearance_stack",
+      "parts": [
+        {
+          "name": "base",
+          "fixed": true,
+          "document": {
+            "name": "base",
+            "features": [{ "id": "b", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 10.0 }],
+            "output": "b"
+          }
+        },
+        {
+          "name": "cap",
+          "document": {
+            "name": "cap",
+            "features": [{ "id": "c", "op": "box", "sx": 20.0, "sy": 20.0, "sz": 5.0 }],
+            "output": "c"
+          }
+        }
+      ],
+      "mates": [
+        {
+          "type": "coplanar",
+          "part_a": "base",
+          "plane_a_point": [0.0, 0.0, 10.0],
+          "plane_a_normal": [0.0, 0.0, 1.0],
+          "part_b": "cap",
+          "plane_b_point": [0.0, 0.0, 0.0],
+          "plane_b_normal": [0.0, 0.0, -1.0],
+          "anti_aligned": true,
+          "offset": 0.0
+        }
+      ]
+    }"#;
+    fs::write(&asm_ok_path, asm_ok_json).unwrap();
+    let out_asm_ok = Command::new(bin)
+        .args(["check-assembly", asm_ok_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out_asm_ok.status.success(),
+        "check-assembly ok failed: {}",
+        String::from_utf8_lossy(&out_asm_ok.stdout)
+    );
+    let asm_ok_stdout = String::from_utf8_lossy(&out_asm_ok.stdout);
+    assert!(asm_ok_stdout.contains("interference:       false"));
+
+    let asm_bad_path = dir.join("asm_bad.json");
+    let asm_bad_json = r#"{
+      "name": "colliding_blocks",
+      "parts": [
+        {
+          "name": "a",
+          "fixed": true,
+          "document": {
+            "name": "a",
+            "features": [{ "id": "b", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 }],
+            "output": "b"
+          }
+        },
+        {
+          "name": "b",
+          "document": {
+            "name": "b",
+            "features": [{ "id": "b", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 }],
+            "output": "b"
+          }
+        }
+      ],
+      "mates": [
+        {
+          "type": "rigid",
+          "part_a": "a",
+          "part_b": "b",
+          "offset": [5.0, 0.0, 0.0],
+          "rotation_deg": [0.0, 0.0, 0.0]
+        }
+      ]
+    }"#;
+    fs::write(&asm_bad_path, asm_bad_json).unwrap();
+    let out_asm_bad = Command::new(bin)
+        .args(["check-assembly", asm_bad_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_asm_bad.status.success());
+    let asm_bad_stdout = String::from_utf8_lossy(&out_asm_bad.stdout);
+    assert!(asm_bad_stdout.contains("interference:       true"));
+
     let _ = fs::remove_dir_all(&dir);
 }

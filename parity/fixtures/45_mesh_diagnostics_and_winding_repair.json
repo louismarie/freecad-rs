@@ -1,0 +1,14 @@
+{
+  "kind": "mesh_repair",
+  "scramble_even_tris": true,
+  "invert_all": true,
+  "duplicate_first_tri": true,
+  "document": {
+    "name": "corrupted_chamfer_block",
+    "features": [
+      { "id": "b", "op": "box", "sx": 20.0, "sy": 16.0, "sz": 12.0 },
+      { "id": "c", "op": "chamfer", "input": "b", "distance": 2.0, "edges": "all" }
+    ],
+    "output": "c"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "step_roundtrip",
+  "schema": "ap214",
+  "max_hausdorff": 1e-5,
+  "document": {
+    "name": "step_rt_box",
+    "features": [
+      { "id": "b", "op": "box", "sx": 25.0, "sy": 15.0, "sz": 10.0, "center": false }
+    ],
+    "output": "b"
+  },
+  "expected_volume": 3750.0,
+  "expected_surface_area": 1550.0,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [25.0, 15.0, 10.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

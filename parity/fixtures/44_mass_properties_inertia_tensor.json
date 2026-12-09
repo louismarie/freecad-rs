@@ -1,0 +1,22 @@
+{
+  "kind": "mass_properties",
+  "density": 2.7,
+  "rel_tol": 1e-7,
+  "document": {
+    "name": "shifted_aluminum_block",
+    "features": [
+      { "id": "b", "op": "box", "sx": 10.0, "sy": 20.0, "sz": 30.0 },
+      { "id": "shifted", "op": "translate", "input": "b", "dx": 100.0, "dy": -50.0, "dz": 20.0 }
+    ],
+    "output": "shifted"
+  },
+  "expected_volume": 6000.0,
+  "expected_mass": 16200.0,
+  "expected_com": [105.0, -40.0, 35.0],
+  "expected_ixx": 1755000.0,
+  "expected_iyy": 1350000.0,
+  "expected_izz": 675000.0,
+  "expected_ixy": 0.0,
+  "expected_ixz": 0.0,
+  "expected_iyz": 0.0
+}

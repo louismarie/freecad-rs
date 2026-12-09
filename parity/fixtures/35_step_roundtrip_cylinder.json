@@ -1,0 +1,14 @@
+{
+  "kind": "step_roundtrip",
+  "schema": "ap242",
+  "max_hausdorff": 1e-4,
+  "curve_segments": 48,
+  "analytical_step": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Analytical STEP AP242 Cylinder'),'2;1');\nFILE_NAME('cyl.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'freecad-rs','freecad-rs','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('STEP_RT_CYLINDER','STEP_RT_CYLINDER','',());\n#2=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#3=CARTESIAN_POINT('',(0.0,0.0,20.0));\n#4=DIRECTION('',(0.0,0.0,1.0));\n#5=DIRECTION('',(1.0,0.0,0.0));\n#6=AXIS2_PLACEMENT_3D('',#2,#4,#5);\n#7=AXIS2_PLACEMENT_3D('',#3,#4,#5);\n#8=CARTESIAN_POINT('',(6.0,0.0,0.0));\n#9=CARTESIAN_POINT('',(6.0,0.0,20.0));\n#10=VERTEX_POINT('',#8);\n#11=VERTEX_POINT('',#9);\n#12=CIRCLE('',#6,6.0);\n#13=CIRCLE('',#7,6.0);\n#14=EDGE_CURVE('',#10,#10,#12,.T.);\n#15=EDGE_CURVE('',#11,#11,#13,.T.);\n#16=ORIENTED_EDGE('',*,*,#14,.F.);\n#17=ORIENTED_EDGE('',*,*,#15,.T.);\n#18=ORIENTED_EDGE('',*,*,#14,.T.);\n#19=ORIENTED_EDGE('',*,*,#15,.F.);\n#20=EDGE_LOOP('',(#16));\n#21=EDGE_LOOP('',(#17));\n#22=EDGE_LOOP('',(#18));\n#23=EDGE_LOOP('',(#19));\n#24=FACE_OUTER_BOUND('',#20,.T.);\n#25=FACE_OUTER_BOUND('',#21,.T.);\n#26=FACE_OUTER_BOUND('',#22,.T.);\n#27=FACE_BOUND('',#23,.T.);\n#28=PLANE('',#6);\n#29=PLANE('',#7);\n#30=CYLINDRICAL_SURFACE('',#6,6.0);\n#31=ADVANCED_FACE('',(#24),#28,.F.);\n#32=ADVANCED_FACE('',(#25),#29,.T.);\n#33=ADVANCED_FACE('',(#26,#27),#30,.T.);\n#34=CLOSED_SHELL('',(#31,#32,#33));\n#35=MANIFOLD_SOLID_BREP('STEP_RT_CYLINDER',#34);\nENDSEC;\nEND-ISO-10303-21;\n",
+  "expected_volume_approx": 2261.94671,
+  "expected_surface_area_approx": 980.17691,
+  "tolerance_pct": 0.6,
+  "expected_bbox_min": [-6.0, -6.0, 0.0],
+  "expected_bbox_max": [6.0, 6.0, 20.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

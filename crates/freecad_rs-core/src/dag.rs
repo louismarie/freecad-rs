@@ -1,10 +1,13 @@
 use crate::csg::{csg_common, csg_cut, csg_union};
 use crate::error::{CadError, CadResult};
 use crate::features::{
-    chamfer_mesh, fillet_mesh, loft_sections, polar_pattern, shell_mesh, EdgeSelector,
+    chamfer_mesh, fillet_mesh, hole_mesh, loft_sections, polar_pattern, shell_mesh,
+    sweep_profile_along_nurbs, sweep_profile_along_points, EdgeSelector, HoleHead, HoleSpec,
+    SweepFrameMode,
 };
 use crate::math::{Vec2, Vec3};
 use crate::mesh::TriangleMesh;
+use crate::nurbs::NurbsCurve;
 use crate::primitives::{
     linear_pattern, make_cone, make_sphere, make_torus, mirror_mesh, pad_polygon, revolve_profile,
     rotate_mesh, scale_mesh, translate_mesh, try_make_box, try_make_cylinder, RevolveAxis,
@@ -40,6 +43,14 @@ fn default_origin() -> [ExprValue; 3] {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_down_dir() -> [ExprValue; 3] {
+    [
+        ExprValue::Number(0.0),
+        ExprValue::Number(0.0),
+        ExprValue::Number(-1.0),
+    ]
 }
 
 /// Cross-section definition for a `FeatureOp::Loft` operation.
@@ -592,6 +603,35 @@ pub enum FeatureOp {
         #[serde(default = "default_true")]
         open_top: bool,
     },
+    Sweep {
+        #[serde(default)]
+        sketch: Option<String>,
+        #[serde(default)]
+        profile: Option<Vec<[ExprValue; 2]>>,
+        #[serde(default)]
+        spine: Option<Vec<[ExprValue; 3]>>,
+        #[serde(default)]
+        nurbs_spine: Option<NurbsCurve>,
+        #[serde(default = "default_segments")]
+        spine_segments: usize,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default)]
+        frame_mode: SweepFrameMode,
+    },
+    Hole {
+        input: String,
+        origin: [ExprValue; 3],
+        #[serde(default = "default_down_dir")]
+        direction: [ExprValue; 3],
+        radius: ExprValue,
+        #[serde(default)]
+        depth: Option<ExprValue>,
+        #[serde(default)]
+        head: HoleHead,
+        #[serde(default = "default_segments")]
+        segments: usize,
+    },
     Compound {
         inputs: Vec<String>,
     },
@@ -619,11 +659,13 @@ impl FeatureOp {
             FeatureOp::Sphere { .. }
             | FeatureOp::Torus { .. }
             | FeatureOp::Fillet { .. }
+            | FeatureOp::Sweep { .. }
             | FeatureOp::LinearPattern { .. }
             | FeatureOp::PolarPattern { .. } => 40,
             FeatureOp::BooleanUnion { .. }
             | FeatureOp::BooleanCut { .. }
-            | FeatureOp::BooleanCommon { .. } => 100,
+            | FeatureOp::BooleanCommon { .. }
+            | FeatureOp::Hole { .. } => 100,
         }
     }
 
@@ -637,7 +679,9 @@ impl FeatureOp {
             | FeatureOp::Sphere { .. }
             | FeatureOp::Cone { .. }
             | FeatureOp::Torus { .. } => {}
-            FeatureOp::Pad { sketch, .. } | FeatureOp::Revolve { sketch, .. } => {
+            FeatureOp::Pad { sketch, .. }
+            | FeatureOp::Revolve { sketch, .. }
+            | FeatureOp::Sweep { sketch, .. } => {
                 if let Some(s) = sketch {
                     deps.push(s.clone());
                 }
@@ -650,7 +694,8 @@ impl FeatureOp {
             | FeatureOp::Chamfer { input, .. }
             | FeatureOp::Fillet { input, .. }
             | FeatureOp::PolarPattern { input, .. }
-            | FeatureOp::Shell { input, .. } => {
+            | FeatureOp::Shell { input, .. }
+            | FeatureOp::Hole { input, .. } => {
                 deps.push(input.clone());
             }
             FeatureOp::Loft { sections } => {
@@ -798,6 +843,39 @@ impl FeatureOp {
                 add(total_angle_deg);
             }
             FeatureOp::Shell { thickness, .. } => add(thickness),
+            FeatureOp::Sweep { profile, spine, .. } => {
+                if let Some(pts) = profile {
+                    for [x, y] in pts {
+                        add(x);
+                        add(y);
+                    }
+                }
+                if let Some(spts) = spine {
+                    for [x, y, z] in spts {
+                        add(x);
+                        add(y);
+                        add(z);
+                    }
+                }
+            }
+            FeatureOp::Hole {
+                origin,
+                direction,
+                radius,
+                depth,
+                ..
+            } => {
+                for a in origin {
+                    add(a);
+                }
+                for a in direction {
+                    add(a);
+                }
+                add(radius);
+                if let Some(d) = depth {
+                    add(d);
+                }
+            }
             FeatureOp::Compound { .. } => {}
         }
         refs
@@ -1564,6 +1642,74 @@ impl Document {
                     thickness.eval(params)?,
                     *open_top,
                 )?))
+            }
+            FeatureOp::Sweep {
+                sketch,
+                profile,
+                spine,
+                nurbs_spine,
+                spine_segments,
+                closed,
+                frame_mode,
+            } => {
+                let poly = eval_profile(sketch, profile)?;
+                if let Some(curve) = nurbs_spine {
+                    Ok(NodeOutput::Mesh(sweep_profile_along_nurbs(
+                        &poly,
+                        curve,
+                        *spine_segments,
+                        *frame_mode,
+                    )?))
+                } else if let Some(spts) = spine {
+                    let mut pts3 = Vec::with_capacity(spts.len());
+                    for [x, y, z] in spts {
+                        pts3.push(Vec3(x.eval(params)?, y.eval(params)?, z.eval(params)?));
+                    }
+                    Ok(NodeOutput::Mesh(sweep_profile_along_points(
+                        &poly,
+                        &pts3,
+                        *closed,
+                        *frame_mode,
+                    )?))
+                } else {
+                    Err(CadError::InvalidGeometry(
+                        "Sweep requires either `spine` or `nurbs_spine`".to_string(),
+                    ))
+                }
+            }
+            FeatureOp::Hole {
+                input,
+                origin,
+                direction,
+                radius,
+                depth,
+                head,
+                segments,
+            } => {
+                let m = self.get_mesh(input)?;
+                let orig = Vec3(
+                    origin[0].eval(params)?,
+                    origin[1].eval(params)?,
+                    origin[2].eval(params)?,
+                );
+                let dir = Vec3(
+                    direction[0].eval(params)?,
+                    direction[1].eval(params)?,
+                    direction[2].eval(params)?,
+                );
+                let d_opt = match depth {
+                    Some(d) => Some(d.eval(params)?),
+                    None => None,
+                };
+                let spec = HoleSpec {
+                    origin: orig,
+                    direction: dir,
+                    radius: radius.eval(params)?,
+                    depth: d_opt,
+                    head: *head,
+                    segments: *segments,
+                };
+                Ok(NodeOutput::Mesh(hole_mesh(m, &spec)?))
             }
             FeatureOp::Compound { inputs } => {
                 let mut acc = TriangleMesh::empty();

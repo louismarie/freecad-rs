@@ -1,0 +1,40 @@
+{
+  "kind": "step_roundtrip",
+  "schema": "ap214",
+  "max_hausdorff": 1e-4,
+  "document": {
+    "name": "step_rt_l_bracket",
+    "features": [
+      {
+        "id": "l_body",
+        "op": "pad",
+        "profile": [
+          [0.0, 0.0],
+          [30.0, 0.0],
+          [30.0, 10.0],
+          [10.0, 10.0],
+          [10.0, 30.0],
+          [0.0, 30.0]
+        ],
+        "height": 8.0,
+        "symmetric": false
+      },
+      {
+        "id": "with_hole",
+        "op": "hole",
+        "input": "l_body",
+        "origin": [20.0, 5.0, 8.0],
+        "direction": [0.0, 0.0, -1.0],
+        "radius": 2.5,
+        "segments": 24
+      }
+    ],
+    "output": "with_hole"
+  },
+  "expected_volume_approx": 3842.92037,
+  "tolerance_pct": 0.6,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [30.0, 30.0, 8.0],
+  "expected_euler": 0,
+  "expect_watertight": true
+}

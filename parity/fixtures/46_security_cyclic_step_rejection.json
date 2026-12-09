@@ -1,0 +1,5 @@
+{
+  "kind": "security_step_guard",
+  "cycle_len": 16,
+  "entity_limit": 40
+}

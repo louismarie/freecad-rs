@@ -1,0 +1,40 @@
+{
+  "kind": "assembly_check",
+  "mate_tol": 1e-5,
+  "expected_mates_satisfied": true,
+  "expected_has_interference": true,
+  "expected_collision_count": 1,
+  "expected_interference_volume": 600.0,
+  "volume_abs_tol": 0.1,
+  "assembly": {
+    "name": "colliding_housing_and_block",
+    "parts": [
+      {
+        "name": "housing",
+        "fixed": true,
+        "document": {
+          "name": "housing",
+          "features": [{ "id": "b", "op": "box", "sx": 20.0, "sy": 15.0, "sz": 10.0 }],
+          "output": "b"
+        }
+      },
+      {
+        "name": "intruder",
+        "document": {
+          "name": "intruder",
+          "features": [{ "id": "b", "op": "box", "sx": 12.0, "sy": 15.0, "sz": 10.0 }],
+          "output": "b"
+        }
+      }
+    ],
+    "mates": [
+      {
+        "type": "rigid",
+        "part_a": "housing",
+        "part_b": "intruder",
+        "offset": [16.0, 0.0, 0.0],
+        "rotation_deg": [0.0, 0.0, 0.0]
+      }
+    ]
+  }
+}

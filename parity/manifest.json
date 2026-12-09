@@ -200,6 +200,90 @@
       "category": "benchmark",
       "description": "101-node multi-branch assembly sequential vs std::thread::scope parallel DAG recompute benchmark",
       "fixture": "fixtures/33_bench_100_feature_parallel_dag.json"
+    },
+    {
+      "id": "34_step_roundtrip_box",
+      "category": "step_interchange",
+      "description": "Bidirectional STEP AP214 round-trip conservation on box (volume, area, AABB, watertight, Euler=2)",
+      "fixture": "fixtures/34_step_roundtrip_box.json"
+    },
+    {
+      "id": "35_step_roundtrip_cylinder",
+      "category": "step_interchange",
+      "description": "Analytical STEP AP242 CYLINDRICAL_SURFACE + CIRCLE + PLANE import and bidirectional round-trip conservation",
+      "fixture": "fixtures/35_step_roundtrip_cylinder.json"
+    },
+    {
+      "id": "36_step_roundtrip_csg_boolean",
+      "category": "step_interchange",
+      "description": "Bidirectional STEP AP242 round-trip conservation on CSG union+cut genus-1 solid (Euler=0)",
+      "fixture": "fixtures/36_step_roundtrip_csg_boolean.json"
+    },
+    {
+      "id": "37_step_roundtrip_bracket",
+      "category": "step_interchange",
+      "description": "Bidirectional STEP AP214 round-trip conservation on L-bracket with through-hole",
+      "fixture": "fixtures/37_step_roundtrip_bracket.json"
+    },
+    {
+      "id": "38_nurbs_curve_and_surface",
+      "category": "nurbs_geometry",
+      "description": "Exact Cox-de Boor rational NURBS circle, periodic cubic B-spline continuity, and bicubic surface normal/tessellation",
+      "fixture": "fixtures/38_nurbs_curve_and_surface.json"
+    },
+    {
+      "id": "39_feature_sweep_3d_spline",
+      "category": "features_engineering",
+      "description": "Sweep/Pipe 2D profile along 3D cubic NURBS S-curve with Bishop parallel-transport frame (zero twist, watertight, Euler=2)",
+      "fixture": "fixtures/39_feature_sweep_3d_spline.json"
+    },
+    {
+      "id": "40_feature_mirror_and_linear_pattern",
+      "category": "features_engineering",
+      "description": "Mirror + 4-instance LinearPattern parametric feature verifying exact volume, AABB, and outward winding",
+      "fixture": "fixtures/40_feature_mirror_and_linear_pattern.json"
+    },
+    {
+      "id": "41_feature_hole_countersink_counterbore",
+      "category": "features_engineering",
+      "description": "Blind Counterbore + Through Countersink Hole features verifying exact analytical removed volume, watertight, Euler=0",
+      "fixture": "fixtures/41_feature_hole_countersink_counterbore.json"
+    },
+    {
+      "id": "42_assembly_mates_clearance",
+      "category": "assembly_mates",
+      "description": "3D Assembly solver with Rigid, Coaxial, Coplanar, and Distance mates verifying convergence and zero interference",
+      "fixture": "fixtures/42_assembly_mates_clearance.json"
+    },
+    {
+      "id": "43_assembly_interference_detection",
+      "category": "assembly_mates",
+      "description": "3D Assembly broadphase AABB + narrowphase collision & exact CSG interference volume detection (600 mm^3)",
+      "fixture": "fixtures/43_assembly_interference_detection.json"
+    },
+    {
+      "id": "44_mass_properties_inertia_tensor",
+      "category": "mass_diagnostics",
+      "description": "Exact shift-stabilized center of mass, volume, mass, and inertia tensor (Ixx..Iyz) vs closed-form analytical formulas",
+      "fixture": "fixtures/44_mass_properties_inertia_tensor.json"
+    },
+    {
+      "id": "45_mesh_diagnostics_and_winding_repair",
+      "category": "mass_diagnostics",
+      "description": "Mesh diagnostics & outward-normal winding repair restoring scrambled/inverted/duplicated mesh to watertight Euler=2",
+      "fixture": "fixtures/45_mesh_diagnostics_and_winding_repair.json"
+    },
+    {
+      "id": "46_security_cyclic_step_rejection",
+      "category": "security_hardening",
+      "description": "Adversarial cyclic #id STEP reference graph and excessive entity count limit rejection (zero stack overflow)",
+      "fixture": "fixtures/46_security_cyclic_step_rejection.json"
+    },
+    {
+      "id": "47_security_fcstd_zipbomb_traversal",
+      "category": "security_hardening",
+      "description": "Adversarial .FCStd ZIP decompression zip-bomb and ../ path-traversal rejection",
+      "fixture": "fixtures/47_security_fcstd_zipbomb_traversal.json"
     }
   ]
 }
