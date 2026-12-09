@@ -1,0 +1,26 @@
+{
+  "kind": "drawing_dxf",
+  "min_lines": 24,
+  "document": {
+    "name": "l_bracket_dxf_r12",
+    "parameters": {
+      "h": 10.0
+    },
+    "features": [
+      {
+        "id": "bracket",
+        "op": "pad",
+        "profile": [
+          [0.0, 0.0],
+          [30.0, 0.0],
+          [30.0, 8.0],
+          [8.0, 8.0],
+          [8.0, 24.0],
+          [0.0, 24.0]
+        ],
+        "height": "h"
+      }
+    ],
+    "output": "bracket"
+  }
+}

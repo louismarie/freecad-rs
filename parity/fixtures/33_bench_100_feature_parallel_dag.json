@@ -1,0 +1,4 @@
+{
+  "kind": "dag_100_feature_parallel_bench",
+  "branches": 20
+}

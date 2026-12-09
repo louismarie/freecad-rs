@@ -1,0 +1,23 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "chamfer_all_12_edges",
+    "parameters": {
+      "w": 20.0,
+      "d": 16.0,
+      "h": 10.0,
+      "c": 2.0
+    },
+    "features": [
+      { "id": "base", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "chamfered", "op": "chamfer", "input": "base", "distance": "c", "edges": "all" }
+    ],
+    "output": "chamfered"
+  },
+  "expected_volume": 2874.6666667,
+  "volume_abs_tol": 1e-4,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [20.0, 16.0, 10.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

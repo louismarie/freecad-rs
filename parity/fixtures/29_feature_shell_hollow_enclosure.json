@@ -1,0 +1,23 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "shell_open_top_enclosure",
+    "parameters": {
+      "w": 30.0,
+      "d": 20.0,
+      "h": 15.0,
+      "wall": 2.0
+    },
+    "features": [
+      { "id": "solid_box", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "enclosure", "op": "shell", "input": "solid_box", "thickness": "wall", "open_top": true }
+    ],
+    "output": "enclosure"
+  },
+  "expected_volume": 3592.0,
+  "volume_abs_tol": 1e-4,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [30.0, 20.0, 15.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

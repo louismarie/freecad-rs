@@ -1,0 +1,44 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "loft_square_frustum",
+    "parameters": {
+      "a": 10.0,
+      "b": 5.0,
+      "h": 15.0
+    },
+    "features": [
+      {
+        "id": "frustum",
+        "op": "loft",
+        "sections": [
+          {
+            "z": 0.0,
+            "profile": [
+              ["-a", "-a"],
+              ["a", "-a"],
+              ["a", "a"],
+              ["-a", "a"]
+            ]
+          },
+          {
+            "z": "h",
+            "profile": [
+              ["-b", "-b"],
+              ["b", "-b"],
+              ["b", "b"],
+              ["-b", "b"]
+            ]
+          }
+        ]
+      }
+    ],
+    "output": "frustum"
+  },
+  "expected_volume": 3500.0,
+  "volume_abs_tol": 1e-4,
+  "expected_bbox_min": [-10.0, -10.0, 0.0],
+  "expected_bbox_max": [10.0, 10.0, 15.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

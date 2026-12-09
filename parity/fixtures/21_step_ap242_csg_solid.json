@@ -1,0 +1,24 @@
+{
+  "kind": "step_brep",
+  "schema": "ap242",
+  "max_hausdorff": 1e-4,
+  "document": {
+    "name": "perforated_plate_ap242",
+    "parameters": {
+      "w": 30.0,
+      "h": 10.0,
+      "r": 5.0
+    },
+    "features": [
+      { "id": "plate", "op": "box", "sx": "w", "sy": "w", "sz": "h" },
+      { "id": "drill_raw", "op": "cylinder", "radius": "r", "height": "h + 4", "segments": 24 },
+      { "id": "drill", "op": "translate", "input": "drill_raw", "dx": "w / 2", "dy": "w / 2", "dz": -2.0 },
+      { "id": "part", "op": "boolean_cut", "base": "plate", "tool": "drill" }
+    ],
+    "output": "part"
+  },
+  "expected_volume_approx": 8214.6018,
+  "tolerance_pct": 1.5,
+  "expected_euler": 0,
+  "expect_watertight": true
+}

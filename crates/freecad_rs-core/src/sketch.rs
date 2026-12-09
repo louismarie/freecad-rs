@@ -51,17 +51,68 @@ pub struct SketchRectangle {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Constraint2D {
-    Fixed { point: String, x: f64, y: f64 },
-    Coincident { p1: String, p2: String },
-    Horizontal { p1: String, p2: String },
-    Vertical { p1: String, p2: String },
-    Distance { p1: String, p2: String, value: f64 },
-    HorizontalDistance { p1: String, p2: String, value: f64 },
-    VerticalDistance { p1: String, p2: String, value: f64 },
-    Radius { entity: String, value: f64 },
-    EqualLength { line1: String, line2: String },
-    Perpendicular { line1: String, line2: String },
-    Parallel { line1: String, line2: String },
+    Fixed {
+        point: String,
+        x: f64,
+        y: f64,
+    },
+    Coincident {
+        p1: String,
+        p2: String,
+    },
+    Horizontal {
+        p1: String,
+        p2: String,
+    },
+    Vertical {
+        p1: String,
+        p2: String,
+    },
+    Distance {
+        p1: String,
+        p2: String,
+        value: f64,
+    },
+    HorizontalDistance {
+        p1: String,
+        p2: String,
+        value: f64,
+    },
+    VerticalDistance {
+        p1: String,
+        p2: String,
+        value: f64,
+    },
+    Radius {
+        entity: String,
+        value: f64,
+    },
+    EqualLength {
+        line1: String,
+        line2: String,
+    },
+    Perpendicular {
+        line1: String,
+        line2: String,
+    },
+    Parallel {
+        line1: String,
+        line2: String,
+    },
+    Angle {
+        line1: String,
+        line2: String,
+        angle_deg: f64,
+    },
+    Symmetric {
+        p1: String,
+        p2: String,
+        axis: String,
+    },
+    Tangent {
+        line: String,
+        circle: String,
+    },
 }
 
 /// Degrees-of-freedom classification for a solved sketch.
@@ -190,6 +241,7 @@ impl Sketch2D {
         //    Each circle/arc -> r_idx
         let mut pt_map: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         let mut rad_map: BTreeMap<String, usize> = BTreeMap::new();
+        let mut circle_center_map: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         let mut vars: Vec<f64> = Vec::new();
 
         for p in &self.points {
@@ -215,13 +267,15 @@ impl Sketch2D {
                     reason: "non-finite circle radius".to_string(),
                 });
             }
-            if !pt_map.contains_key(&c.center) {
-                return Err(CadError::SketchEntityNotFound(c.center.clone()));
-            }
+            let center_var = pt_map
+                .get(&c.center)
+                .copied()
+                .ok_or_else(|| CadError::SketchEntityNotFound(c.center.clone()))?;
             if !rad_map.contains_key(&c.id) {
                 let ir = vars.len();
                 vars.push(c.radius);
                 rad_map.insert(c.id.clone(), ir);
+                circle_center_map.insert(c.id.clone(), center_var);
             }
         }
 
@@ -241,6 +295,9 @@ impl Sketch2D {
                 let ir = vars.len();
                 vars.push(a.radius);
                 rad_map.insert(a.id.clone(), ir);
+                if let Some(&center_var) = pt_map.get(&a.center) {
+                    circle_center_map.insert(a.id.clone(), center_var);
+                }
             }
         }
 
@@ -518,6 +575,73 @@ impl Sketch2D {
                         l2: (a2, b2),
                     });
                 }
+                Constraint2D::Angle {
+                    line1,
+                    line2,
+                    angle_deg,
+                } => {
+                    if !angle_deg.is_finite() {
+                        return Err(CadError::InvalidParameter {
+                            name: "angle_deg".to_string(),
+                            reason: "angle must be finite".to_string(),
+                        });
+                    }
+                    let (a1, b1) = line_map
+                        .get(line1)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(line1.clone()))?;
+                    let (a2, b2) = line_map
+                        .get(line2)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(line2.clone()))?;
+                    eqs.push(CompiledEquation::Angle {
+                        l1: (a1, b1),
+                        l2: (a2, b2),
+                        angle_rad: angle_deg.to_radians(),
+                    });
+                }
+                Constraint2D::Symmetric { p1, p2, axis } => {
+                    let a = pt_map
+                        .get(p1)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(p1.clone()))?;
+                    let b = pt_map
+                        .get(p2)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(p2.clone()))?;
+                    let (ax0, ax1) = line_map
+                        .get(axis)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(axis.clone()))?;
+                    eqs.push(CompiledEquation::SymmetricMidpoint {
+                        p1: a,
+                        p2: b,
+                        axis: (ax0, ax1),
+                    });
+                    eqs.push(CompiledEquation::Perpendicular {
+                        l1: (a, b),
+                        l2: (ax0, ax1),
+                    });
+                }
+                Constraint2D::Tangent { line, circle } => {
+                    let (la, lb) = line_map
+                        .get(line)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(line.clone()))?;
+                    let center = circle_center_map
+                        .get(circle)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(circle.clone()))?;
+                    let radius_var = rad_map
+                        .get(circle)
+                        .copied()
+                        .ok_or_else(|| CadError::SketchEntityNotFound(circle.clone()))?;
+                    eqs.push(CompiledEquation::LineTangentCircle {
+                        line: (la, lb),
+                        center,
+                        radius_var,
+                    });
+                }
             }
         }
 
@@ -787,6 +911,21 @@ enum CompiledEquation {
         l1: ((usize, usize), (usize, usize)),
         l2: ((usize, usize), (usize, usize)),
     },
+    Angle {
+        l1: ((usize, usize), (usize, usize)),
+        l2: ((usize, usize), (usize, usize)),
+        angle_rad: f64,
+    },
+    SymmetricMidpoint {
+        p1: (usize, usize),
+        p2: (usize, usize),
+        axis: ((usize, usize), (usize, usize)),
+    },
+    LineTangentCircle {
+        line: ((usize, usize), (usize, usize)),
+        center: (usize, usize),
+        radius_var: usize,
+    },
 }
 
 fn eval_equation(eq: &CompiledEquation, vars: &[f64], row: &mut [f64]) -> f64 {
@@ -921,6 +1060,116 @@ fn eval_equation(eq: &CompiledEquation, vars: &[f64], row: &mut [f64]) -> f64 {
             add_j(row, l2.1 .1, dx1);
 
             dx1 * dy2 - dy1 * dx2
+        }
+        CompiledEquation::Angle { l1, l2, angle_rad } => {
+            let ux = get(l1.1 .0) - get(l1.0 .0);
+            let uy = get(l1.1 .1) - get(l1.0 .1);
+            let vx = get(l2.1 .0) - get(l2.0 .0);
+            let vy = get(l2.1 .1) - get(l2.0 .1);
+            let len1 = (ux * ux + uy * uy).sqrt();
+            let len2 = (vx * vx + vy * vy).sqrt();
+            if len1 <= 1e-12 || len2 <= 1e-12 {
+                return 0.0;
+            }
+            let uhx = ux / len1;
+            let uhy = uy / len1;
+            let vhx = vx / len2;
+            let vhy = vy / len2;
+            let c = angle_rad.cos();
+            let s = angle_rad.sin();
+
+            let f = (uhx * vhy - uhy * vhx) * c - (uhx * vhx + uhy * vhy) * s;
+
+            let gux = c * vhy - s * vhx;
+            let guy = -c * vhx - s * vhy;
+            let df_dux = (gux - f * uhx) / len1;
+            let df_duy = (guy - f * uhy) / len1;
+
+            let gvx = -c * uhy - s * uhx;
+            let gvy = c * uhx - s * uhy;
+            let df_dvx = (gvx - f * vhx) / len2;
+            let df_dvy = (gvy - f * vhy) / len2;
+
+            add_j(row, l1.0 .0, -df_dux);
+            add_j(row, l1.0 .1, -df_duy);
+            add_j(row, l1.1 .0, df_dux);
+            add_j(row, l1.1 .1, df_duy);
+
+            add_j(row, l2.0 .0, -df_dvx);
+            add_j(row, l2.0 .1, -df_dvy);
+            add_j(row, l2.1 .0, df_dvx);
+            add_j(row, l2.1 .1, df_dvy);
+
+            f
+        }
+        CompiledEquation::SymmetricMidpoint { p1, p2, axis } => {
+            let x1 = get(p1.0);
+            let y1 = get(p1.1);
+            let x2 = get(p2.0);
+            let y2 = get(p2.1);
+            let xa = get(axis.0 .0);
+            let ya = get(axis.0 .1);
+            let xb = get(axis.1 .0);
+            let yb = get(axis.1 .1);
+
+            let dx = xb - xa;
+            let dy = yb - ya;
+            let mx = 0.5 * (x1 + x2) - xa;
+            let my = 0.5 * (y1 + y2) - ya;
+
+            add_j(row, p1.0, 0.5 * dy);
+            add_j(row, p1.1, -0.5 * dx);
+            add_j(row, p2.0, 0.5 * dy);
+            add_j(row, p2.1, -0.5 * dx);
+            add_j(row, axis.0 .0, my - dy);
+            add_j(row, axis.0 .1, dx - mx);
+            add_j(row, axis.1 .0, -my);
+            add_j(row, axis.1 .1, mx);
+
+            mx * dy - my * dx
+        }
+        CompiledEquation::LineTangentCircle {
+            line,
+            center,
+            radius_var,
+        } => {
+            let xa = get(line.0 .0);
+            let ya = get(line.0 .1);
+            let xb = get(line.1 .0);
+            let yb = get(line.1 .1);
+            let xc = get(center.0);
+            let yc = get(center.1);
+            let r = get(*radius_var);
+
+            let dx = xb - xa;
+            let dy = yb - ya;
+            let len_sq = dx * dx + dy * dy;
+            let len = len_sq.sqrt();
+            if len <= 1e-12 {
+                add_j(row, *radius_var, -1.0);
+                return -r;
+            }
+            let wx = xc - xa;
+            let wy = yc - ya;
+            let h = (wx * dy - wy * dx) / len;
+            let sign = if h >= 0.0 { 1.0 } else { -1.0 };
+
+            let dh_dxc = dy / len;
+            let dh_dyc = -dx / len;
+            let dh_dxa = (-dy + wy) / len + (h / len_sq) * dx;
+            let dh_dya = (dx - wx) / len + (h / len_sq) * dy;
+            let dh_dxb = (-wy) / len - (h / len_sq) * dx;
+            let dh_dyb = (wx) / len - (h / len_sq) * dy;
+
+            add_j(row, center.0, sign * dh_dxc);
+            add_j(row, center.1, sign * dh_dyc);
+            add_j(row, line.0 .0, sign * dh_dxa);
+            add_j(row, line.0 .1, sign * dh_dya);
+            add_j(row, line.1 .0, sign * dh_dxb);
+            add_j(row, line.1 .1, sign * dh_dyb);
+            add_j(row, *radius_var, -1.0);
+
+            sign * h - r
         }
     }
 }

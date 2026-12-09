@@ -1,0 +1,19 @@
+{
+  "kind": "drawing_svg",
+  "expected_views": 4,
+  "min_visible_lines": 20,
+  "document": {
+    "name": "chamfered_housing_drawing",
+    "parameters": {
+      "w": 30.0,
+      "d": 20.0,
+      "h": 12.0,
+      "c": 3.0
+    },
+    "features": [
+      { "id": "body", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "beveled", "op": "chamfer", "input": "body", "distance": "c", "edges": "top" }
+    ],
+    "output": "beveled"
+  }
+}

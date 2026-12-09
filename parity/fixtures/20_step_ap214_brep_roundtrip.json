@@ -1,0 +1,23 @@
+{
+  "kind": "step_brep",
+  "schema": "ap214",
+  "max_hausdorff": 1e-5,
+  "document": {
+    "name": "chamfered_block_ap214",
+    "parameters": {
+      "w": 20.0,
+      "d": 16.0,
+      "h": 10.0,
+      "chamf": 2.0
+    },
+    "features": [
+      { "id": "raw_box", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "chamfered", "op": "chamfer", "input": "raw_box", "distance": "chamf", "edges": "all" }
+    ],
+    "output": "chamfered"
+  },
+  "expected_volume": 2874.6666667,
+  "volume_abs_tol": 1e-3,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

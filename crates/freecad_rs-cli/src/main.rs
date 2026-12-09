@@ -1,20 +1,37 @@
 #![forbid(unsafe_code)]
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, diff_meshes, read_obj, read_stl_auto, write_obj, write_step_summary,
-    write_stl_ascii, write_stl_binary, Document, TriangleMesh,
+    analyze_mesh, diff_meshes, export_drawing_dxf, export_drawing_svg, export_step,
+    import_step_mesh, read_fcstd_bytes, read_obj, read_stl_auto, write_fcstd_bytes, write_obj,
+    write_stl_ascii, write_stl_binary, Document, DrawingOptions, StepExportOptions, StepSchema,
+    TriangleMesh,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliStepSchema {
+    Ap214,
+    Ap242,
+}
+
+impl From<CliStepSchema> for StepSchema {
+    fn from(v: CliStepSchema) -> Self {
+        match v {
+            CliStepSchema::Ap214 => StepSchema::Ap214,
+            CliStepSchema::Ap242 => StepSchema::Ap242,
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD kernel, 2D constraint sketch solver, 3D feature/CSG engine, and STL/OBJ/STEP pipeline."
+    about = "Parametric Rust CAD kernel, 2D constraint sketch solver, 3D feature/CSG engine, STEP AP214/AP242, .FCStd ZIP, and SVG/DXF 2D drawing pipeline."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -27,12 +44,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Build a parametric CAD JSON model and export to STL, OBJ, or STEP summary
+    /// Build a parametric CAD model (.json or .FCStd) and export to STL, OBJ, STEP, FCStd, SVG, or DXF
     Build {
-        /// Path to the parametric model JSON file
+        /// Path to the parametric model (.json or .fcstd)
         model: PathBuf,
 
-        /// Output mesh path (.stl, .obj, or .step/.stp)
+        /// Output path (.stl, .obj, .step/.stp, .fcstd, .svg, or .dxf)
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
 
@@ -40,14 +57,22 @@ enum Command {
         #[arg(long)]
         ascii: bool,
 
+        /// STEP Application Protocol schema when exporting .step/.stp
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap214)]
+        schema: CliStepSchema,
+
+        /// Use multi-threaded parallel DAG recompute across independent levels
+        #[arg(long)]
+        parallel: bool,
+
         /// Print geometric invariants and build timing after export
         #[arg(long)]
         stats: bool,
     },
 
-    /// Inspect a mesh file (STL binary/ASCII or OBJ) and print geometric invariants
+    /// Inspect a CAD/mesh file (.stl, .obj, .step/.stp, or .fcstd) and print invariants
     Inspect {
-        /// Path to mesh file (.stl or .obj)
+        /// Path to CAD or mesh file
         mesh: PathBuf,
 
         /// Emit machine-readable JSON metrics
@@ -55,12 +80,12 @@ enum Command {
         json: bool,
     },
 
-    /// Compare two meshes geometrically (volume, area, AABB, Hausdorff distance)
+    /// Compare two meshes/CAD solids geometrically (volume, area, AABB, Hausdorff distance)
     Diff {
-        /// First mesh file (.stl or .obj)
+        /// First file (.stl, .obj, .step/.stp, or .fcstd)
         a: PathBuf,
 
-        /// Second mesh file (.stl or .obj)
+        /// Second file (.stl, .obj, .step/.stp, or .fcstd)
         b: PathBuf,
 
         /// Geometric distance tolerance (mm)
@@ -73,32 +98,76 @@ enum Command {
     },
 }
 
-fn load_mesh(path: &Path) -> Result<TriangleMesh, String> {
-    let ext = path
-        .extension()
+fn file_ext_lower(path: &Path) -> String {
+    path.extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    if ext == "obj" {
-        let text = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
-        read_obj(&text).map_err(|e| format!("failed to parse OBJ `{}`: {e}", path.display()))
-    } else {
+fn load_document(path: &Path) -> Result<Document, String> {
+    let ext = file_ext_lower(path);
+    if ext == "fcstd" {
         let bytes =
             fs::read(path).map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
-        read_stl_auto(&bytes).map_err(|e| format!("failed to parse STL `{}`: {e}", path.display()))
+        let (doc, _) = read_fcstd_bytes(&bytes)
+            .map_err(|e| format!("failed to parse .FCStd `{}`: {e}", path.display()))?;
+        Ok(doc)
+    } else {
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read model `{}`: {e}", path.display()))?;
+        Document::from_json(&raw).map_err(|e| format!("invalid model JSON: {e}"))
     }
 }
 
-fn run_build(model: &Path, output: &Path, ascii: bool, stats: bool) -> Result<(), String> {
+fn load_mesh(path: &Path) -> Result<TriangleMesh, String> {
+    let ext = file_ext_lower(path);
+    match ext.as_str() {
+        "obj" => {
+            let text = fs::read_to_string(path)
+                .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            read_obj(&text).map_err(|e| format!("failed to parse OBJ `{}`: {e}", path.display()))
+        }
+        "step" | "stp" => {
+            let text = fs::read_to_string(path)
+                .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            let (mesh, _) = import_step_mesh(&text)
+                .map_err(|e| format!("failed to parse STEP `{}`: {e}", path.display()))?;
+            Ok(mesh)
+        }
+        "fcstd" => {
+            let mut doc = load_document(path)?;
+            doc.recompute()
+                .map_err(|e| format!("recompute failed for `{}`: {e}", path.display()))?;
+            doc.output_mesh()
+                .cloned()
+                .map_err(|e| format!("no output mesh in `{}`: {e}", path.display()))
+        }
+        _ => {
+            let bytes =
+                fs::read(path).map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+            read_stl_auto(&bytes)
+                .map_err(|e| format!("failed to parse STL `{}`: {e}", path.display()))
+        }
+    }
+}
+
+fn run_build(
+    model: &Path,
+    output: &Path,
+    ascii: bool,
+    schema: CliStepSchema,
+    parallel: bool,
+    stats: bool,
+) -> Result<(), String> {
     let t0 = Instant::now();
-    let raw = fs::read_to_string(model)
-        .map_err(|e| format!("failed to read model `{}`: {e}", model.display()))?;
-    let mut doc = Document::from_json(&raw).map_err(|e| format!("invalid model JSON: {e}"))?;
-    let report = doc
-        .recompute()
-        .map_err(|e| format!("recompute failed: {e}"))?;
+    let mut doc = load_document(model)?;
+    let report = if parallel {
+        doc.recompute_parallel()
+    } else {
+        doc.recompute()
+    }
+    .map_err(|e| format!("recompute failed: {e}"))?;
     let mesh = doc
         .output_mesh()
         .map_err(|e| format!("no output mesh produced: {e}"))?;
@@ -110,11 +179,7 @@ fn run_build(model: &Path, output: &Path, ascii: bool, stats: bool) -> Result<()
         }
     }
 
-    let ext = output
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+    let ext = file_ext_lower(output);
 
     match ext.as_str() {
         "obj" => {
@@ -123,7 +188,35 @@ fn run_build(model: &Path, output: &Path, ascii: bool, stats: bool) -> Result<()
                 .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
         }
         "step" | "stp" => {
-            let text = write_step_summary(mesh, &doc.name).map_err(|e| e.to_string())?;
+            let opts = StepExportOptions {
+                schema: schema.into(),
+                product_name: doc.name.clone(),
+                ..StepExportOptions::default()
+            };
+            let text = export_step(mesh, &opts).map_err(|e| e.to_string())?;
+            fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
+        }
+        "fcstd" => {
+            let bytes = write_fcstd_bytes(&doc, Some(mesh)).map_err(|e| e.to_string())?;
+            fs::write(output, bytes)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
+        }
+        "svg" => {
+            let opts = DrawingOptions {
+                title: doc.name.clone(),
+                ..DrawingOptions::default()
+            };
+            let text = export_drawing_svg(mesh, &opts).map_err(|e| e.to_string())?;
+            fs::write(output, text)
+                .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
+        }
+        "dxf" => {
+            let opts = DrawingOptions {
+                title: doc.name.clone(),
+                ..DrawingOptions::default()
+            };
+            let text = export_drawing_dxf(mesh, &opts).map_err(|e| e.to_string())?;
             fs::write(output, text)
                 .map_err(|e| format!("failed to write `{}`: {e}", output.display()))?;
         }
@@ -142,9 +235,10 @@ fn run_build(model: &Path, output: &Path, ascii: bool, stats: bool) -> Result<()
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     println!(
-        "Built `{}` ({} features evaluated) -> {} in {:.2} ms",
+        "Built `{}` ({} features evaluated{}) -> {} in {:.2} ms",
         doc.name,
         report.evaluated_nodes.len(),
+        if parallel { ", parallel" } else { "" },
         output.display(),
         elapsed_ms
     );
@@ -171,6 +265,36 @@ fn run_build(model: &Path, output: &Path, ascii: bool, stats: bool) -> Result<()
 }
 
 fn run_inspect(path: &Path, json: bool) -> Result<(), String> {
+    let ext = file_ext_lower(path);
+    if ext == "step" || ext == "stp" {
+        let text = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+        let (mesh, step_rep) = import_step_mesh(&text)
+            .map_err(|e| format!("STEP validation failed for `{}`: {e}", path.display()))?;
+        let m = analyze_mesh(&mesh);
+        if json {
+            let val = serde_json::json!({
+                "step": step_rep,
+                "mesh": m,
+            });
+            let out = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+            println!("{out}");
+        } else {
+            println!("STEP: {}", path.display());
+            println!("  schema:        {}", step_rep.schema);
+            println!("  product:       {}", step_rep.product_name);
+            println!("  valid:         {}", step_rep.valid);
+            println!("  entities:      {}", step_rep.total_entities);
+            println!("  dangling_refs: {}", step_rep.dangling_refs.len());
+            println!("  faces:         {}", step_rep.advanced_face_count);
+            println!("  vertices:      {}", m.vertex_count);
+            println!("  volume:        {:.6}", m.volume);
+            println!("  watertight:    {}", m.watertight);
+            println!("  euler:         {}", m.euler_characteristic);
+        }
+        return Ok(());
+    }
+
     let mesh = load_mesh(path)?;
     let m = analyze_mesh(&mesh);
 
@@ -264,8 +388,10 @@ fn main() -> ExitCode {
             model,
             output,
             ascii,
+            schema,
+            parallel,
             stats,
-        }) => match run_build(&model, &output, ascii, stats) {
+        }) => match run_build(&model, &output, ascii, schema, parallel, stats) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

@@ -424,7 +424,7 @@ pub fn write_step_summary(mesh: &TriangleMesh, product_name: &str) -> CadResult<
         m.volume, m.surface_area, m.watertight, m.euler_characteristic
     ));
     out.push_str(&format!(
-        "FILE_NAME('{name}.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'freecad-rs 0.2.0','freecad-rs','');\n"
+        "FILE_NAME('{name}.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'freecad-rs 0.3.0','freecad-rs','');\n"
     ));
     out.push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n");
     out.push_str("ENDSEC;\n");

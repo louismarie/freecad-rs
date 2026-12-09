@@ -846,10 +846,364 @@ proptest! {
     fn prop_malformed_io_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
         let _ = read_stl_auto(&bytes);
         let _ = read_stl_binary(&bytes);
+        let _ = read_fcstd_bytes(&bytes);
+        let _ = inspect_fcstd_bytes(&bytes);
         if let Ok(s) = std::str::from_utf8(&bytes) {
             let _ = read_stl_ascii(s);
             let _ = read_obj(s);
             let _ = parse_step_summary(s);
+            let _ = parse_and_validate_step(s);
+            let _ = import_step_mesh(s);
+            let _ = validate_svg_drawing(s);
+            let _ = validate_dxf_r12(s);
         }
     }
+
+    #[test]
+    fn prop_chamfer_box_exact_analytical_volume_all_modes(
+        sx in 6.0f64..40.0,
+        sy in 6.0f64..40.0,
+        sz in 6.0f64..40.0,
+        frac in 0.05f64..0.35,
+    ) {
+        let d = sx.min(sy).min(sz) * frac;
+        for edges in [EdgeSelector::All, EdgeSelector::Vertical, EdgeSelector::Top, EdgeSelector::Bottom] {
+            let mesh = chamfer_box(sx, sy, sz, d, edges, false).unwrap();
+            let m = analyze_mesh(&mesh);
+            let expected = chamfer_box_analytical_volume(sx, sy, sz, d, edges);
+            prop_assert!(m.watertight, "chamfer {:?} not watertight", edges);
+            prop_assert_eq!(m.euler_characteristic, 2);
+            prop_assert!((m.volume - expected).abs() < 1e-3, "edges={:?} vol={} exp={}", edges, m.volume, expected);
+        }
+    }
+
+    #[test]
+    fn prop_fillet_box_watertight_and_near_steiner_volume(
+        sx in 8.0f64..40.0,
+        sy in 8.0f64..40.0,
+        sz in 8.0f64..40.0,
+        frac in 0.05f64..0.30,
+    ) {
+        let r = sx.min(sy).min(sz) * frac;
+        for edges in [EdgeSelector::Vertical, EdgeSelector::All, EdgeSelector::Top, EdgeSelector::Bottom] {
+            let mesh = fillet_box(sx, sy, sz, r, 10, edges, false).unwrap();
+            let m = analyze_mesh(&mesh);
+            let expected = fillet_box_analytical_volume(sx, sy, sz, r, edges);
+            prop_assert!(m.watertight, "fillet {:?} not watertight", edges);
+            prop_assert_eq!(m.euler_characteristic, 2);
+            let rel = (m.volume - expected).abs() / expected;
+            prop_assert!(rel < 0.015, "edges={:?} vol={} exp={} rel={}", edges, m.volume, expected, rel);
+        }
+    }
+
+    #[test]
+    fn prop_step_ap214_and_ap242_roundtrip_preserve_topology(
+        sx in 2.0f64..30.0,
+        sy in 2.0f64..30.0,
+        sz in 2.0f64..30.0,
+    ) {
+        let b = make_box(sx, sy, sz, false);
+        let step = export_step_ap214(&b, "PROP_BOX").unwrap();
+        let (rebuilt, report) = import_step_mesh(&step).unwrap();
+        prop_assert!(report.valid);
+        prop_assert!(report.dangling_refs.is_empty());
+        prop_assert!(report.duplicate_ids.is_empty());
+        prop_assert!(report.has_closed_shell);
+        prop_assert!(report.has_manifold_solid_brep);
+        prop_assert_eq!(report.vertex_count, 8);
+        prop_assert_eq!(report.advanced_face_count, 12);
+        let m = analyze_mesh(&rebuilt);
+        prop_assert!(m.watertight);
+        prop_assert_eq!(m.euler_characteristic, 2);
+        prop_assert!((m.volume - sx * sy * sz).abs() < 1e-4);
+    }
+
+    #[test]
+    fn prop_shell_box_exact_volume(
+        sx in 8.0f64..40.0,
+        sy in 8.0f64..40.0,
+        sz in 8.0f64..40.0,
+        t_frac in 0.05f64..0.3,
+    ) {
+        let t = sx.min(sy).min(sz) * t_frac;
+        let open = shell_box(sx, sy, sz, t, true, false).unwrap();
+        let m_open = analyze_mesh(&open);
+        let exp_open = sx * sy * sz - (sx - 2.0 * t) * (sy - 2.0 * t) * (sz - t);
+        prop_assert!(m_open.watertight);
+        prop_assert_eq!(m_open.euler_characteristic, 2);
+        prop_assert!((m_open.volume - exp_open).abs() < 1e-4);
+
+        let closed = shell_box(sx, sy, sz, t, false, false).unwrap();
+        let m_closed = analyze_mesh(&closed);
+        let exp_closed = sx * sy * sz - (sx - 2.0 * t) * (sy - 2.0 * t) * (sz - 2.0 * t);
+        prop_assert!(m_closed.watertight);
+        prop_assert_eq!(m_closed.euler_characteristic, 4);
+        prop_assert!((m_closed.volume - exp_closed).abs() < 1e-4);
+    }
+}
+
+// =============================================================================
+// 7. Pass 2 Unit Tests: STEP AP214/AP242, .FCStd, Features, 2D Drawings, Parallel DAG
+// =============================================================================
+
+#[test]
+fn step_validator_detects_dangling_references_and_missing_shell() {
+    let box_mesh = make_box(10.0, 10.0, 10.0, false);
+    let step = export_step_ap242(&box_mesh, "TEST_AP242").unwrap();
+    let rep = parse_and_validate_step(&step).unwrap();
+    assert!(rep.valid);
+    assert_eq!(
+        rep.schema,
+        "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"
+    );
+    assert!(rep.dangling_refs.is_empty());
+    assert!(rep.has_closed_shell);
+    assert!(rep.has_manifold_solid_brep);
+
+    // Corrupt a #ref to point to non-existent #999999
+    let broken_simple = step.replace("(#12,", "(#999999,");
+    assert_ne!(broken_simple, step);
+    let bad_rep = parse_and_validate_step(&broken_simple).unwrap();
+    assert!(!bad_rep.valid);
+    assert!(!bad_rep.dangling_refs.is_empty());
+}
+
+#[test]
+fn fcstd_archive_supports_all_core_freecad_objects_and_deterministic_bytes() {
+    let mut doc = Document::new("multi_object_part");
+    doc.set_parameter("w", 20.0).unwrap();
+    doc.set_parameter("r", 4.0).unwrap();
+
+    doc.add_feature(
+        "box1",
+        FeatureOp::Box {
+            sx: "w".into(),
+            sy: 20.0.into(),
+            sz: 10.0.into(),
+            center: false,
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "cyl1",
+        FeatureOp::Cylinder {
+            radius: "r".into(),
+            height: 14.0.into(),
+            segments: 32,
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "cyl_placed",
+        FeatureOp::Translate {
+            input: "cyl1".into(),
+            dx: 10.0.into(),
+            dy: 10.0.into(),
+            dz: (-2.0).into(),
+        },
+    )
+    .unwrap();
+    doc.add_feature(
+        "cut1",
+        FeatureOp::BooleanCut {
+            base: "box1".into(),
+            tool: "cyl_placed".into(),
+        },
+    )
+    .unwrap();
+    doc.set_output("cut1");
+    doc.recompute().unwrap();
+    let mesh = doc.output_mesh().unwrap().clone();
+
+    let zip1 = write_fcstd_bytes(&doc, Some(&mesh)).unwrap();
+    let zip2 = write_fcstd_bytes(&doc, Some(&mesh)).unwrap();
+    assert_eq!(zip1, zip2, "FCStd ZIP output must be byte-deterministic");
+
+    let (mut loaded, summary) = read_fcstd_bytes(&zip1).unwrap();
+    assert_eq!(summary.document_name, "multi_object_part");
+    assert_eq!(summary.object_count, 4);
+    assert!(summary.has_gui_document);
+    assert!(summary.has_embedded_mesh);
+    assert_eq!(summary.object_types.get("Part::Box"), Some(&1));
+    assert_eq!(summary.object_types.get("Part::Cylinder"), Some(&1));
+    assert_eq!(summary.object_types.get("Part::Cut"), Some(&1));
+
+    loaded.recompute().unwrap();
+    let diff = diff_meshes(&mesh, loaded.output_mesh().unwrap(), 1e-6);
+    assert!(diff.within_tolerance);
+}
+
+#[test]
+fn loft_differing_vertex_counts_and_polar_pattern_fused() {
+    // Loft from square (4 verts) to octagon (8 verts)
+    let sq = vec![
+        Vec2(-10.0, -10.0),
+        Vec2(10.0, -10.0),
+        Vec2(10.0, 10.0),
+        Vec2(-10.0, 10.0),
+    ];
+    let oct: Vec<Vec2> = (0..8)
+        .map(|i| {
+            let a = 2.0 * PI * (i as f64) / 8.0;
+            Vec2(6.0 * a.cos(), 6.0 * a.sin())
+        })
+        .collect();
+    let lofted = loft_sections(&[(sq, 0.0), (oct, 12.0)]).unwrap();
+    let ml = analyze_mesh(&lofted);
+    assert!(ml.watertight);
+    assert_eq!(ml.euler_characteristic, 2);
+    assert!(ml.volume > 1500.0 && ml.volume < 3500.0);
+
+    // Polar pattern (4 overlapping bars fused via CSG union)
+    let bar = translate_mesh(make_box(12.0, 4.0, 4.0, true), 4.0, 0.0, 0.0);
+    let cross = polar_pattern(&bar, Vec3::ZERO, Vec3(0.0, 0.0, 1.0), 4, 360.0, true).unwrap();
+    let mc = analyze_mesh(&cross);
+    assert!(mc.watertight);
+    assert_eq!(mc.euler_characteristic, 2);
+    assert!(mc.volume > 400.0);
+}
+
+#[test]
+fn drawing_svg_and_dxf_r12_validate_orthographic_views() {
+    let solid = chamfer_box(30.0, 20.0, 12.0, 2.0, EdgeSelector::All, false).unwrap();
+    let opts = DrawingOptions {
+        title: "CHAMFERED_BLOCK".to_string(),
+        ..DrawingOptions::default()
+    };
+
+    let svg = export_drawing_svg(&solid, &opts).unwrap();
+    let svg_rep = validate_svg_drawing(&svg).unwrap();
+    assert!(svg_rep.valid);
+    assert_eq!(svg_rep.views_found.len(), 4);
+    assert!(svg_rep.visible_lines >= 20);
+    assert!(svg_rep.dimension_lines >= 8);
+
+    let dxf = export_drawing_dxf(&solid, &opts).unwrap();
+    let dxf_rep = validate_dxf_r12(&dxf).unwrap();
+    assert!(dxf_rep.valid);
+    assert_eq!(dxf_rep.acad_version, "AC1009");
+    assert!(dxf_rep.line_count >= 20);
+    assert!(dxf_rep.visible_line_count > 0);
+    assert!(dxf_rep.text_count >= 4);
+}
+
+#[test]
+fn sketch_angle_symmetric_tangent_constraints_solve_exactly() {
+    let mut sk = Sketch2D::new();
+    sk.add_point("o", 0.0, 0.0)
+        .add_point("ax", 0.0, 20.0)
+        .add_point("p1", 4.5, 9.0)
+        .add_point("p2", -4.0, 8.0)
+        .add_point("cc", 0.4, 11.5)
+        .add_line("axis", "o", "ax")
+        .add_line("leg", "o", "p1")
+        .add_circle("c1", "cc", 4.5)
+        .add_constraint(Constraint2D::Fixed {
+            point: "o".into(),
+            x: 0.0,
+            y: 0.0,
+        })
+        .add_constraint(Constraint2D::Fixed {
+            point: "ax".into(),
+            x: 0.0,
+            y: 20.0,
+        })
+        .add_constraint(Constraint2D::Distance {
+            p1: "o".into(),
+            p2: "p1".into(),
+            value: 10.0,
+        })
+        .add_constraint(Constraint2D::Angle {
+            line1: "leg".into(),
+            line2: "axis".into(),
+            angle_deg: 30.0,
+        })
+        .add_constraint(Constraint2D::Symmetric {
+            p1: "p1".into(),
+            p2: "p2".into(),
+            axis: "axis".into(),
+        })
+        .add_constraint(Constraint2D::Vertical {
+            p1: "o".into(),
+            p2: "cc".into(),
+        })
+        .add_constraint(Constraint2D::Radius {
+            entity: "c1".into(),
+            value: 5.0,
+        })
+        .add_constraint(Constraint2D::Tangent {
+            line: "leg".into(),
+            circle: "c1".into(),
+        });
+
+    let solved = sk.solve().unwrap();
+    assert!(solved.converged);
+    assert!(solved.residual < 1e-9);
+    assert_eq!(solved.dof, 0);
+    assert_eq!(solved.status, DofStatus::FullyConstrained);
+
+    let p1 = solved.point("p1").unwrap();
+    let p2 = solved.point("p2").unwrap();
+    let cc = solved.point("cc").unwrap();
+    assert!((p1.0 - 5.0).abs() < 1e-8);
+    assert!((p1.1 - 5.0 * 3.0_f64.sqrt()).abs() < 1e-8);
+    assert!((p2.0 + 5.0).abs() < 1e-8);
+    assert!((p2.1 - p1.1).abs() < 1e-8);
+    assert!(cc.0.abs() < 1e-8);
+    assert!((cc.1 - 10.0).abs() < 1e-8);
+}
+
+#[test]
+fn parallel_dag_matches_sequential_bit_for_bit() {
+    let build = || {
+        let mut doc = Document::new("par_test");
+        doc.set_parameter("s", 10.0).unwrap();
+        let mut leaves = Vec::new();
+        for i in 0..12 {
+            let b = format!("box_{i:02}");
+            let c = format!("chamf_{i:02}");
+            let t = format!("move_{i:02}");
+            doc.add_feature(
+                b.clone(),
+                FeatureOp::Box {
+                    sx: "s".into(),
+                    sy: "s".into(),
+                    sz: "s".into(),
+                    center: false,
+                },
+            )
+            .unwrap();
+            doc.add_feature(
+                c.clone(),
+                FeatureOp::Chamfer {
+                    input: b,
+                    distance: 1.0.into(),
+                    edges: EdgeSelector::All,
+                },
+            )
+            .unwrap();
+            doc.add_feature(
+                t.clone(),
+                FeatureOp::Translate {
+                    input: c,
+                    dx: ((i as f64) * 15.0).into(),
+                    dy: 0.0.into(),
+                    dz: 0.0.into(),
+                },
+            )
+            .unwrap();
+            leaves.push(t);
+        }
+        doc.add_feature("out", FeatureOp::Compound { inputs: leaves })
+            .unwrap();
+        doc.set_output("out");
+        doc
+    };
+
+    let mut seq = build();
+    let mut par = build();
+    let r_seq = seq.recompute().unwrap();
+    let r_par = par.recompute_parallel().unwrap();
+    assert_eq!(r_seq.evaluated_nodes.len(), r_par.evaluated_nodes.len());
+    assert_eq!(seq.output_mesh().unwrap(), par.output_mesh().unwrap());
 }

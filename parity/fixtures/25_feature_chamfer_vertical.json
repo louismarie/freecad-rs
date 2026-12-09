@@ -1,0 +1,23 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "chamfer_vertical_edges",
+    "parameters": {
+      "w": 30.0,
+      "d": 20.0,
+      "h": 12.0,
+      "c": 3.0
+    },
+    "features": [
+      { "id": "base", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "chamfered", "op": "chamfer", "input": "base", "distance": "c", "edges": "vertical" }
+    ],
+    "output": "chamfered"
+  },
+  "expected_volume": 6984.0,
+  "volume_abs_tol": 1e-5,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [30.0, 20.0, 12.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

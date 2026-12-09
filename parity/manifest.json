@@ -116,6 +116,90 @@
       "category": "benchmark",
       "description": "50-feature parametric DAG full and incremental single-parameter recompute benchmark",
       "fixture": "fixtures/19_bench_50_feature_dag.json"
+    },
+    {
+      "id": "20_step_ap214_brep_roundtrip",
+      "category": "step_interchange",
+      "description": "ISO-10303-21 STEP AP214 full B-Rep export, structural #ref validation, and round-trip geometry",
+      "fixture": "fixtures/20_step_ap214_brep_roundtrip.json"
+    },
+    {
+      "id": "21_step_ap242_csg_solid",
+      "category": "step_interchange",
+      "description": "ISO-10303-21 STEP AP242 B-Rep export & validator on genus-1 CSG perforated plate",
+      "fixture": "fixtures/21_step_ap242_csg_solid.json"
+    },
+    {
+      "id": "22_fcstd_zip_roundtrip",
+      "category": "fcstd_archive",
+      "description": ".FCStd ZIP archive write/read/recompute round-trip with expressions and parameter mutation",
+      "fixture": "fixtures/22_fcstd_zip_roundtrip.json"
+    },
+    {
+      "id": "23_fcstd_native_xml_sketch_pad",
+      "category": "fcstd_archive",
+      "description": ".FCStd native FreeCAD XML load (Sketcher::SketchObject + PartDesign::Pad + Part::Box + Part::Fuse)",
+      "fixture": "fixtures/23_fcstd_native_xml_sketch_pad.json"
+    },
+    {
+      "id": "24_feature_chamfer_box",
+      "category": "features_engineering",
+      "description": "All-12-edge box Chamfer verifying exact analytical volume, watertight, Euler=2",
+      "fixture": "fixtures/24_feature_chamfer_box.json"
+    },
+    {
+      "id": "25_feature_chamfer_vertical",
+      "category": "features_engineering",
+      "description": "Vertical-edge box Chamfer verifying exact V_box - 4*(0.5*d^2*H), watertight, Euler=2",
+      "fixture": "fixtures/25_feature_chamfer_vertical.json"
+    },
+    {
+      "id": "26_feature_fillet_box_smooth",
+      "category": "features_engineering",
+      "description": "Multi-segment smooth all-12-edge Fillet verifying Steiner analytical volume, watertight, Euler=2",
+      "fixture": "fixtures/26_feature_fillet_box_smooth.json"
+    },
+    {
+      "id": "27_feature_loft_sections",
+      "category": "features_engineering",
+      "description": "Loft between two 2D cross-sections verifying exact analytical frustum volume, watertight, Euler=2",
+      "fixture": "fixtures/27_feature_loft_sections.json"
+    },
+    {
+      "id": "28_feature_polar_pattern_and_mirror",
+      "category": "features_engineering",
+      "description": "6-instance circular PolarPattern + planar Mirror verifying exact volume and watertightness",
+      "fixture": "fixtures/28_feature_polar_pattern_and_mirror.json"
+    },
+    {
+      "id": "29_feature_shell_hollow_enclosure",
+      "category": "features_engineering",
+      "description": "Open-top thin-wall Shell/Hollow enclosure verifying exact wall-offset volume, watertight, Euler=2",
+      "fixture": "fixtures/29_feature_shell_hollow_enclosure.json"
+    },
+    {
+      "id": "30_drawing_svg_orthographic",
+      "category": "drawings_2d",
+      "description": "4-view orthographic/isometric SVG technical drawing with visible/hidden edges and dimensions",
+      "fixture": "fixtures/30_drawing_svg_orthographic.json"
+    },
+    {
+      "id": "31_drawing_dxf_r12_projection",
+      "category": "drawings_2d",
+      "description": "AutoCAD DXF R12 (AC1009) 2D orthographic projection export and structural validation",
+      "fixture": "fixtures/31_drawing_dxf_r12_projection.json"
+    },
+    {
+      "id": "32_sketch_tangent_symmetric_angle",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: Angle (30 deg) + Symmetric + Line-Circle Tangent constraints (DOF=0)",
+      "fixture": "fixtures/32_sketch_tangent_symmetric_angle.json"
+    },
+    {
+      "id": "33_bench_100_feature_parallel_dag",
+      "category": "benchmark",
+      "description": "101-node multi-branch assembly sequential vs std::thread::scope parallel DAG recompute benchmark",
+      "fixture": "fixtures/33_bench_100_feature_parallel_dag.json"
     }
   ]
 }

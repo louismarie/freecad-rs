@@ -2,9 +2,12 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, diff_meshes, pad_polygon, parse_step_summary, read_obj, read_stl_auto, write_obj,
+    analyze_mesh, diff_meshes, export_drawing_dxf, export_drawing_svg, export_step,
+    import_step_mesh, pack_fcstd_xml, pad_polygon, parse_step_summary, read_fcstd_bytes, read_obj,
+    read_stl_auto, validate_dxf_r12, validate_svg_drawing, write_fcstd_bytes, write_obj,
     write_step_summary, write_stl_ascii, write_stl_binary, Document, DocumentSpec, DofStatus,
-    ExprValue, FeatureOp, MeshMetrics, Sketch2D,
+    DrawingOptions, ExprValue, FeatureOp, MeshMetrics, ProjectionView, Sketch2D, StepExportOptions,
+    StepSchema,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -555,6 +558,356 @@ fn eval_50_feature_bench_fixture(
     Ok((ok, detail))
 }
 
+fn eval_step_brep_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?;
+    let m_orig = analyze_mesh(orig);
+
+    let schema = match fixture
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ap214")
+    {
+        "ap242" => StepSchema::Ap242,
+        _ => StepSchema::Ap214,
+    };
+    let max_hd = fixture
+        .get("max_hausdorff")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1e-4);
+
+    let opts = StepExportOptions {
+        schema,
+        product_name: doc.name.clone(),
+        ..StepExportOptions::default()
+    };
+    let step_text = export_step(orig, &opts)?;
+    let (reconstructed, report) = import_step_mesh(&step_text)?;
+    let diff = diff_meshes(orig, &reconstructed, max_hd);
+
+    let mut ok = report.valid
+        && report.dangling_refs.is_empty()
+        && report.duplicate_ids.is_empty()
+        && report.has_closed_shell
+        && report.has_manifold_solid_brep
+        && report.schema == schema.schema_identifier()
+        && report.vertex_count == m_orig.vertex_count
+        && report.advanced_face_count == m_orig.triangle_count
+        && diff.within_tolerance
+        && diff.metrics_b.watertight == m_orig.watertight
+        && diff.metrics_b.euler_characteristic == m_orig.euler_characteristic;
+
+    let (mesh_ok, _) = check_mesh_expectations(fixture, &diff.metrics_b);
+    ok = ok && mesh_ok;
+
+    let detail = format!(
+        "schema={} ents={} dangling=0 faces={} verts={} hd={:.2e} vol={:.2} euler={}",
+        report.schema,
+        report.total_entities,
+        report.advanced_face_count,
+        report.vertex_count,
+        diff.hausdorff_distance,
+        diff.metrics_b.volume,
+        diff.metrics_b.euler_characteristic
+    );
+    Ok((ok, detail))
+}
+
+fn eval_fcstd_roundtrip_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let orig = doc.output_mesh()?.clone();
+    let m_orig = analyze_mesh(&orig);
+
+    let zip_bytes = write_fcstd_bytes(&doc, Some(&orig))?;
+    let (mut reloaded, summary) = read_fcstd_bytes(&zip_bytes)?;
+    reloaded.recompute()?;
+    let m_reloaded = analyze_mesh(reloaded.output_mesh()?);
+    let diff = diff_meshes(&orig, reloaded.output_mesh()?, 1e-4);
+
+    let mut ok = summary.has_gui_document
+        && summary.has_embedded_mesh
+        && diff.within_tolerance
+        && m_reloaded.watertight == m_orig.watertight
+        && m_reloaded.euler_characteristic == m_orig.euler_characteristic;
+
+    let mut mut_detail = String::new();
+    if let Some(mut_obj) = fixture.get("mutation") {
+        if let (Some(p), Some(v)) = (
+            mut_obj.get("param").and_then(serde_json::Value::as_str),
+            mut_obj.get("value").and_then(serde_json::Value::as_f64),
+        ) {
+            reloaded.set_parameter(p, ExprValue::Number(v))?;
+            let rep2 = reloaded.recompute()?;
+            let m2 = analyze_mesh(reloaded.output_mesh()?);
+            if let Some(ev2) = fixture
+                .get("mutated_expected_volume")
+                .and_then(serde_json::Value::as_f64)
+            {
+                let tol = fixture
+                    .get("volume_abs_tol")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(1.0);
+                if (m2.volume - ev2).abs() > tol || !m2.watertight {
+                    ok = false;
+                }
+            }
+            mut_detail = format!(
+                " mut_vol={:.2} mut_eval={}",
+                m2.volume,
+                rep2.evaluated_nodes.len()
+            );
+        }
+    }
+
+    let detail = format!(
+        "zip={}B objs={} vol={:.2} hd={:.2e} wt={}{}",
+        zip_bytes.len(),
+        summary.object_count,
+        m_reloaded.volume,
+        diff.hausdorff_distance,
+        m_reloaded.watertight,
+        mut_detail
+    );
+    Ok((ok, detail))
+}
+
+fn eval_fcstd_native_xml_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let doc_xml = fixture["document_xml"]
+        .as_str()
+        .ok_or("missing document_xml in fcstd_native_xml fixture")?;
+    let gui_xml = fixture.get("gui_xml").and_then(serde_json::Value::as_str);
+    let zip_bytes = pack_fcstd_xml(doc_xml, gui_xml)?;
+    let (mut doc, summary) = read_fcstd_bytes(&zip_bytes)?;
+    doc.recompute()?;
+    let m = analyze_mesh(doc.output_mesh()?);
+    let (ok, mesh_detail) = check_mesh_expectations(fixture, &m);
+    let detail = format!(
+        "fcstd_objs={} schema={} | {mesh_detail}",
+        summary.object_count, summary.schema_version
+    );
+    Ok((ok, detail))
+}
+
+fn eval_drawing_svg_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let opts = DrawingOptions {
+        title: doc.name.clone(),
+        views: vec![
+            ProjectionView::Top,
+            ProjectionView::Front,
+            ProjectionView::Right,
+            ProjectionView::Isometric,
+        ],
+        include_hidden_lines: true,
+        crease_angle_deg: 20.0,
+        include_dimensions: true,
+    };
+    let svg = export_drawing_svg(mesh, &opts)?;
+    let rep = validate_svg_drawing(&svg)?;
+
+    let min_visible = fixture
+        .get("min_visible_lines")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(12) as usize;
+    let expected_views = fixture
+        .get("expected_views")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(4) as usize;
+
+    let ok = rep.valid
+        && rep.views_found.len() == expected_views
+        && rep.visible_lines >= min_visible
+        && rep.dimension_lines >= expected_views * 2;
+
+    let detail = format!(
+        "views={} visible={} hidden={} dims={} bytes={}",
+        rep.views_found.len(),
+        rep.visible_lines,
+        rep.hidden_lines,
+        rep.dimension_lines,
+        svg.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_drawing_dxf_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: DocumentSpec = serde_json::from_value(fixture["document"].clone())?;
+    let mut doc = Document::from_spec(spec)?;
+    doc.recompute()?;
+    let mesh = doc.output_mesh()?;
+
+    let opts = DrawingOptions {
+        title: doc.name.clone(),
+        views: vec![
+            ProjectionView::Top,
+            ProjectionView::Front,
+            ProjectionView::Right,
+            ProjectionView::Isometric,
+        ],
+        include_hidden_lines: true,
+        crease_angle_deg: 20.0,
+        include_dimensions: true,
+    };
+    let dxf = export_drawing_dxf(mesh, &opts)?;
+    let rep = validate_dxf_r12(&dxf)?;
+
+    let min_lines = fixture
+        .get("min_lines")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(16) as usize;
+
+    let ok = rep.valid
+        && rep.acad_version == "AC1009"
+        && rep.line_count >= min_lines
+        && rep.visible_line_count > 0
+        && rep.text_count >= 4;
+
+    let detail = format!(
+        "ver={} layers={} lines={}(vis={}) texts={} bytes={}",
+        rep.acad_version,
+        rep.layers.len(),
+        rep.line_count,
+        rep.visible_line_count,
+        rep.text_count,
+        dxf.len()
+    );
+    Ok((ok, detail))
+}
+
+fn eval_100_feature_parallel_bench_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let branches = fixture
+        .get("branches")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(20) as usize;
+
+    // Each branch has 5 features (Box -> Cylinder -> Translate cylinder -> CSG Cut -> Place sub-part)
+    // across `branches` independent parallel branches, merged via Compound = 5*branches + 1 nodes.
+    let build_doc = || -> Result<Document, Box<dyn std::error::Error>> {
+        let mut clean_doc = Document::new("parallel_100_feature_assembly");
+        clean_doc.set_parameter("plate_w", 20.0)?;
+        clean_doc.set_parameter("plate_d", 16.0)?;
+        clean_doc.set_parameter("plate_h", 8.0)?;
+        clean_doc.set_parameter("hole_r", 3.0)?;
+
+        let mut leaves = Vec::with_capacity(branches);
+        for b in 0..branches {
+            let ox = (b % 5) as f64 * 30.0;
+            let oy = (b / 5) as f64 * 25.0;
+            let b_box = format!("b{b:02}_0_box");
+            let b_cyl = format!("b{b:02}_1_cyl");
+            let b_cyl_pos = format!("b{b:02}_2_cyl_pos");
+            let b_cut = format!("b{b:02}_3_cut");
+            let b_trn = format!("b{b:02}_4_move");
+
+            clean_doc.add_feature(
+                b_box.clone(),
+                FeatureOp::Box {
+                    sx: "plate_w".into(),
+                    sy: "plate_d".into(),
+                    sz: "plate_h".into(),
+                    center: false,
+                },
+            )?;
+            clean_doc.add_feature(
+                b_cyl.clone(),
+                FeatureOp::Cylinder {
+                    radius: "hole_r".into(),
+                    height: "plate_h + 4".into(),
+                    segments: 24,
+                },
+            )?;
+            clean_doc.add_feature(
+                b_cyl_pos.clone(),
+                FeatureOp::Translate {
+                    input: b_cyl,
+                    dx: "plate_w / 2".into(),
+                    dy: "plate_d / 2".into(),
+                    dz: (-2.0).into(),
+                },
+            )?;
+            clean_doc.add_feature(
+                b_cut.clone(),
+                FeatureOp::BooleanCut {
+                    base: b_box,
+                    tool: b_cyl_pos,
+                },
+            )?;
+            clean_doc.add_feature(
+                b_trn.clone(),
+                FeatureOp::Translate {
+                    input: b_cut,
+                    dx: ExprValue::Number(ox),
+                    dy: ExprValue::Number(oy),
+                    dz: ExprValue::Number(0.0),
+                },
+            )?;
+            leaves.push(b_trn);
+        }
+        clean_doc.add_feature("assembly_out", FeatureOp::Compound { inputs: leaves })?;
+        clean_doc.set_output("assembly_out");
+        Ok(clean_doc)
+    };
+
+    let mut doc_seq = build_doc()?;
+    let t_seq = Instant::now();
+    let rep_seq = doc_seq.recompute()?;
+    let seq_us = t_seq.elapsed().as_micros();
+    let m_seq = analyze_mesh(doc_seq.output_mesh()?);
+
+    let mut doc_par = build_doc()?;
+    let t_par = Instant::now();
+    let rep_par = doc_par.recompute_parallel()?;
+    let par_us = t_par.elapsed().as_micros();
+    let m_par = analyze_mesh(doc_par.output_mesh()?);
+
+    let expected_nodes = branches * 5 + 1;
+    let speedup = if par_us > 0 {
+        (seq_us as f64) / (par_us as f64)
+    } else {
+        1.0
+    };
+
+    let ok = rep_seq.evaluated_nodes.len() == expected_nodes
+        && rep_par.evaluated_nodes.len() == expected_nodes
+        && m_seq.watertight
+        && m_par.watertight
+        && m_seq.triangle_count == m_par.triangle_count
+        && m_seq.vertex_count == m_par.vertex_count
+        && (m_seq.volume - m_par.volume).abs() < 1e-9;
+
+    let detail = format!(
+        "nodes={} seq={}us par={}us speedup={:.2}x tris={} vol={:.2} exact_match={}",
+        expected_nodes,
+        seq_us,
+        par_us,
+        speedup,
+        m_par.triangle_count,
+        m_par.volume,
+        (m_seq.volume - m_par.volume).abs() < 1e-9
+    );
+    Ok((ok, detail))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -562,6 +915,12 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("dag_incremental") => eval_dag_incremental_fixture(&fixture),
         Some("io_roundtrip") => eval_io_roundtrip_fixture(&fixture),
         Some("dag_50_feature_bench") => eval_50_feature_bench_fixture(&fixture),
+        Some("step_brep") => eval_step_brep_fixture(&fixture),
+        Some("fcstd_roundtrip") => eval_fcstd_roundtrip_fixture(&fixture),
+        Some("fcstd_native_xml") => eval_fcstd_native_xml_fixture(&fixture),
+        Some("drawing_svg") => eval_drawing_svg_fixture(&fixture),
+        Some("drawing_dxf") => eval_drawing_dxf_fixture(&fixture),
+        Some("dag_100_feature_parallel_bench") => eval_100_feature_parallel_bench_fixture(&fixture),
         _ => eval_legacy_fixture(&fixture),
     }
 }

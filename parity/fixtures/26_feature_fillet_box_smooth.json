@@ -1,0 +1,23 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "fillet_smooth_all_edges",
+    "parameters": {
+      "w": 24.0,
+      "d": 18.0,
+      "h": 14.0,
+      "r": 2.5
+    },
+    "features": [
+      { "id": "base", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "filleted", "op": "fillet", "input": "base", "radius": "r", "segments": 16, "edges": "all" }
+    ],
+    "output": "filleted"
+  },
+  "expected_volume_approx": 5768.483,
+  "tolerance_pct": 0.5,
+  "expected_bbox_min": [0.0, 0.0, 0.0],
+  "expected_bbox_max": [24.0, 18.0, 14.0],
+  "expected_euler": 2,
+  "expect_watertight": true
+}

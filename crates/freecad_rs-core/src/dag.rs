@@ -1,5 +1,8 @@
 use crate::csg::{csg_common, csg_cut, csg_union};
 use crate::error::{CadError, CadResult};
+use crate::features::{
+    chamfer_mesh, fillet_mesh, loft_sections, polar_pattern, shell_mesh, EdgeSelector,
+};
 use crate::math::{Vec2, Vec3};
 use crate::mesh::TriangleMesh;
 use crate::primitives::{
@@ -19,8 +22,34 @@ fn default_v_segments() -> usize {
     16
 }
 
+fn default_fillet_segments() -> usize {
+    8
+}
+
 fn default_angle() -> ExprValue {
     ExprValue::Number(360.0)
+}
+
+fn default_origin() -> [ExprValue; 3] {
+    [
+        ExprValue::Number(0.0),
+        ExprValue::Number(0.0),
+        ExprValue::Number(0.0),
+    ]
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Cross-section definition for a `FeatureOp::Loft` operation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LoftSectionSpec {
+    #[serde(default)]
+    pub sketch: Option<String>,
+    #[serde(default)]
+    pub profile: Option<Vec<[ExprValue; 2]>>,
+    pub z: ExprValue,
 }
 
 /// Numeric value or arithmetic expression referencing document parameters.
@@ -529,9 +558,75 @@ pub enum FeatureOp {
         left: String,
         right: String,
     },
+    Chamfer {
+        input: String,
+        distance: ExprValue,
+        #[serde(default)]
+        edges: EdgeSelector,
+    },
+    Fillet {
+        input: String,
+        radius: ExprValue,
+        #[serde(default = "default_fillet_segments")]
+        segments: usize,
+        #[serde(default)]
+        edges: EdgeSelector,
+    },
+    Loft {
+        sections: Vec<LoftSectionSpec>,
+    },
+    PolarPattern {
+        input: String,
+        #[serde(default = "default_origin")]
+        axis_origin: [ExprValue; 3],
+        axis_dir: [ExprValue; 3],
+        count: usize,
+        #[serde(default = "default_angle")]
+        total_angle_deg: ExprValue,
+        #[serde(default)]
+        fuse: bool,
+    },
+    Shell {
+        input: String,
+        thickness: ExprValue,
+        #[serde(default = "default_true")]
+        open_top: bool,
+    },
+    Compound {
+        inputs: Vec<String>,
+    },
 }
 
 impl FeatureOp {
+    /// Coarse compute weight used by `recompute_parallel` to avoid spawning OS threads
+    /// for trivial waves (e.g. pure boxes or translations).
+    pub fn estimated_cost(&self) -> usize {
+        match self {
+            FeatureOp::Box { .. }
+            | FeatureOp::Translate { .. }
+            | FeatureOp::Scale { .. }
+            | FeatureOp::Mirror { .. }
+            | FeatureOp::Compound { .. } => 1,
+            FeatureOp::Rotate { .. }
+            | FeatureOp::Chamfer { .. }
+            | FeatureOp::Shell { .. }
+            | FeatureOp::Loft { .. } => 5,
+            FeatureOp::Cylinder { .. }
+            | FeatureOp::Cone { .. }
+            | FeatureOp::Pad { .. }
+            | FeatureOp::Revolve { .. }
+            | FeatureOp::Sketch { .. } => 15,
+            FeatureOp::Sphere { .. }
+            | FeatureOp::Torus { .. }
+            | FeatureOp::Fillet { .. }
+            | FeatureOp::LinearPattern { .. }
+            | FeatureOp::PolarPattern { .. } => 40,
+            FeatureOp::BooleanUnion { .. }
+            | FeatureOp::BooleanCut { .. }
+            | FeatureOp::BooleanCommon { .. } => 100,
+        }
+    }
+
     /// Upstream feature node IDs this feature depends on.
     pub fn node_dependencies(&self) -> Vec<String> {
         let mut deps = Vec::new();
@@ -551,8 +646,22 @@ impl FeatureOp {
             | FeatureOp::Rotate { input, .. }
             | FeatureOp::Scale { input, .. }
             | FeatureOp::Mirror { input, .. }
-            | FeatureOp::LinearPattern { input, .. } => {
+            | FeatureOp::LinearPattern { input, .. }
+            | FeatureOp::Chamfer { input, .. }
+            | FeatureOp::Fillet { input, .. }
+            | FeatureOp::PolarPattern { input, .. }
+            | FeatureOp::Shell { input, .. } => {
                 deps.push(input.clone());
+            }
+            FeatureOp::Loft { sections } => {
+                for sec in sections {
+                    if let Some(s) = &sec.sketch {
+                        deps.push(s.clone());
+                    }
+                }
+            }
+            FeatureOp::Compound { inputs } => {
+                deps.extend(inputs.iter().cloned());
             }
             FeatureOp::BooleanUnion { left, right } | FeatureOp::BooleanCommon { left, right } => {
                 deps.push(left.clone());
@@ -661,6 +770,35 @@ impl FeatureOp {
                 }
                 add(spacing);
             }
+            FeatureOp::Chamfer { distance, .. } => add(distance),
+            FeatureOp::Fillet { radius, .. } => add(radius),
+            FeatureOp::Loft { sections } => {
+                for sec in sections {
+                    add(&sec.z);
+                    if let Some(pts) = &sec.profile {
+                        for [x, y] in pts {
+                            add(x);
+                            add(y);
+                        }
+                    }
+                }
+            }
+            FeatureOp::PolarPattern {
+                axis_origin,
+                axis_dir,
+                total_angle_deg,
+                ..
+            } => {
+                for a in axis_origin {
+                    add(a);
+                }
+                for a in axis_dir {
+                    add(a);
+                }
+                add(total_angle_deg);
+            }
+            FeatureOp::Shell { thickness, .. } => add(thickness),
+            FeatureOp::Compound { .. } => {}
         }
         refs
     }
@@ -763,6 +901,43 @@ impl Document {
 
     pub fn output_node_id(&self) -> Option<&str> {
         self.output.as_deref()
+    }
+
+    pub fn parameters(&self) -> &BTreeMap<String, ExprValue> {
+        &self.parameters
+    }
+
+    pub fn feature_order(&self) -> &[String] {
+        &self.insertion_order
+    }
+
+    pub fn feature_op(&self, id: &str) -> Option<&FeatureOp> {
+        self.nodes.get(id)
+    }
+
+    /// Export this `Document` back into a deterministic `DocumentSpec`.
+    pub fn to_spec(&self) -> DocumentSpec {
+        let mut features = Vec::with_capacity(self.insertion_order.len());
+        for id in &self.insertion_order {
+            if let Some(op) = self.nodes.get(id) {
+                features.push(FeatureNode {
+                    id: id.clone(),
+                    op: op.clone(),
+                });
+            }
+        }
+        DocumentSpec {
+            name: self.name.clone(),
+            parameters: self.parameters.clone(),
+            features,
+            output: self.output.clone(),
+        }
+    }
+
+    /// Mark every node dirty and clear the evaluation cache (useful for clean benchmarking).
+    pub fn mark_all_dirty(&mut self) {
+        self.cache.clear();
+        self.dirty = self.nodes.keys().cloned().collect();
     }
 
     /// Add or replace a feature node and mark it and its downstream dependents dirty.
@@ -949,6 +1124,161 @@ impl Document {
         }
 
         Ok(order)
+    }
+
+    /// Partition DAG nodes into deterministic topological waves/levels where all nodes in the
+    /// same wave have zero dependencies on each other and can be evaluated in parallel.
+    pub fn topological_levels(&self) -> CadResult<Vec<Vec<String>>> {
+        let mut in_deg: BTreeMap<String, usize> = BTreeMap::new();
+        let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+
+        for (id, op) in &self.nodes {
+            let deps = op.node_dependencies();
+            let unique_deps: BTreeSet<String> = deps.into_iter().collect();
+            for dep in &unique_deps {
+                if !self.nodes.contains_key(dep) {
+                    return Err(CadError::NodeNotFound(dep.clone()));
+                }
+                dependents.entry(dep.clone()).or_default().push(id.clone());
+            }
+            in_deg.insert(id.clone(), unique_deps.len());
+        }
+
+        let mut current_wave: BTreeSet<String> = in_deg
+            .iter()
+            .filter(|(_, &d)| d == 0)
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        let mut levels: Vec<Vec<String>> = Vec::new();
+        let mut scheduled = 0usize;
+
+        while !current_wave.is_empty() {
+            let wave_vec: Vec<String> = current_wave.into_iter().collect();
+            scheduled += wave_vec.len();
+            let mut next_wave: BTreeSet<String> = BTreeSet::new();
+
+            for cur in &wave_vec {
+                if let Some(children) = dependents.get(cur) {
+                    for ch in children {
+                        if let Some(d) = in_deg.get_mut(ch) {
+                            *d = d.saturating_sub(1);
+                            if *d == 0 {
+                                next_wave.insert(ch.clone());
+                            }
+                        }
+                    }
+                }
+            }
+
+            levels.push(wave_vec);
+            current_wave = next_wave;
+        }
+
+        if scheduled != self.nodes.len() {
+            let scheduled_set: BTreeSet<&str> = levels
+                .iter()
+                .flat_map(|w| w.iter().map(|s| s.as_str()))
+                .collect();
+            let in_cycle: Vec<String> = self
+                .nodes
+                .keys()
+                .filter(|k| !scheduled_set.contains(k.as_str()))
+                .cloned()
+                .collect();
+            return Err(CadError::CycleDetected(in_cycle));
+        }
+
+        Ok(levels)
+    }
+
+    /// Incrementally recompute ONLY dirty nodes in parallel across independent DAG levels
+    /// using `std::thread::scope`. Produces bit-for-bit identical output to `recompute()`.
+    pub fn recompute_parallel(&mut self) -> CadResult<RecomputeReport> {
+        let params = self.resolve_parameters()?;
+        let levels = self.topological_levels()?;
+
+        let max_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .max(1);
+
+        let mut evaluated_nodes = Vec::new();
+        let mut skipped_nodes = Vec::new();
+
+        for wave in levels {
+            let mut dirty_work: Vec<(String, FeatureOp)> = Vec::new();
+            for nid in wave {
+                if !self.dirty.contains(&nid) && self.cache.contains_key(&nid) {
+                    skipped_nodes.push(nid);
+                } else if let Some(op) = self.nodes.get(&nid).cloned() {
+                    dirty_work.push((nid, op));
+                }
+            }
+
+            if dirty_work.is_empty() {
+                continue;
+            }
+
+            let wave_cost: usize = dirty_work.iter().map(|(_, op)| op.estimated_cost()).sum();
+            let level_results: Vec<(String, CadResult<NodeOutput>)> =
+                if dirty_work.len() == 1 || max_threads == 1 || wave_cost < 120 {
+                    dirty_work
+                        .iter()
+                        .map(|(nid, op)| (nid.clone(), self.eval_node(op, &params)))
+                        .collect()
+                } else {
+                    let worker_count = max_threads.min(dirty_work.len());
+                    let chunk_size = dirty_work.len().div_ceil(worker_count);
+                    let doc_ref: &Document = &*self;
+                    let params_ref: &BTreeMap<String, f64> = &params;
+
+                    let chunk_outputs: Vec<Vec<(String, CadResult<NodeOutput>)>> =
+                        std::thread::scope(|scope| {
+                            let mut handles = Vec::with_capacity(worker_count);
+                            for chunk in dirty_work.chunks(chunk_size) {
+                                handles.push(scope.spawn(move || {
+                                    let mut local = Vec::with_capacity(chunk.len());
+                                    for (nid, op) in chunk {
+                                        local
+                                            .push((nid.clone(), doc_ref.eval_node(op, params_ref)));
+                                    }
+                                    local
+                                }));
+                            }
+                            let mut collected = Vec::with_capacity(handles.len());
+                            for h in handles {
+                                match h.join() {
+                                    Ok(batch) => collected.push(batch),
+                                    Err(_) => collected.push(vec![(
+                                        String::new(),
+                                        Err(CadError::InvalidGeometry(
+                                            "parallel DAG worker thread aborted".to_string(),
+                                        )),
+                                    )]),
+                                }
+                            }
+                            collected
+                        });
+
+                    chunk_outputs.into_iter().flatten().collect()
+                };
+
+            for (nid, res) in level_results {
+                let output = res?;
+                self.cache.insert(nid.clone(), output);
+                self.dirty.remove(&nid);
+                *self.recompute_counts.entry(nid.clone()).or_insert(0) += 1;
+                evaluated_nodes.push(nid);
+            }
+        }
+
+        Ok(RecomputeReport {
+            evaluated_nodes,
+            skipped_nodes,
+            resolved_parameters: params,
+            output_node: self.output.clone(),
+        })
     }
 
     /// Incrementally recompute ONLY dirty nodes in topological order.
@@ -1159,6 +1489,89 @@ impl Document {
                 let a = self.get_mesh(left)?;
                 let b = self.get_mesh(right)?;
                 Ok(NodeOutput::Mesh(csg_common(a, b)?))
+            }
+            FeatureOp::Chamfer {
+                input,
+                distance,
+                edges,
+            } => {
+                let m = self.get_mesh(input)?;
+                Ok(NodeOutput::Mesh(chamfer_mesh(
+                    m,
+                    distance.eval(params)?,
+                    *edges,
+                )?))
+            }
+            FeatureOp::Fillet {
+                input,
+                radius,
+                segments,
+                edges,
+            } => {
+                let m = self.get_mesh(input)?;
+                Ok(NodeOutput::Mesh(fillet_mesh(
+                    m,
+                    radius.eval(params)?,
+                    *segments,
+                    *edges,
+                )?))
+            }
+            FeatureOp::Loft { sections } => {
+                let mut evaled: Vec<(Vec<Vec2>, f64)> = Vec::with_capacity(sections.len());
+                for sec in sections {
+                    let poly = eval_profile(&sec.sketch, &sec.profile)?;
+                    let z = sec.z.eval(params)?;
+                    evaled.push((poly, z));
+                }
+                Ok(NodeOutput::Mesh(loft_sections(&evaled)?))
+            }
+            FeatureOp::PolarPattern {
+                input,
+                axis_origin,
+                axis_dir,
+                count,
+                total_angle_deg,
+                fuse,
+            } => {
+                let m = self.get_mesh(input)?;
+                let orig = Vec3(
+                    axis_origin[0].eval(params)?,
+                    axis_origin[1].eval(params)?,
+                    axis_origin[2].eval(params)?,
+                );
+                let dir = Vec3(
+                    axis_dir[0].eval(params)?,
+                    axis_dir[1].eval(params)?,
+                    axis_dir[2].eval(params)?,
+                );
+                Ok(NodeOutput::Mesh(polar_pattern(
+                    m,
+                    orig,
+                    dir,
+                    *count,
+                    total_angle_deg.eval(params)?,
+                    *fuse,
+                )?))
+            }
+            FeatureOp::Shell {
+                input,
+                thickness,
+                open_top,
+            } => {
+                let m = self.get_mesh(input)?;
+                Ok(NodeOutput::Mesh(shell_mesh(
+                    m,
+                    thickness.eval(params)?,
+                    *open_top,
+                )?))
+            }
+            FeatureOp::Compound { inputs } => {
+                let mut acc = TriangleMesh::empty();
+                for inp in inputs {
+                    let m = self.get_mesh(inp)?;
+                    acc.append(m);
+                }
+                Ok(NodeOutput::Mesh(acc))
             }
         }
     }

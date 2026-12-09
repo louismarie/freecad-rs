@@ -47,6 +47,12 @@ pub enum CadError {
 
     #[error("mesh I/O error: {0}")]
     IoError(String),
+
+    #[error("STEP exchange error: {0}")]
+    StepError(String),
+
+    #[error("FCStd archive error: {0}")]
+    FcstdError(String),
 }
 
 pub type CadResult<T> = Result<T, CadError>;

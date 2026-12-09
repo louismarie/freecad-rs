@@ -1,0 +1,37 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "polar_pattern_and_mirror",
+    "parameters": {
+      "lug_w": 4.0,
+      "lug_h": 6.0,
+      "bolt_r": 10.0
+    },
+    "features": [
+      { "id": "lug_raw", "op": "box", "sx": "lug_w", "sy": "lug_w", "sz": "lug_h", "center": false },
+      { "id": "lug", "op": "translate", "input": "lug_raw", "dx": "bolt_r", "dy": "-lug_w / 2", "dz": 0.0 },
+      {
+        "id": "ring",
+        "op": "polar_pattern",
+        "input": "lug",
+        "axis_origin": [0.0, 0.0, 0.0],
+        "axis_dir": [0.0, 0.0, 1.0],
+        "count": 6,
+        "total_angle_deg": 360.0,
+        "fuse": false
+      },
+      {
+        "id": "mirrored",
+        "op": "mirror",
+        "input": "ring",
+        "plane_point": [0.0, 0.0, 0.0],
+        "plane_normal": [0.0, 0.0, 1.0]
+      }
+    ],
+    "output": "mirrored"
+  },
+  "expected_volume": 576.0,
+  "volume_abs_tol": 1e-3,
+  "expected_euler": 12,
+  "expect_watertight": true
+}

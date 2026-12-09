@@ -1,0 +1,40 @@
+{
+  "kind": "sketch",
+  "sketch": {
+    "points": [
+      { "id": "o", "x": 0.0, "y": 0.0 },
+      { "id": "ax_top", "x": 0.0, "y": 20.0 },
+      { "id": "p1", "x": 4.5, "y": 9.0 },
+      { "id": "p2", "x": -4.0, "y": 8.0 },
+      { "id": "cc", "x": 0.5, "y": 11.0 }
+    ],
+    "lines": [
+      { "id": "axis", "p1": "o", "p2": "ax_top" },
+      { "id": "leg1", "p1": "o", "p2": "p1" }
+    ],
+    "circles": [
+      { "id": "c1", "center": "cc", "radius": 4.5 }
+    ],
+    "constraints": [
+      { "type": "fixed", "point": "o", "x": 0.0, "y": 0.0 },
+      { "type": "fixed", "point": "ax_top", "x": 0.0, "y": 20.0 },
+      { "type": "distance", "p1": "o", "p2": "p1", "value": 10.0 },
+      { "type": "angle", "line1": "leg1", "line2": "axis", "angle_deg": 30.0 },
+      { "type": "symmetric", "p1": "p1", "p2": "p2", "axis": "axis" },
+      { "type": "vertical", "p1": "o", "p2": "cc" },
+      { "type": "radius", "entity": "c1", "value": 5.0 },
+      { "type": "tangent", "line": "leg1", "circle": "c1" }
+    ]
+  },
+  "max_residual": 1e-9,
+  "expected_dof": 0,
+  "expected_status": "fully_constrained",
+  "expected_points": {
+    "p1": [5.0, 8.660254037844386],
+    "p2": [-5.0, 8.660254037844386],
+    "cc": [0.0, 10.0]
+  },
+  "expected_radii": {
+    "c1": 5.0
+  }
+}

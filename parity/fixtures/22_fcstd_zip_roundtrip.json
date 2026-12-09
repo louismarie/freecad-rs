@@ -1,0 +1,25 @@
+{
+  "kind": "fcstd_roundtrip",
+  "document": {
+    "name": "parametric_flange_fcstd",
+    "parameters": {
+      "w": 40.0,
+      "d": 30.0,
+      "h": 10.0,
+      "hole_r": 5.0
+    },
+    "features": [
+      { "id": "plate", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "hole_raw", "op": "cylinder", "radius": "hole_r", "height": "h + 4", "segments": 48 },
+      { "id": "hole", "op": "translate", "input": "hole_raw", "dx": "w / 2", "dy": "d / 2", "dz": -2.0 },
+      { "id": "flange", "op": "boolean_cut", "base": "plate", "tool": "hole" }
+    ],
+    "output": "flange"
+  },
+  "mutation": {
+    "param": "w",
+    "value": 50.0
+  },
+  "mutated_expected_volume": 14216.85,
+  "volume_abs_tol": 5.0
+}

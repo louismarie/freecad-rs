@@ -83,5 +83,99 @@ fn cli_build_inspect_and_diff_pipeline() {
     let diff_stdout = String::from_utf8_lossy(&out_diff.stdout);
     assert!(diff_stdout.contains("PASS"));
 
+    // 5. Build STEP AP214 & inspect STEP
+    let step_path = dir.join("bracket.step");
+    let out_step = Command::new(bin)
+        .args([
+            "build",
+            model_path.to_str().unwrap(),
+            "-o",
+            step_path.to_str().unwrap(),
+            "--schema",
+            "ap214",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_step.status.success());
+
+    let out_step_ins = Command::new(bin)
+        .args(["inspect", step_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out_step_ins.status.success());
+    let step_ins_stdout = String::from_utf8_lossy(&out_step_ins.stdout);
+    assert!(step_ins_stdout.contains("schema:        AUTOMOTIVE_DESIGN"));
+    assert!(step_ins_stdout.contains("valid:         true"));
+    assert!(step_ins_stdout.contains("dangling_refs: 0"));
+
+    // 6. Build .FCStd archive, re-build STL from .FCStd using --parallel, and diff against original STL
+    let fcstd_path = dir.join("bracket.fcstd");
+    let stl_from_fcstd = dir.join("from_fcstd.stl");
+    let out_fcstd = Command::new(bin)
+        .args([
+            "build",
+            model_path.to_str().unwrap(),
+            "-o",
+            fcstd_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_fcstd.status.success());
+
+    let out_rebuild = Command::new(bin)
+        .args([
+            "build",
+            fcstd_path.to_str().unwrap(),
+            "-o",
+            stl_from_fcstd.to_str().unwrap(),
+            "--parallel",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_rebuild.status.success());
+
+    let out_diff_fcstd = Command::new(bin)
+        .args([
+            "diff",
+            stl_path.to_str().unwrap(),
+            stl_from_fcstd.to_str().unwrap(),
+            "--tol",
+            "0.001",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_diff_fcstd.status.success());
+
+    // 7. Build 2D SVG and DXF R12 technical drawings
+    let svg_path = dir.join("bracket.svg");
+    let dxf_path = dir.join("bracket.dxf");
+    let out_svg = Command::new(bin)
+        .args([
+            "build",
+            model_path.to_str().unwrap(),
+            "-o",
+            svg_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_svg.status.success());
+    let svg_content = fs::read_to_string(&svg_path).unwrap();
+    assert!(svg_content.contains("<svg "));
+    assert!(svg_content.contains("TOP (XY)"));
+
+    let out_dxf = Command::new(bin)
+        .args([
+            "build",
+            model_path.to_str().unwrap(),
+            "-o",
+            dxf_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_dxf.status.success());
+    let dxf_content = fs::read_to_string(&dxf_path).unwrap();
+    assert!(dxf_content.contains("AC1009"));
+    assert!(dxf_content.contains("ENTITIES"));
+
     let _ = fs::remove_dir_all(&dir);
 }
