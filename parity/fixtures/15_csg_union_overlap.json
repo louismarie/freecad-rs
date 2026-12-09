@@ -1,0 +1,17 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "csg_union_overlap",
+    "features": [
+      { "id": "b1", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 },
+      { "id": "b2_raw", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 },
+      { "id": "b2", "op": "translate", "input": "b2_raw", "dx": 5.0, "dy": 0.0, "dz": 0.0 },
+      { "id": "fused", "op": "boolean_union", "left": "b1", "right": "b2" }
+    ],
+    "output": "fused"
+  },
+  "expected_volume": 1500.0,
+  "expected_surface_area": 800.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

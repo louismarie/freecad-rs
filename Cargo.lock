@@ -227,22 +227,26 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "freecad_rs-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
+ "freecad_rs-core",
+ "serde_json",
 ]
 
 [[package]]
 name = "freecad_rs-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
 name = "freecad_rs-parity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "freecad_rs-core",
@@ -521,6 +525,26 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

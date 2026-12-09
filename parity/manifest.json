@@ -5,13 +5,117 @@
   "cases": [
     {
       "id": "01_extruded_box",
-      "description": "Parametric box primitive 10x20x30 mm exact volume and area",
+      "category": "primitives",
+      "description": "Parametric box primitive 10x20x30 mm exact volume, area, watertight, Euler=2",
       "fixture": "fixtures/01_extruded_box.json"
     },
     {
       "id": "02_cylinder_and_translate",
-      "description": "Cylinder radius=5 height=10 translated by (10,0,0)",
+      "category": "primitives",
+      "description": "Cylinder r=5 h=10 translated by (10,0,0), analytical volume, watertight, Euler=2",
       "fixture": "fixtures/02_cylinder_and_translate.json"
+    },
+    {
+      "id": "03_sphere_primitive",
+      "category": "primitives",
+      "description": "UV sphere r=10 mm analytical volume and surface area within 1%, watertight, Euler=2",
+      "fixture": "fixtures/03_sphere_primitive.json"
+    },
+    {
+      "id": "04_cone_frustum_primitive",
+      "category": "primitives",
+      "description": "Truncated cone frustum r_bottom=8 r_top=3 h=12 analytical volume, watertight, Euler=2",
+      "fixture": "fixtures/04_cone_frustum_primitive.json"
+    },
+    {
+      "id": "05_torus_primitive",
+      "category": "primitives",
+      "description": "Torus R=16 r=4 analytical volume and area, watertight genus-1 manifold Euler=0",
+      "fixture": "fixtures/05_torus_primitive.json"
+    },
+    {
+      "id": "06_sketch_right_triangle",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: 3-4-5 right triangle (Fixed, Horizontal, Distance, Perpendicular)",
+      "fixture": "fixtures/06_sketch_right_triangle.json"
+    },
+    {
+      "id": "07_sketch_constrained_bracket",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: constrained L-bracket (H/V/Parallel/EqualLength) padded to 3D",
+      "fixture": "fixtures/07_sketch_constrained_bracket.json"
+    },
+    {
+      "id": "08_sketch_concentric_circles",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: concentric circles & arc (Fixed, Coincident, Radius)",
+      "fixture": "fixtures/08_sketch_concentric_circles.json"
+    },
+    {
+      "id": "09_pad_l_shape",
+      "category": "features_pad",
+      "description": "Pad extrusion of concave L-shape 2D polygon with ear-clipping triangulation",
+      "fixture": "fixtures/09_pad_l_shape.json"
+    },
+    {
+      "id": "10_pad_polygon_symmetric",
+      "category": "features_pad",
+      "description": "Symmetric Pad of regular hexagon centered on Z=0 with exact volume and AABB",
+      "fixture": "fixtures/10_pad_polygon_symmetric.json"
+    },
+    {
+      "id": "11_revolve_cylinder",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of axis-touching rectangle profile matching cylinder volume",
+      "fixture": "fixtures/11_revolve_cylinder.json"
+    },
+    {
+      "id": "12_revolve_vase",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of multi-segment vase profile matching analytical frustum-sum volume",
+      "fixture": "fixtures/12_revolve_vase.json"
+    },
+    {
+      "id": "13_revolve_torus",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of off-axis square section producing genus-1 ring (Euler=0)",
+      "fixture": "fixtures/13_revolve_torus.json"
+    },
+    {
+      "id": "14_csg_cut_plate_hole",
+      "category": "boolean_csg",
+      "description": "Boolean Cut: 40x40x10 plate minus r=6 cylinder verifying V_plate - V_hole, watertight, Euler=0",
+      "fixture": "fixtures/14_csg_cut_plate_hole.json"
+    },
+    {
+      "id": "15_csg_union_overlap",
+      "category": "boolean_csg",
+      "description": "Boolean Union: two overlapping boxes verifying V_a + V_b - V_overlap, watertight, Euler=2",
+      "fixture": "fixtures/15_csg_union_overlap.json"
+    },
+    {
+      "id": "16_csg_common_intersection",
+      "category": "boolean_csg",
+      "description": "Boolean Common: two overlapping boxes verifying exact intersection volume, watertight, Euler=2",
+      "fixture": "fixtures/16_csg_common_intersection.json"
+    },
+    {
+      "id": "17_dag_parametric_recompute",
+      "category": "parametric_dag",
+      "description": "Parametric DAG expressions + incremental dirty-node recomputation skipping untouched branch",
+      "fixture": "fixtures/17_dag_parametric_recompute.json"
+    },
+    {
+      "id": "18_stl_obj_step_roundtrip",
+      "category": "file_io",
+      "description": "Binary STL, ASCII STL, Wavefront OBJ, and STEP summary round-trip within Hausdorff 1e-4",
+      "fixture": "fixtures/18_stl_obj_step_roundtrip.json"
+    },
+    {
+      "id": "19_bench_50_feature_dag",
+      "category": "benchmark",
+      "description": "50-feature parametric DAG full and incremental single-parameter recompute benchmark",
+      "fixture": "fixtures/19_bench_50_feature_dag.json"
     }
   ]
 }

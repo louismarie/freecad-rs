@@ -1,24 +1,163 @@
 {
   "repo": "freecad-rs",
   "upstream": "FreeCAD/FreeCAD (C++/OpenCASCADE + Python)",
-  "passed": 2,
-  "total": 2,
+  "passed": 19,
+  "total": 19,
   "pass_rate_pct": 100.0,
   "live_oracle": false,
+  "total_elapsed_us": 746577,
   "cases": [
     {
       "id": "01_extruded_box",
-      "description": "Parametric box primitive 10x20x30 mm exact volume and area",
+      "category": "primitives",
+      "description": "Parametric box primitive 10x20x30 mm exact volume, area, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 24,
-      "detail": "vol=6000.000 area=2200.000 euler=2"
+      "elapsed_us": 196,
+      "detail": "tris=12 vol=6000.000 area=2200.000 wt=true euler=2"
     },
     {
       "id": "02_cylinder_and_translate",
-      "description": "Cylinder radius=5 height=10 translated by (10,0,0)",
+      "category": "primitives",
+      "description": "Cylinder r=5 h=10 translated by (10,0,0), analytical volume, watertight, Euler=2",
       "passed": true,
-      "elapsed_us": 415,
-      "detail": "vol=784.137 area=470.861 euler=2"
+      "elapsed_us": 10685,
+      "detail": "tris=256 vol=784.137 area=470.861 wt=true euler=2"
+    },
+    {
+      "id": "03_sphere_primitive",
+      "category": "primitives",
+      "description": "UV sphere r=10 mm analytical volume and surface area within 1%, watertight, Euler=2",
+      "passed": true,
+      "elapsed_us": 301065,
+      "detail": "tris=3968 vol=4171.996 area=1254.115 wt=true euler=2"
+    },
+    {
+      "id": "04_cone_frustum_primitive",
+      "category": "primitives",
+      "description": "Truncated cone frustum r_bottom=8 r_top=3 h=12 analytical volume, watertight, Euler=2",
+      "passed": true,
+      "elapsed_us": 8484,
+      "detail": "tris=256 vol=1216.981 area=677.955 wt=true euler=2"
+    },
+    {
+      "id": "05_torus_primitive",
+      "category": "primitives",
+      "description": "Torus R=16 r=4 analytical volume and area, watertight genus-1 manifold Euler=0",
+      "passed": true,
+      "elapsed_us": 221840,
+      "detail": "tris=4096 vol=5012.769 area=2520.031 wt=true euler=0"
+    },
+    {
+      "id": "06_sketch_right_triangle",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: 3-4-5 right triangle (Fixed, Horizontal, Distance, Perpendicular)",
+      "passed": true,
+      "elapsed_us": 327,
+      "detail": "res=1.04e-12 iters=5 dof=0 status=FullyConstrained"
+    },
+    {
+      "id": "07_sketch_constrained_bracket",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: constrained L-bracket (H/V/Parallel/EqualLength) padded to 3D",
+      "passed": true,
+      "elapsed_us": 6965,
+      "detail": "res=6.73e-10 iters=3 dof=0 status=FullyConstrained | pad: tris=20 vol=3200.000 area=1600.000 wt=true euler=2"
+    },
+    {
+      "id": "08_sketch_concentric_circles",
+      "category": "sketch_solver",
+      "description": "2D constraint solver: concentric circles & arc (Fixed, Coincident, Radius)",
+      "passed": true,
+      "elapsed_us": 388,
+      "detail": "res=8.02e-10 iters=3 dof=0 status=FullyConstrained"
+    },
+    {
+      "id": "09_pad_l_shape",
+      "category": "features_pad",
+      "description": "Pad extrusion of concave L-shape 2D polygon with ear-clipping triangulation",
+      "passed": true,
+      "elapsed_us": 352,
+      "detail": "tris=20 vol=3840.000 area=1712.000 wt=true euler=2"
+    },
+    {
+      "id": "10_pad_polygon_symmetric",
+      "category": "features_pad",
+      "description": "Symmetric Pad of regular hexagon centered on Z=0 with exact volume and AABB",
+      "passed": true,
+      "elapsed_us": 221,
+      "detail": "tris=20 vol=3117.691 area=1239.615 wt=true euler=2"
+    },
+    {
+      "id": "11_revolve_cylinder",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of axis-touching rectangle profile matching cylinder volume",
+      "passed": true,
+      "elapsed_us": 21478,
+      "detail": "tris=256 vol=1693.736 area=791.091 wt=true euler=2"
+    },
+    {
+      "id": "12_revolve_vase",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of multi-segment vase profile matching analytical frustum-sum volume",
+      "passed": true,
+      "elapsed_us": 19519,
+      "detail": "tris=384 vol=1356.034 area=626.617 wt=true euler=2"
+    },
+    {
+      "id": "13_revolve_torus",
+      "category": "features_revolve",
+      "description": "360-degree Revolve of off-axis square section producing genus-1 ring (Euler=0)",
+      "passed": true,
+      "elapsed_us": 30727,
+      "detail": "tris=512 vol=1003.696 area=1004.301 wt=true euler=0"
+    },
+    {
+      "id": "14_csg_cut_plate_hole",
+      "category": "boolean_csg",
+      "description": "Boolean Cut: 40x40x10 plate minus r=6 cylinder verifying V_plate - V_hole, watertight, Euler=0",
+      "passed": true,
+      "elapsed_us": 45672,
+      "detail": "tris=476 vol=14876.280 area=4951.642 wt=true euler=0"
+    },
+    {
+      "id": "15_csg_union_overlap",
+      "category": "boolean_csg",
+      "description": "Boolean Union: two overlapping boxes verifying V_a + V_b - V_overlap, watertight, Euler=2",
+      "passed": true,
+      "elapsed_us": 3852,
+      "detail": "tris=28 vol=1500.000 area=800.000 wt=true euler=2"
+    },
+    {
+      "id": "16_csg_common_intersection",
+      "category": "boolean_csg",
+      "description": "Boolean Common: two overlapping boxes verifying exact intersection volume, watertight, Euler=2",
+      "passed": true,
+      "elapsed_us": 6712,
+      "detail": "tris=26 vol=336.000 area=292.000 wt=true euler=2"
+    },
+    {
+      "id": "17_dag_parametric_recompute",
+      "category": "parametric_dag",
+      "description": "Parametric DAG expressions + incremental dirty-node recomputation skipping untouched branch",
+      "passed": true,
+      "elapsed_us": 24400,
+      "detail": "init_eval=4 mut_eval=3 mut_skip=1 vol1=5680.00 vol2=5520.00 wt=true"
+    },
+    {
+      "id": "18_stl_obj_step_roundtrip",
+      "category": "file_io",
+      "description": "Binary STL, ASCII STL, Wavefront OBJ, and STEP summary round-trip within Hausdorff 1e-4",
+      "passed": true,
+      "elapsed_us": 41515,
+      "detail": "hd_bin=3.32e-14 hd_ascii=5.30e-14 hd_obj=4.78e-14 step_faces=68 euler=2"
+    },
+    {
+      "id": "19_bench_50_feature_dag",
+      "category": "benchmark",
+      "description": "50-feature parametric DAG full and incremental single-parameter recompute benchmark",
+      "passed": true,
+      "elapsed_us": 2179,
+      "detail": "nodes=50 full=680us inc=348us(eval=2,skip=48) vol1=640.0 vol2=1280.0"
     }
   ]
 }

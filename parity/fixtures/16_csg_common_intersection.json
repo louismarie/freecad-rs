@@ -1,0 +1,17 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "csg_common_intersection",
+    "features": [
+      { "id": "b1", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 },
+      { "id": "b2_raw", "op": "box", "sx": 10.0, "sy": 10.0, "sz": 10.0 },
+      { "id": "b2", "op": "translate", "input": "b2_raw", "dx": 4.0, "dy": 3.0, "dz": 2.0 },
+      { "id": "inter", "op": "boolean_common", "left": "b1", "right": "b2" }
+    ],
+    "output": "inter"
+  },
+  "expected_volume": 336.0,
+  "expected_surface_area": 292.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "pad_l_shape",
+    "parameters": {
+      "arm": 20.0,
+      "thick": 8.0,
+      "h": 15.0
+    },
+    "features": [
+      {
+        "id": "l_pad",
+        "op": "pad",
+        "profile": [
+          [0.0, 0.0],
+          ["arm", 0.0],
+          ["arm", "thick"],
+          ["thick", "thick"],
+          ["thick", "arm"],
+          [0.0, "arm"]
+        ],
+        "height": "h",
+        "symmetric": false
+      }
+    ],
+    "output": "l_pad"
+  },
+  "expected_volume": 3840.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

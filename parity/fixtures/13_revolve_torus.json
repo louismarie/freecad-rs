@@ -1,0 +1,26 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "revolve_torus_square_ring",
+    "features": [
+      {
+        "id": "ring",
+        "op": "revolve",
+        "profile": [
+          [8.0, -2.0],
+          [12.0, -2.0],
+          [12.0, 2.0],
+          [8.0, 2.0]
+        ],
+        "axis": "z",
+        "angle_deg": 360.0,
+        "segments": 64
+      }
+    ],
+    "output": "ring"
+  },
+  "expected_volume_approx": 1005.3096,
+  "tolerance_pct": 1.0,
+  "expected_euler": 0,
+  "expect_watertight": true
+}

@@ -1,0 +1,41 @@
+{
+  "kind": "sketch",
+  "sketch": {
+    "points": [
+      { "id": "c1", "x": 1.0, "y": 2.0 },
+      { "id": "c2", "x": 12.0, "y": 14.0 },
+      { "id": "a_start", "x": 18.0, "y": 14.5 },
+      { "id": "a_end", "x": 12.5, "y": 20.0 }
+    ],
+    "circles": [
+      { "id": "inner", "center": "c1", "radius": 2.0 },
+      { "id": "outer", "center": "c2", "radius": 5.0 }
+    ],
+    "arcs": [
+      { "id": "fillet_arc", "center": "c1", "start": "a_start", "end": "a_end", "radius": 6.0 }
+    ],
+    "constraints": [
+      { "type": "fixed", "point": "c1", "x": 15.0, "y": 10.0 },
+      { "type": "coincident", "p1": "c1", "p2": "c2" },
+      { "type": "radius", "entity": "inner", "value": 4.0 },
+      { "type": "radius", "entity": "outer", "value": 10.0 },
+      { "type": "radius", "entity": "fillet_arc", "value": 7.5 },
+      { "type": "horizontal", "p1": "c1", "p2": "a_start" },
+      { "type": "vertical", "p1": "c1", "p2": "a_end" }
+    ]
+  },
+  "max_residual": 1e-9,
+  "expected_dof": 0,
+  "expected_status": "fully_constrained",
+  "expected_points": {
+    "c1": [15.0, 10.0],
+    "c2": [15.0, 10.0],
+    "a_start": [22.5, 10.0],
+    "a_end": [15.0, 17.5]
+  },
+  "expected_radii": {
+    "inner": 4.0,
+    "outer": 10.0,
+    "fillet_arc": 7.5
+  }
+}

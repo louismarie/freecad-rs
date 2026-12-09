@@ -1,0 +1,50 @@
+{
+  "kind": "sketch",
+  "sketch": {
+    "points": [
+      { "id": "p0", "x": 0.5, "y": 0.5 },
+      { "id": "p1", "x": 28.0, "y": 1.0 },
+      { "id": "p2", "x": 29.0, "y": 9.0 },
+      { "id": "p3", "x": 11.0, "y": 11.0 },
+      { "id": "p4", "x": 9.0, "y": 21.0 },
+      { "id": "p5", "x": 1.0, "y": 19.0 }
+    ],
+    "lines": [
+      { "id": "l0", "p1": "p0", "p2": "p1" },
+      { "id": "l1", "p1": "p1", "p2": "p2" },
+      { "id": "l2", "p1": "p2", "p2": "p3" },
+      { "id": "l3", "p1": "p3", "p2": "p4" },
+      { "id": "l4", "p1": "p4", "p2": "p5" },
+      { "id": "l5", "p1": "p5", "p2": "p0" }
+    ],
+    "constraints": [
+      { "type": "fixed", "point": "p0", "x": 0.0, "y": 0.0 },
+      { "type": "horizontal", "p1": "p0", "p2": "p1" },
+      { "type": "horizontal_distance", "p1": "p0", "p2": "p1", "value": 30.0 },
+      { "type": "vertical", "p1": "p1", "p2": "p2" },
+      { "type": "vertical_distance", "p1": "p1", "p2": "p2", "value": 10.0 },
+      { "type": "parallel", "line1": "l0", "line2": "l2" },
+      { "type": "horizontal_distance", "p1": "p3", "p2": "p2", "value": 20.0 },
+      { "type": "vertical", "p1": "p3", "p2": "p4" },
+      { "type": "equal_length", "line1": "l1", "line2": "l3" },
+      { "type": "horizontal", "p1": "p4", "p2": "p5" },
+      { "type": "vertical", "p1": "p5", "p2": "p0" }
+    ],
+    "profile": ["p0", "p1", "p2", "p3", "p4", "p5"]
+  },
+  "max_residual": 1e-9,
+  "expected_dof": 0,
+  "expected_status": "fully_constrained",
+  "expected_points": {
+    "p0": [0.0, 0.0],
+    "p1": [30.0, 0.0],
+    "p2": [30.0, 10.0],
+    "p3": [10.0, 10.0],
+    "p4": [10.0, 20.0],
+    "p5": [0.0, 20.0]
+  },
+  "pad_height": 8.0,
+  "expected_volume": 3200.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

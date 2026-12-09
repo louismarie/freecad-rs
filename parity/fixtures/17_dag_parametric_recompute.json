@@ -1,0 +1,29 @@
+{
+  "kind": "dag_incremental",
+  "document": {
+    "name": "parametric_pocket_plate",
+    "parameters": {
+      "w": 30.0,
+      "d": "w * 2 / 3",
+      "h": 10.0,
+      "pocket_w": 10.0,
+      "pocket_d": 8.0,
+      "pocket_depth": 4.0
+    },
+    "features": [
+      { "id": "base", "op": "box", "sx": "w", "sy": "d", "sz": "h" },
+      { "id": "pocket_raw", "op": "box", "sx": "pocket_w", "sy": "pocket_d", "sz": "pocket_depth + 2" },
+      { "id": "pocket", "op": "translate", "input": "pocket_raw", "dx": 10.0, "dy": 6.0, "dz": "h - pocket_depth" },
+      { "id": "part", "op": "boolean_cut", "base": "base", "tool": "pocket" }
+    ],
+    "output": "part"
+  },
+  "initial_expected_volume": 5680.0,
+  "mutation": {
+    "param": "pocket_depth",
+    "value": 6.0
+  },
+  "expected_skipped": ["base"],
+  "expected_evaluated": ["pocket_raw", "pocket", "part"],
+  "mutated_expected_volume": 5520.0
+}

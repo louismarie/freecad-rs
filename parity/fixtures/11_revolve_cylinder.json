@@ -1,0 +1,26 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "revolve_cylinder",
+    "features": [
+      {
+        "id": "rev_cyl",
+        "op": "revolve",
+        "profile": [
+          [0.0, 0.0],
+          [6.0, 0.0],
+          [6.0, 15.0],
+          [0.0, 15.0]
+        ],
+        "axis": "z",
+        "angle_deg": 360.0,
+        "segments": 64
+      }
+    ],
+    "output": "rev_cyl"
+  },
+  "expected_volume_approx": 1696.4600,
+  "tolerance_pct": 1.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

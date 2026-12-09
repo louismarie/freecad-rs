@@ -1,0 +1,47 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "plate_with_through_hole",
+    "parameters": {
+      "plate_w": 40.0,
+      "plate_d": 40.0,
+      "plate_h": 10.0,
+      "hole_r": 6.0
+    },
+    "features": [
+      {
+        "id": "plate",
+        "op": "box",
+        "sx": "plate_w",
+        "sy": "plate_d",
+        "sz": "plate_h"
+      },
+      {
+        "id": "hole_raw",
+        "op": "cylinder",
+        "radius": "hole_r",
+        "height": "plate_h + 4",
+        "segments": 32
+      },
+      {
+        "id": "hole",
+        "op": "translate",
+        "input": "hole_raw",
+        "dx": "plate_w / 2",
+        "dy": "plate_d / 2",
+        "dz": -2.0
+      },
+      {
+        "id": "cut_plate",
+        "op": "boolean_cut",
+        "base": "plate",
+        "tool": "hole"
+      }
+    ],
+    "output": "cut_plate"
+  },
+  "expected_volume_approx": 14869.0266,
+  "tolerance_pct": 0.25,
+  "expected_euler": 0,
+  "expect_watertight": true
+}

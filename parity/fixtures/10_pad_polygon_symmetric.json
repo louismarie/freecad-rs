@@ -1,0 +1,29 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "pad_hexagon_symmetric",
+    "features": [
+      {
+        "id": "hex",
+        "op": "pad",
+        "profile": [
+          [10.0, 0.0],
+          [5.0, 8.6602540378],
+          [-5.0, 8.6602540378],
+          [-10.0, 0.0],
+          [-5.0, -8.6602540378],
+          [5.0, -8.6602540378]
+        ],
+        "height": 12.0,
+        "symmetric": true
+      }
+    ],
+    "output": "hex"
+  },
+  "expected_volume_approx": 3117.6915,
+  "tolerance_pct": 0.01,
+  "expected_euler": 2,
+  "expect_watertight": true,
+  "expected_bbox_min": [-10.0, -8.660254, -6.0],
+  "expected_bbox_max": [10.0, 8.660254, 6.0]
+}

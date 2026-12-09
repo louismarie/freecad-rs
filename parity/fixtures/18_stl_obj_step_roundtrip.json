@@ -1,0 +1,15 @@
+{
+  "kind": "io_roundtrip",
+  "document": {
+    "name": "bracket_io_roundtrip",
+    "features": [
+      { "id": "plate", "op": "box", "sx": 24.0, "sy": 18.0, "sz": 6.0 },
+      { "id": "boss_raw", "op": "box", "sx": 8.0, "sy": 8.0, "sz": 10.0 },
+      { "id": "boss", "op": "translate", "input": "boss_raw", "dx": 8.0, "dy": 5.0, "dz": 0.0 },
+      { "id": "merged", "op": "boolean_union", "left": "plate", "right": "boss" }
+    ],
+    "output": "merged"
+  },
+  "max_hausdorff": 1e-4,
+  "expected_euler": 2
+}

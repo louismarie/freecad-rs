@@ -1,0 +1,22 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "torus_genus1",
+    "features": [
+      {
+        "id": "torus",
+        "op": "torus",
+        "major_r": 16.0,
+        "minor_r": 4.0,
+        "major_segments": 64,
+        "minor_segments": 32
+      }
+    ],
+    "output": "torus"
+  },
+  "expected_volume_approx": 5053.2356,
+  "expected_surface_area_approx": 2526.6178,
+  "tolerance_pct": 1.0,
+  "expected_euler": 0,
+  "expect_watertight": true
+}

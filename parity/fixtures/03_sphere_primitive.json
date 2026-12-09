@@ -1,0 +1,21 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "sphere_r10",
+    "features": [
+      {
+        "id": "sphere",
+        "op": "sphere",
+        "radius": 10.0,
+        "u_segments": 64,
+        "v_segments": 32
+      }
+    ],
+    "output": "sphere"
+  },
+  "expected_volume_approx": 4188.7902,
+  "expected_surface_area_approx": 1256.6371,
+  "tolerance_pct": 1.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

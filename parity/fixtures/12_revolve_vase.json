@@ -1,0 +1,27 @@
+{
+  "kind": "document",
+  "document": {
+    "name": "revolve_vase",
+    "features": [
+      {
+        "id": "vase",
+        "op": "revolve",
+        "profile": [
+          [0.0, 0.0],
+          [4.0, 0.0],
+          [7.0, 8.0],
+          [3.0, 15.0],
+          [0.0, 15.0]
+        ],
+        "axis": "z",
+        "angle_deg": 360.0,
+        "segments": 64
+      }
+    ],
+    "output": "vase"
+  },
+  "expected_volume_approx": 1358.2152,
+  "tolerance_pct": 1.0,
+  "expected_euler": 2,
+  "expect_watertight": true
+}

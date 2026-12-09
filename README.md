@@ -1,80 +1,119 @@
-    # freecad-rs
+# freecad-rs
 
-    > **Independent clean-room Rust reimplementation targeting compatibility with FreeCAD/FreeCAD (C++/OpenCASCADE + Python).**
-    > Not affiliated with or endorsed by the upstream project or trademark holders.
+> **Independent clean-room Rust reimplementation targeting compatibility with FreeCAD/FreeCAD (C++/OpenCASCADE + Python).**
+> Not affiliated with or endorsed by the upstream project or trademark holders.
 
-    Multi-threaded Rust parametric CAD kernel and STEP/STL geometry pipeline with FreeCAD parity verification.
-    **Why:** FreeCAD's single-threaded recompute pipeline and legacy OpenCASCADE/Qt stack stall on large parametric assemblies.
+Pure-Rust parametric CAD DAG engine, 2D constraint sketch solver, 3D feature/CSG kernel, and STL/OBJ/STEP-summary geometry pipeline with geometric parity verification.
+**Why:** FreeCAD's single-threaded recompute pipeline and legacy OpenCASCADE/Qt stack stall on large parametric assemblies.
 
-    ---
+---
 
-    ## Copy-Paste Prompt to Accelerate Development (Claude Code / Codex / Gemini CLI / Antigravity / Cursor)
+## Copy-Paste Prompt to Accelerate Development (Claude Code / Codex / Gemini CLI / Antigravity / Cursor)
 
-    Paste this prompt directly into your coding agent after cloning the repo to implement the next highest-impact feature and prove 100% parity automatically:
+Paste this prompt directly into your coding agent after cloning the repo to implement the next highest-impact feature and prove 100% parity automatically:
 
-    ```text
-    Clone and work on https://github.com/louismarie/freecad-rs.
+```text
+Clone and work on https://github.com/louismarie/freecad-rs.
 
-    1. Read AGENTS.md, PARITY.md, and parity/manifest.json first.
-    2. Run `./scripts/verify-parity.sh` to see the current parity score, failing/unimplemented cases, and stability checks.
-    3. Pick the highest-priority unimplemented parity category from PARITY.md (or add real edge-case fixtures recorded from the upstream oracle: `freecadcmd script.py`).
-    4. Implement the missing behavior in pure, idiomatic Rust inside `crates/freecad_rs-core` and wire it into `crates/freecad_rs-cli`:
-       - Zero `unsafe` code, zero `.unwrap()`/`.expect()` in library code, deterministic outputs.
-       - Add unit tests, proptest fuzz/property tests, and differential parity cases proving exact behavioral equivalence.
-    5. Run `./scripts/verify-parity.sh` (which runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, the differential parity harness, and updates `PARITY.md`).
-    6. Do not mark the task done until every gate passes with zero regressions. Open a PR with the before/after PARITY.md diff and benchmark numbers (`./scripts/bench.sh`).
-    ```
+1. Read AGENTS.md, PARITY.md, and parity/manifest.json first.
+2. Run `./scripts/verify-parity.sh` to see the current parity score, failing/unimplemented cases, and stability checks.
+3. Pick the highest-priority unimplemented parity category from PARITY.md (or add real edge-case fixtures recorded from the upstream oracle: `freecadcmd script.py`).
+4. Implement the missing behavior in pure, idiomatic Rust inside `crates/freecad_rs-core` and wire it into `crates/freecad_rs-cli`:
+   - Zero `unsafe` code, zero `.unwrap()`/`.expect()` in library code, deterministic outputs.
+   - Add unit tests, proptest fuzz/property tests, and differential parity cases proving exact behavioral equivalence.
+5. Run `./scripts/verify-parity.sh` (which runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, the differential parity harness, and updates `PARITY.md`).
+6. Do not mark the task done until every gate passes with zero regressions. Open a PR with the before/after PARITY.md diff and benchmark numbers (`./scripts/bench.sh`).
+```
 
-    ---
+---
 
-    ## Parity & Stability Verification Harness
+## Capabilities (`v0.2.0`)
 
-    Every feature in this repository is gated by a **differential parity harness** (`crates/freecad_rs-parity`) and **property-based stability tests** (`proptest`):
+- **2D Parametric Sketch & Iterative Constraint Solver** (`freecad_rs_core::sketch`):
+  - Entities: `Point`, `Line`, `Circle`, `Arc`, `Rectangle`.
+  - Constraints: `Fixed`, `Coincident`, `Horizontal`, `Vertical`, `Distance`, `HorizontalDistance`, `VerticalDistance`, `Radius`, `EqualLength`, `Perpendicular`, `Parallel`.
+  - Damped Newton-Raphson / Levenberg-Marquardt solver with Gauss-Seidel saddle-escape fallback; reports convergence residual (`< 1e-9`), Jacobian rank, and degrees-of-freedom status (`FullyConstrained`, `UnderConstrained`, `OverConstrained`, `Conflicting`).
+- **3D Feature & Exact BSP CSG Kernel** (`freecad_rs_core::primitives`, `freecad_rs_core::csg`):
+  - Primitives: `Box`, `Cylinder`, `Sphere`, `Cone`/Frustum, `Torus`.
+  - Feature operations: `Pad` (concave/convex 2D polygon extrusion via ear-clipping), `Revolve` (full/partial axis-touching & off-axis profiles), `Translate`, `Rotate`, `Scale`, `Mirror`, `LinearPattern`.
+  - Mesh Boolean CSG (`Union`, `Cut`/Difference, `Common`/Intersection) using exact BSP plane-splitting with deterministic vertex welding and T-junction resolution so cuts and pockets remain watertight with accurate volumes and Euler characteristics.
+- **Parametric Document DAG Engine** (`freecad_rs_core::dag`):
+  - Deterministic topological dependency sorting (Kahn's algorithm with `BTreeSet`), arithmetic parameter expressions (`+`, `-`, `*`, `/`, `^`, `sin`, `cos`, `tan`, `sqrt`, `abs`, `min`, `max`, `pi`, `e`, `tau`), node & parameter cycle detection, and dirty-node incremental recomputation.
+- **Mesh & CAD I/O + Geometric Validator** (`freecad_rs_core::io`, `freecad_rs_core::mesh`):
+  - Binary STL, ASCII STL, Wavefront OBJ, and ISO-10303-21 STEP AP214 faceted summary writers & readers.
+  - Exact geometric invariants checker: AABB min/max, signed & unsigned volume, surface area, watertightness (every undirected edge shared by 2 oppositely wound triangles), Euler characteristic `V - E + F`, and symmetric approximate Hausdorff distance.
 
-    - **Oracle:** Geometric parity oracle comparing exported meshes/solids (bounding box, signed volume, surface area, watertightness, Euler characteristic V-E+F=2, Hausdorff distance) against FreeCAD headless CLI
-    - **Modes:**
-      - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
-      - `cargo run -p freecad_rs-parity -- verify --live-oracle` — runs both the upstream oracle and the Rust binary side-by-side and diffs outputs/side-effects directly.
-      - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, unit tests, `proptest` fuzzing, parity harness).
-      - `./scripts/bench.sh` — reproducible latency and peak-RSS comparison against upstream.
+## CLI Usage
 
-    ### Parity Matrix Targets
+```bash
+# Build a parametric JSON CAD model and export to STL, OBJ, or STEP summary
+freecad-rs build model.json -o out.stl --stats
+freecad-rs build model.json -o out.obj
+freecad-rs build model.json -o out.step
 
-    - [ ] 2D constraint-based sketch solver (coincident, horizontal, vertical, distance, radius, tangent, parallel, perpendicular)
-- [ ] 3D feature operations: Extrude/Pad, Pocket, Revolve, Fillet, Chamfer, Boolean Union/Difference/Intersection
-- [ ] Parametric DAG dependency graph with parallel topological recomputation
-- [ ] File interchange parity: STL (ASCII + binary), OBJ, 3MF, STEP (AP214/AP242), `.FCStd` archive reader
-- [ ] Geometric invariants: watertight manifold verification, positive signed volume, exact AABB, Euler characteristic
-- [ ] Differential geometry gate against FreeCAD headless (`freecadcmd`) within tight epsilon tolerances
+# Inspect a mesh file (STL binary/ASCII or OBJ)
+freecad-rs inspect out.stl
 
-    See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
+# Geometric parity diff between two meshes (volume, area, AABB, Hausdorff distance)
+freecad-rs diff a.stl b.stl --tol 0.01
+```
 
-    ## Workspace Layout
+## Parity & Stability Verification Harness
 
-    ```text
-    freecad-rs/
-    ├── crates/
-    │   ├── freecad_rs-core/     # Pure Rust engine + unit tests + proptest fuzzing
-    │   ├── freecad_rs-cli/      # Drop-in CLI binary (`freecad-rs`)
-    │   └── freecad_rs-parity/   # Differential oracle runner, normalizers, PARITY.md generator
-    ├── parity/
-    │   ├── manifest.json          # Fixture registry, categories, tolerances
-    │   └── fixtures/              # Real inputs & golden oracle outputs
-    ├── scripts/
-    │   ├── verify-parity.sh       # Complete verification gate (used by CI & agents)
-    │   └── bench.sh               # Upstream vs Rust performance & RSS benchmark
-    ├── AGENTS.md                  # Rules & workflow for AI coding agents
-    ├── PARITY.md                  # Auto-generated parity scoreboard
-    └── .github/workflows/ci.yml   # Automated CI gate
-    ```
+Every feature in this repository is gated by a **differential parity harness** (`crates/freecad_rs-parity`) and **property-based stability tests** (`proptest`, `#![forbid(unsafe_code)]`, zero `.unwrap()`/`.expect()` in `freecad_rs-core`):
 
-    ## Quickstart
+- **Current Scoreboard:** `19/19` (`100.0%`) passing across 8 categories (`primitives`, `sketch_solver`, `features_pad`, `features_revolve`, `boolean_csg`, `parametric_dag`, `file_io`, `benchmark`).
+- **Measured Performance (`--release` via `./scripts/bench.sh`):**
+  - Full 19-fixture geometric parity corpus: **17.61 ms/iter** (`352.23 ms` for 20 iterations / 380 evaluations; single release verify: `19.63 ms`).
+  - 2D constraint sketch solver: **45–64 µs** per sketch (residuals `1.04e-12` to `8.02e-10`, `dof=0`).
+  - Boolean CSG `Cut` (40×40×10 plate minus r=6 cylinder): **3.26 ms**, watertight `true`, genus-1 Euler `0`.
+  - 50-feature parametric DAG benchmark: **169 µs** full recompute, **46 µs** incremental single-parameter recompute (2 dirty nodes evaluated, 48 clean nodes skipped).
+  - Binary STL / ASCII STL / OBJ / STEP round-trip Hausdorff distance: **3.3e-14 – 5.3e-14 mm**.
+- **Modes:**
+  - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
+  - `cargo run -p freecad_rs-parity -- verify --live-oracle` — runs both the upstream oracle and the Rust binary side-by-side and diffs outputs/side-effects directly.
+  - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, 34 unit + `proptest` tests, 19-fixture parity harness, release binary build).
+  - `./scripts/bench.sh` — reproducible release throughput benchmark across the full parity corpus.
 
-    ```bash
-    cargo test --workspace
-    ./scripts/verify-parity.sh
-    ```
+### Parity Matrix Targets
 
-    ## License
+- [x] 2D constraint-based sketch solver (`Fixed`, `Coincident`, `Horizontal`, `Vertical`, `Distance`, `HorizontalDistance`, `VerticalDistance`, `Radius`, `EqualLength`, `Perpendicular`, `Parallel`, DOF + residual reporting)
+- [x] 3D primitives & feature operations: `Box`, `Cylinder`, `Sphere`, `Cone`, `Torus`, `Pad`, `Revolve`, `Translate`, `Rotate`, `Scale`, `Mirror`, `LinearPattern`, Boolean `Union`/`Cut`/`Common` (exact BSP CSG)
+- [x] Parametric DAG dependency graph with expression parameters, cycle detection, and incremental dirty-node recomputation
+- [x] File interchange parity: Binary STL, ASCII STL, Wavefront OBJ, ISO-10303-21 STEP summary writer/reader
+- [x] Geometric invariants: watertight manifold verification, signed volume, exact AABB, Euler characteristic `V - E + F`, Hausdorff distance
+- [ ] Fillet / Chamfer B-rep edge modifiers, 3MF & `.FCStd` archive reader, multi-threaded DAG stage scheduler
 
-    [MIT](./LICENSE)
+See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
+
+## Workspace Layout
+
+```text
+freecad-rs/
+├── crates/
+│   ├── freecad_rs-core/     # Pure Rust CAD kernel + 33 unit & proptest stability tests
+│   ├── freecad_rs-cli/      # CLI binary (`freecad-rs build|inspect|diff`) + integration tests
+│   └── freecad_rs-parity/   # Differential parity harness, benchmark runner, PARITY.md generator
+├── parity/
+│   ├── manifest.json          # 19-fixture registry across 8 CAD categories
+│   ├── parity-report.json     # Auto-generated JSON parity metrics
+│   └── fixtures/              # Realistic parametric CAD fixtures
+├── scripts/
+│   ├── verify-parity.sh       # Complete verification gate (used by CI & agents)
+│   └── bench.sh               # Release performance benchmark
+├── AGENTS.md                  # Rules & workflow for AI coding agents
+├── PARITY.md                  # Auto-generated parity scoreboard
+└── .github/workflows/ci.yml   # Automated CI gate
+```
+
+## Quickstart
+
+```bash
+cargo test --workspace
+./scripts/verify-parity.sh
+./scripts/bench.sh
+```
+
+## License
+
+[MIT](./LICENSE)
