@@ -740,6 +740,180 @@
       "category": "benchmark",
       "description": "Full Pass-7 mechanical engineering benchmark: 4-bar 180-step trace + 6-DOF IK + ISO 21771 meshing gear pair + DIN 625 6204 bearing + N=10,000 Monte-Carlo stack-up + STEP AP242 PMI roundtrip",
       "fixture": "fixtures/123_bench_kinematics_standards_tolerance_pipeline.json"
+    },
+    {
+      "id": "124_fea_2d_truss_three_bar_textbook",
+      "category": "structural_fea",
+      "description": "2D 3-bar statically determinate truss verifying exact method-of-joints forces, reactions, displacements (< 1e-6), and global equilibrium",
+      "fixture": "fixtures/124_fea_2d_truss_three_bar_textbook.json"
+    },
+    {
+      "id": "125_fea_2d_pratt_bridge_truss_buckling",
+      "category": "structural_fea",
+      "description": "4-bay Pratt bridge truss verifying exact method-of-sections forces, zero-force center post, Euler buckling P_cr, safety factors, and equilibrium",
+      "fixture": "fixtures/125_fea_2d_pratt_bridge_truss_buckling.json"
+    },
+    {
+      "id": "126_fea_2d_warren_truss_equilibrium",
+      "category": "structural_fea",
+      "description": "3-bay equilateral Warren bridge truss verifying exact chord/diagonal axial forces (< 1e-6), symmetric zero-force diagonals, and equilibrium",
+      "fixture": "fixtures/126_fea_2d_warren_truss_equilibrium.json"
+    },
+    {
+      "id": "127_fea_2d_indeterminate_three_bar_truss",
+      "category": "structural_fea",
+      "description": "Statically indeterminate 3-bar symmetric truss verifying exact Castigliano/stiffness force distribution and vertical deflection (< 1e-9)",
+      "fixture": "fixtures/127_fea_2d_indeterminate_three_bar_truss.json"
+    },
+    {
+      "id": "128_fea_3d_space_frame_tripod_truss",
+      "category": "structural_fea",
+      "description": "3D space-frame tripod truss under eccentric 3D load verifying exact 3D member forces, displacements, buckling SF, and 6-component equilibrium",
+      "fixture": "fixtures/128_fea_3d_space_frame_tripod_truss.json"
+    },
+    {
+      "id": "129_fea_2d_portal_frame_bending_axial",
+      "category": "structural_fea",
+      "description": "2D rigid Euler-Bernoulli portal frame under lateral + gravity loads verifying sway deflection, fixed-base moments, shear, combined stress, and equilibrium",
+      "fixture": "fixtures/129_fea_2d_portal_frame_bending_axial.json"
+    },
+    {
+      "id": "130_fea_3d_cantilever_space_frame",
+      "category": "structural_fea",
+      "description": "3D 6-DOF/node cantilever space frame under combined axial, biaxial bending, and torsion verifying exact closed-form deflections and rotations (< 1e-9)",
+      "fixture": "fixtures/130_fea_3d_cantilever_space_frame.json"
+    },
+    {
+      "id": "131_fea_singular_unconstrained_mechanism_rejection",
+      "category": "security_hardening",
+      "description": "Adversarial FEA rejection of unconstrained mechanisms, collinear hinged instability, zero-length/self-loop elements, and invalid material properties",
+      "fixture": "fixtures/131_fea_singular_unconstrained_mechanism_rejection.json"
+    },
+    {
+      "id": "132_thermal_1d_composite_wall_convection",
+      "category": "thermal_analysis",
+      "description": "1D multi-layer composite wall with parallel stud thermal bridge and inner/outer convection verifying exact R_total, U-value, Q, q, and interface temps",
+      "fixture": "fixtures/132_thermal_1d_composite_wall_convection.json"
+    },
+    {
+      "id": "133_thermal_1d_cylindrical_pipe_insulation",
+      "category": "thermal_analysis",
+      "description": "1D concentric insulated steel steam pipe radial conduction verifying exact logarithmic R_cond, Q, q', critical insulation radius, and radial temps",
+      "fixture": "fixtures/133_thermal_1d_cylindrical_pipe_insulation.json"
+    },
+    {
+      "id": "134_thermal_fin_heatsink_efficiency_array",
+      "category": "thermal_analysis",
+      "description": "1D extruded aluminum multi-fin heat-sink array (adiabatic & convective tips) verifying exact m, efficiency eta, effectiveness eps, Q_total, and R_th",
+      "fixture": "fixtures/134_thermal_fin_heatsink_efficiency_array.json"
+    },
+    {
+      "id": "135_thermal_2d_laplace_fourier_analytical",
+      "category": "thermal_analysis",
+      "description": "2D steady-state rectangular conduction grid with sinusoidal Dirichlet top BC verified against exact Fourier/Laplace separation-of-variables solution",
+      "fixture": "fixtures/135_thermal_2d_laplace_fourier_analytical.json"
+    },
+    {
+      "id": "136_thermal_2d_dirichlet_neumann_convective_grid",
+      "category": "thermal_analysis",
+      "description": "2D steady-state grid with Dirichlet, adiabatic Neumann, and convective Robin BCs verifying exact analytical gradient and discrete energy conservation",
+      "fixture": "fixtures/136_thermal_2d_dirichlet_neumann_convective_grid.json"
+    },
+    {
+      "id": "137_thermal_3d_steady_state_block_conduction",
+      "category": "thermal_analysis",
+      "description": "3D steady-state rectangular block conduction (PCG solver) with opposing Dirichlet/convective faces and insulated sides verified against exact 3D flux",
+      "fixture": "fixtures/137_thermal_3d_steady_state_block_conduction.json"
+    },
+    {
+      "id": "138_thermal_edge_degenerate_and_bounds",
+      "category": "security_hardening",
+      "description": "Adversarial thermal input rejection: non-positive k/L/h, inverted pipe radii, singular pure-Neumann 2D/3D grids, grid size DoS guard, and NaN",
+      "fixture": "fixtures/138_thermal_edge_degenerate_and_bounds.json"
+    },
+    {
+      "id": "139_arch_bim_mitered_room_doors_windows",
+      "category": "arch_bim",
+      "description": "Parametric 4-wall mitered room with Boolean-cut door and 2 windows plus floor slab verifying watertight 3D mesh, exact m^2 wall area, and m^3 concrete BOM",
+      "fixture": "fixtures/139_arch_bim_mitered_room_doors_windows.json"
+    },
+    {
+      "id": "140_arch_bim_lshape_house_floorplan_svg_dxf",
+      "category": "arch_bim",
+      "description": "Multi-room L-shaped house with interior partition wall, doors, windows, and slab generating valid dimensioned 2D floorplan SVG & DXF R12 plus BOM",
+      "fixture": "fixtures/140_arch_bim_lshape_house_floorplan_svg_dxf.json"
+    },
+    {
+      "id": "141_arch_bim_concrete_stairs_and_slab",
+      "category": "arch_bim",
+      "description": "Parametric concrete staircase flight (Blondel 2R+T comfort check) with lower/upper slabs verifying watertight 3D solid and exact concrete volume",
+      "fixture": "fixtures/141_arch_bim_concrete_stairs_and_slab.json"
+    },
+    {
+      "id": "142_arch_bim_gabled_roof_truss_array",
+      "category": "arch_bim",
+      "description": "Parametric gabled king-post & web roof truss array generating watertight 3D timber trusses with exact linear-meter and volume material take-off",
+      "fixture": "fixtures/142_arch_bim_gabled_roof_truss_array.json"
+    },
+    {
+      "id": "143_arch_bim_full_house_glb_step_bom",
+      "category": "arch_bim",
+      "description": "Complete house BIM (mitered walls + doors + windows + slab + stairs + roof trusses) exported to binary GLB, binary STL, STEP AP242, SVG, DXF, and BOM",
+      "fixture": "fixtures/143_arch_bim_full_house_glb_step_bom.json"
+    },
+    {
+      "id": "144_arch_bim_edge_degenerate_validation",
+      "category": "security_hardening",
+      "description": "Adversarial Arch BIM rejection: zero-length walls, oversized/overlapping openings, opening exceeding wall height, negative stair rise, and NaN coords",
+      "fixture": "fixtures/144_arch_bim_edge_degenerate_validation.json"
+    },
+    {
+      "id": "145_iges_parse_lines_arcs_points_110_100_116",
+      "category": "iges_exchange",
+      "description": "Fixed 80-column ISO IGES 5.3 parser verifying S/G/D/P/T sections, Points (116), Lines (110), Circular Arcs (100), arc lengths, and 3D extrusion via iges_to_pad",
+      "fixture": "fixtures/145_iges_parse_lines_arcs_points_110_100_116.json"
+    },
+    {
+      "id": "146_iges_parse_nurbs_126_curve_evaluation",
+      "category": "iges_exchange",
+      "description": "ISO IGES Type 126 Rational B-Spline curve (exact rational quarter-circle + cubic spline) parsed into NurbsCurve with exact radius & arc-length verification",
+      "fixture": "fixtures/146_iges_parse_nurbs_126_curve_evaluation.json"
+    },
+    {
+      "id": "147_iges_parse_transform_124_chained_matrices",
+      "category": "iges_exchange",
+      "description": "ISO IGES Type 124 affine & 2-level chained transformation matrices applied to Point (116), Line (110), Arc (100), and NURBS (126) entities",
+      "fixture": "fixtures/147_iges_parse_transform_124_chained_matrices.json"
+    },
+    {
+      "id": "148_iges_roundtrip_export_parse_conservation",
+      "category": "iges_exchange",
+      "description": "Bidirectional export_iges -> parse_iges round-trip conserving all 5 entity types (100, 110, 116, 124, 126), section counts, and geometry to < 1e-9",
+      "fixture": "fixtures/148_iges_roundtrip_export_parse_conservation.json"
+    },
+    {
+      "id": "149_iges_security_malformed_cycles_bounds",
+      "category": "security_hardening",
+      "description": "Adversarial IGES hardening: Type 124 transform reference cycle, dangling DE pointer, mismatched Terminate counts, truncated 80-col lines, Hollerith overflow, NaN",
+      "fixture": "fixtures/149_iges_security_malformed_cycles_bounds.json"
+    },
+    {
+      "id": "150_e2e_arch_roof_truss_to_fea_buckling",
+      "category": "structural_bim_e2e",
+      "description": "End-to-end Arch BIM -> Structural FEA pipeline: parametric house gabled roof truss converted to 2D FEA truss under snow/dead load with equilibrium & buckling check",
+      "fixture": "fixtures/150_e2e_arch_roof_truss_to_fea_buckling.json"
+    },
+    {
+      "id": "151_e2e_arch_wall_to_thermal_heatloss_and_iges",
+      "category": "structural_bim_e2e",
+      "description": "End-to-end Arch BIM -> Thermal & IGES pipeline: house net wall area -> 1D composite wall heat-loss (W) + 2D thermal bridge + IGES footprint export/re-import",
+      "fixture": "fixtures/151_e2e_arch_wall_to_thermal_heatloss_and_iges.json"
+    },
+    {
+      "id": "152_bench_pass8_fea_thermal_arch_iges_pipeline",
+      "category": "benchmark",
+      "description": "Full Pass-8 engineering benchmark: Pratt bridge FEA + 3D tripod FEA + 2D 21x21 Laplace thermal + full BIM house (GLB/SVG/DXF/BOM) + IGES 5-type round-trip",
+      "fixture": "fixtures/152_bench_pass8_fea_thermal_arch_iges_pipeline.json"
     }
   ]
 }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod arch;
 pub mod assembly;
 pub mod cam;
 pub mod csg;
@@ -8,8 +9,10 @@ pub mod drawing;
 pub mod dxf;
 pub mod error;
 pub mod fcstd;
+pub mod fea;
 pub mod features;
 pub mod gltf;
+pub mod iges;
 pub mod io;
 pub mod kinematics;
 pub mod math;
@@ -24,9 +27,16 @@ pub mod spreadsheet;
 pub mod standards;
 pub mod step;
 pub mod stress;
+pub mod thermal;
 pub mod tolerance;
 
 // Top-level re-exports for ergonomic API and backwards compatibility
+pub use arch::{
+    build_arch_building, export_arch_floorplan_dxf, export_arch_floorplan_svg, ArchBomReport,
+    ArchBuildResult, ArchBuildingSpec, ArchOpeningKind, ArchOpeningSpec, ArchRoofTrussSpec,
+    ArchRoomLabel, ArchSlabSpec, ArchStairsSpec, ArchWallSpec, BuiltStairsMetrics, BuiltWallPlan,
+    MAX_ARCH_OPENINGS, MAX_ARCH_TRUSSES, MAX_ARCH_WALLS,
+};
 pub use assembly::{
     export_bom_csv, export_bom_json, export_bom_markdown, export_exploded_glb, export_exploded_svg,
     Assembly, AssemblyBomReport, AssemblyCheckReport, AssemblyPart, AssemblyPartSpec, AssemblySpec,
@@ -57,6 +67,11 @@ pub use fcstd::{
     inspect_fcstd_bytes, inspect_fcstd_bytes_with_limits, pack_fcstd_xml, read_fcstd_bytes,
     read_fcstd_bytes_with_limits, write_fcstd_bytes, FcstdArchiveSummary, FcstdSecurityLimits,
 };
+pub use fea::{
+    solve_fea_model, FeaAnalysisType, FeaElement, FeaEquilibriumReport, FeaMemberResult,
+    FeaModelSpec, FeaNodalLoad, FeaNode, FeaNodeResult, FeaSolutionReport, FeaSolverMethod,
+    FeaSupport, MemberForceState, MAX_FEA_DOFS, MAX_FEA_ELEMENTS, MAX_FEA_NODES,
+};
 pub use features::{
     chamfer_box, chamfer_box_analytical_volume, chamfer_mesh, chamfer_polygon_2d,
     draft_box_analytical_volume, draft_mesh, fillet_box, fillet_box_analytical_volume, fillet_mesh,
@@ -69,6 +84,11 @@ pub use features::{
 pub use gltf::{
     read_3mf_bytes, read_glb, read_gltf, write_3mf_bytes, write_glb, write_gltf,
     GltfValidationReport, ThreeMfSummary,
+};
+pub use iges::{
+    export_iges, iges_to_pad, parse_iges, IgesDocument, IgesEntity, IgesExportEntity,
+    IgesExportSpec, IgesGlobalHeader, IgesTransformMatrix, MAX_IGES_BYTES, MAX_IGES_ENTITIES,
+    MAX_IGES_LINES, MAX_IGES_PARAMS_PER_ENTITY, MAX_IGES_TRANSFORM_DEPTH,
 };
 pub use io::{
     parse_step_summary, read_obj, read_stl_ascii, read_stl_auto, read_stl_binary, write_obj,
@@ -139,6 +159,14 @@ pub use stress::{
     analyze_beam_from_section, analyze_mesh_beam_stress, builtin_materials, material_by_name,
     BeamLoadSpec, BeamStressReport, BeamSupportCase, BendingAxis, MaterialPreset,
     MaterialProperties,
+};
+pub use thermal::{
+    laplace_2d_analytical_sinusoidal, solve_composite_wall, solve_cylindrical_pipe,
+    solve_fin_heatsink, solve_thermal_2d_grid, solve_thermal_3d_grid, CompositeWallReport,
+    CompositeWallSpec, CylindricalPipeReport, CylindricalPipeSpec, FinHeatSinkReport,
+    FinHeatSinkSpec, FinTipCondition, PipeLayerSpec, ThermalBoundary2D, ThermalBoundary3D,
+    ThermalGrid2DReport, ThermalGrid2DSpec, ThermalGrid3DReport, ThermalGrid3DSpec, WallLayerSpec,
+    MAX_THERMAL_2D_GRID_NODES, MAX_THERMAL_3D_GRID_NODES, MAX_THERMAL_LAYERS,
 };
 pub use tolerance::{
     analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, calculate_iso286_fit,

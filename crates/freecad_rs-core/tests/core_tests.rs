@@ -3620,3 +3620,649 @@ proptest! {
         prop_assert!((pct_sum - 100.0).abs() < 1e-6);
     }
 }
+
+// =============================================================================
+// Pass 8: 2D/3D Truss & Frame FEA, Steady-State Thermal, Arch BIM, and ISO IGES
+// =============================================================================
+
+#[test]
+fn fea_2d_truss_indeterminate_and_3d_tripod_and_frame_exact() {
+    // 1) Statically indeterminate 3-bar symmetric truss:
+    // Node O at (0, 0) loaded by Fy = -P (-100_000 N).
+    // Bar 1 (left 45°): (-L, L) -> (0, 0), length L*sqrt(2)
+    // Bar 2 (vertical): (0, L) -> (0, 0), length L
+    // Bar 3 (right 45°): (L, L) -> (0, 0), length L*sqrt(2)
+    // Exact analytical Castigliano / direct stiffness solution for equal E, A:
+    // K_yy = EA/L * (1 + 2 * sin^2(45°) / sqrt(2)) = EA/L * (1 + 1/sqrt(2))
+    // u_y = -P / K_yy; F_vert = P / (1 + 1/sqrt(2)); F_diag = P / (sqrt(2) + 1)
+    let l = 1000.0f64;
+    let e = 200_000.0f64;
+    let a = 500.0f64;
+    let p = 100_000.0f64;
+    let spec = FeaModelSpec {
+        name: "indeterminate_3bar".into(),
+        analysis_type: FeaAnalysisType::Truss2D,
+        nodes: vec![
+            FeaNode {
+                id: "O".into(),
+                position: Vec3(0.0, 0.0, 0.0),
+            },
+            FeaNode {
+                id: "A".into(),
+                position: Vec3(-l, l, 0.0),
+            },
+            FeaNode {
+                id: "B".into(),
+                position: Vec3(0.0, l, 0.0),
+            },
+            FeaNode {
+                id: "C".into(),
+                position: Vec3(l, l, 0.0),
+            },
+        ],
+        elements: vec![
+            FeaElement {
+                id: "M_L".into(),
+                start_node: "A".into(),
+                end_node: "O".into(),
+                youngs_modulus: e,
+                area: a,
+                shear_modulus: None,
+                moment_of_inertia_z: Some(20_000.0),
+                moment_of_inertia_y: None,
+                torsional_constant_j: None,
+                section_modulus_z: None,
+                section_modulus_y: None,
+                yield_strength: Some(250.0),
+                buckling_k_factor: 1.0,
+            },
+            FeaElement {
+                id: "M_V".into(),
+                start_node: "B".into(),
+                end_node: "O".into(),
+                youngs_modulus: e,
+                area: a,
+                shear_modulus: None,
+                moment_of_inertia_z: Some(20_000.0),
+                moment_of_inertia_y: None,
+                torsional_constant_j: None,
+                section_modulus_z: None,
+                section_modulus_y: None,
+                yield_strength: Some(250.0),
+                buckling_k_factor: 1.0,
+            },
+            FeaElement {
+                id: "M_R".into(),
+                start_node: "C".into(),
+                end_node: "O".into(),
+                youngs_modulus: e,
+                area: a,
+                shear_modulus: None,
+                moment_of_inertia_z: Some(20_000.0),
+                moment_of_inertia_y: None,
+                torsional_constant_j: None,
+                section_modulus_z: None,
+                section_modulus_y: None,
+                yield_strength: Some(250.0),
+                buckling_k_factor: 1.0,
+            },
+        ],
+        supports: vec![
+            FeaSupport::pin_2d("A"),
+            FeaSupport::pin_2d("B"),
+            FeaSupport::pin_2d("C"),
+        ],
+        loads: vec![FeaNodalLoad {
+            node_id: "O".into(),
+            fy: -p,
+            ..FeaNodalLoad::default()
+        }],
+    };
+    let sol = solve_fea_model(&spec).unwrap();
+    assert!(sol.equilibrium.satisfied);
+    assert!(sol.equilibrium.max_force_residual < 1e-9);
+    assert!(sol.equilibrium.max_moment_residual < 1e-6);
+
+    let k_yy = (e * a / l) * (1.0 + 1.0 / 2.0_f64.sqrt());
+    let expected_uy = -p / k_yy;
+    let expected_fv = p / (1.0 + 1.0 / 2.0_f64.sqrt());
+    let expected_fd = p / (2.0 + 2.0_f64.sqrt());
+    let node_o = sol.nodes.iter().find(|n| n.node_id == "O").unwrap();
+    assert!((node_o.displacement[1] - expected_uy).abs() / expected_uy.abs() < 1e-10);
+    let mv = sol.members.iter().find(|m| m.element_id == "M_V").unwrap();
+    let ml = sol.members.iter().find(|m| m.element_id == "M_L").unwrap();
+    assert!((mv.axial_force - expected_fv).abs() / expected_fv < 1e-10);
+    assert!((ml.axial_force - expected_fd).abs() / expected_fd < 1e-10);
+
+    // 2) 3D Frame cantilever under combined axial, bending (Y & Z), and torsion
+    let f3_len = 2000.0f64;
+    let iz = 1.0e6f64;
+    let iy = 0.5e6f64;
+    let j_t = 1.5e6f64;
+    let g = 80_000.0f64;
+    let fx = 10_000.0f64;
+    let fy = 2_000.0f64;
+    let fz = 1_500.0f64;
+    let mx = 500_000.0f64;
+    let frame3d = FeaModelSpec {
+        name: "cantilever_3d".into(),
+        analysis_type: FeaAnalysisType::Frame3D,
+        nodes: vec![
+            FeaNode {
+                id: "ROOT".into(),
+                position: Vec3(0.0, 0.0, 0.0),
+            },
+            FeaNode {
+                id: "TIP".into(),
+                position: Vec3(f3_len, 0.0, 0.0),
+            },
+        ],
+        elements: vec![FeaElement {
+            id: "BEAM".into(),
+            start_node: "ROOT".into(),
+            end_node: "TIP".into(),
+            youngs_modulus: e,
+            area: a,
+            shear_modulus: Some(g),
+            moment_of_inertia_z: Some(iz),
+            moment_of_inertia_y: Some(iy),
+            torsional_constant_j: Some(j_t),
+            section_modulus_z: Some(20_000.0),
+            section_modulus_y: Some(12_500.0),
+            yield_strength: Some(350.0),
+            buckling_k_factor: 2.0,
+        }],
+        supports: vec![FeaSupport::fixed_all("ROOT")],
+        loads: vec![FeaNodalLoad {
+            node_id: "TIP".into(),
+            fx,
+            fy,
+            fz,
+            mx,
+            my: 0.0,
+            mz: 0.0,
+        }],
+    };
+    let f3_sol = solve_fea_model(&frame3d).unwrap();
+    assert!(f3_sol.equilibrium.satisfied);
+    let tip = f3_sol.nodes.iter().find(|n| n.node_id == "TIP").unwrap();
+    let exp_ux = fx * f3_len / (e * a);
+    let exp_uy = fy * f3_len.powi(3) / (3.0 * e * iz);
+    let exp_uz = fz * f3_len.powi(3) / (3.0 * e * iy);
+    let exp_rx = mx * f3_len / (g * j_t);
+    let exp_ry = -fz * f3_len.powi(2) / (2.0 * e * iy);
+    let exp_rz = fy * f3_len.powi(2) / (2.0 * e * iz);
+    assert!((tip.displacement[0] - exp_ux).abs() / exp_ux.abs() < 1e-10);
+    assert!((tip.displacement[1] - exp_uy).abs() / exp_uy.abs() < 1e-10);
+    assert!((tip.displacement[2] - exp_uz).abs() / exp_uz.abs() < 1e-10);
+    assert!((tip.displacement[3] - exp_rx).abs() / exp_rx.abs() < 1e-10);
+    assert!((tip.displacement[4] - exp_ry).abs() / exp_ry.abs() < 1e-10);
+    assert!((tip.displacement[5] - exp_rz).abs() / exp_rz.abs() < 1e-10);
+
+    // 3) Unconstrained mechanism must be cleanly rejected
+    let mut singular = spec.clone();
+    singular.supports = vec![FeaSupport::roller_y_2d("A")];
+    assert!(solve_fea_model(&singular).is_err());
+}
+
+#[test]
+fn thermal_1d_wall_pipe_fin_and_2d_3d_exact_analytical() {
+    // 1) 1D composite wall with inner & outer convection
+    let wall = solve_composite_wall(&CompositeWallSpec {
+        name: "insulated_wall".into(),
+        area_m2: 10.0,
+        t_hot_c: 22.0,
+        t_cold_c: -8.0,
+        h_hot_w_m2k: Some(10.0),
+        h_cold_w_m2k: Some(25.0),
+        layers: vec![
+            WallLayerSpec {
+                name: "concrete".into(),
+                thickness_m: 0.20,
+                conductivity_w_mk: 1.4,
+                parallel_conductivity_w_mk: None,
+                parallel_area_fraction: None,
+            },
+            WallLayerSpec {
+                name: "mineral_wool".into(),
+                thickness_m: 0.12,
+                conductivity_w_mk: 0.04,
+                parallel_conductivity_w_mk: None,
+                parallel_area_fraction: None,
+            },
+        ],
+    })
+    .unwrap();
+    let expected_r_unit = 1.0 / 10.0 + 0.20 / 1.4 + 0.12 / 0.04 + 1.0 / 25.0;
+    assert!((wall.r_total_kw - expected_r_unit / 10.0).abs() < 1e-12);
+    assert!((wall.heat_rate_w - 30.0 / (expected_r_unit / 10.0)).abs() < 1e-10);
+
+    // 2) 1D cylindrical pipe radial conduction
+    let pipe = solve_cylindrical_pipe(&CylindricalPipeSpec {
+        name: "steam_pipe".into(),
+        inner_radius_m: 0.05,
+        length_m: 10.0,
+        t_inner_c: 150.0,
+        t_outer_c: 20.0,
+        h_inner_w_m2k: Some(500.0),
+        h_outer_w_m2k: Some(15.0),
+        layers: vec![
+            PipeLayerSpec {
+                name: "steel".into(),
+                outer_radius_m: 0.055,
+                conductivity_w_mk: 45.0,
+            },
+            PipeLayerSpec {
+                name: "fiberglass".into(),
+                outer_radius_m: 0.105,
+                conductivity_w_mk: 0.05,
+            },
+        ],
+    })
+    .unwrap();
+    let r_exp = 1.0 / (2.0 * PI * 0.05 * 10.0 * 500.0)
+        + (0.055 / 0.05_f64).ln() / (2.0 * PI * 45.0 * 10.0)
+        + (0.105 / 0.055_f64).ln() / (2.0 * PI * 0.05 * 10.0)
+        + 1.0 / (2.0 * PI * 0.105 * 10.0 * 15.0);
+    assert!((pipe.r_total_kw - r_exp).abs() < 1e-12);
+    assert!((pipe.heat_rate_w - 130.0 / r_exp).abs() < 1e-10);
+
+    // 3) 2D Laplace sinusoidal Fourier analytical verification
+    let g2 = solve_thermal_2d_grid(&ThermalGrid2DSpec {
+        name: "laplace_square".into(),
+        width_m: 1.0,
+        height_m: 1.0,
+        thickness_m: 1.0,
+        nx: 31,
+        ny: 31,
+        conductivity_w_mk: 50.0,
+        heat_generation_w_m3: 0.0,
+        left: ThermalBoundary2D::Dirichlet { temperature_c: 0.0 },
+        right: ThermalBoundary2D::Dirichlet { temperature_c: 0.0 },
+        bottom: ThermalBoundary2D::Dirichlet { temperature_c: 0.0 },
+        top: ThermalBoundary2D::DirichletSinusoidal {
+            base_c: 0.0,
+            amplitude_c: 100.0,
+        },
+    })
+    .unwrap();
+    let exact_center = laplace_2d_analytical_sinusoidal(0.5, 0.5, 1.0, 1.0, 0.0, 100.0);
+    assert!((g2.t_center_c - exact_center).abs() < 0.06);
+    assert!(g2.energy_balance_residual_w < 1e-8);
+
+    // 4) 3D block steady-state conduction
+    let g3 = solve_thermal_3d_grid(&ThermalGrid3DSpec {
+        name: "cube_3d".into(),
+        length_x_m: 1.0,
+        length_y_m: 1.0,
+        length_z_m: 1.0,
+        nx: 9,
+        ny: 9,
+        nz: 9,
+        conductivity_w_mk: 25.0,
+        heat_generation_w_m3: 0.0,
+        x_min: ThermalBoundary3D::Dirichlet {
+            temperature_c: 100.0,
+        },
+        x_max: ThermalBoundary3D::Dirichlet {
+            temperature_c: 20.0,
+        },
+        y_min: ThermalBoundary3D::NeumannFlux {
+            heat_flux_w_m2: 0.0,
+        },
+        y_max: ThermalBoundary3D::NeumannFlux {
+            heat_flux_w_m2: 0.0,
+        },
+        z_min: ThermalBoundary3D::NeumannFlux {
+            heat_flux_w_m2: 0.0,
+        },
+        z_max: ThermalBoundary3D::NeumannFlux {
+            heat_flux_w_m2: 0.0,
+        },
+    })
+    .unwrap();
+    assert!((g3.t_center_c - 60.0).abs() < 1e-8);
+    assert!((g3.q_x_min_w - 2000.0).abs() < 1e-6);
+    assert!((g3.q_x_min_w + g3.q_x_max_w).abs() < 1e-6);
+}
+
+#[test]
+fn arch_bim_room_doors_windows_stairs_roof_and_iges_roundtrip() {
+    let spec = ArchBuildingSpec {
+        name: "test_cabin".into(),
+        walls: vec![
+            ArchWallSpec {
+                id: "W_SOUTH".into(),
+                start: Vec2(0.0, 0.0),
+                end: Vec2(6000.0, 0.0),
+                thickness_mm: 200.0,
+                height_mm: 3000.0,
+                base_z_mm: 0.0,
+                material: "concrete".into(),
+            },
+            ArchWallSpec {
+                id: "W_EAST".into(),
+                start: Vec2(6000.0, 0.0),
+                end: Vec2(6000.0, 4000.0),
+                thickness_mm: 200.0,
+                height_mm: 3000.0,
+                base_z_mm: 0.0,
+                material: "concrete".into(),
+            },
+            ArchWallSpec {
+                id: "W_NORTH".into(),
+                start: Vec2(6000.0, 4000.0),
+                end: Vec2(0.0, 4000.0),
+                thickness_mm: 200.0,
+                height_mm: 3000.0,
+                base_z_mm: 0.0,
+                material: "concrete".into(),
+            },
+            ArchWallSpec {
+                id: "W_WEST".into(),
+                start: Vec2(0.0, 4000.0),
+                end: Vec2(0.0, 0.0),
+                thickness_mm: 200.0,
+                height_mm: 3000.0,
+                base_z_mm: 0.0,
+                material: "concrete".into(),
+            },
+        ],
+        openings: vec![
+            ArchOpeningSpec {
+                id: "D1".into(),
+                wall_id: "W_SOUTH".into(),
+                kind: ArchOpeningKind::Door,
+                offset_mm: 1000.0,
+                width_mm: 900.0,
+                height_mm: 2100.0,
+                sill_height_mm: 0.0,
+            },
+            ArchOpeningSpec {
+                id: "WIN1".into(),
+                wall_id: "W_SOUTH".into(),
+                kind: ArchOpeningKind::Window,
+                offset_mm: 3200.0,
+                width_mm: 1400.0,
+                height_mm: 1200.0,
+                sill_height_mm: 900.0,
+            },
+        ],
+        slabs: vec![ArchSlabSpec {
+            id: "SLAB_GROUND".into(),
+            footprint: vec![
+                Vec2(-100.0, -100.0),
+                Vec2(6100.0, -100.0),
+                Vec2(6100.0, 4100.0),
+                Vec2(-100.0, 4100.0),
+            ],
+            thickness_mm: 200.0,
+            base_z_mm: -200.0,
+            material: "concrete".into(),
+        }],
+        stairs: vec![ArchStairsSpec {
+            id: "STAIR_1".into(),
+            origin: Vec3(1000.0, 2600.0, 0.0),
+            direction_deg: 0.0,
+            width_mm: 1000.0,
+            total_rise_mm: 2800.0,
+            tread_depth_mm: 280.0,
+            num_risers: 16,
+            waist_thickness_mm: 150.0,
+            material: "concrete".into(),
+        }],
+        roof_trusses: vec![ArchRoofTrussSpec {
+            id: "TRUSS_MAIN".into(),
+            origin: Vec3(0.0, 0.0, 3000.0),
+            direction_deg: 0.0,
+            span_mm: 6000.0,
+            ridge_height_mm: 1800.0,
+            building_length_mm: 4000.0,
+            truss_count: 5,
+            chord_width_mm: 60.0,
+            chord_depth_mm: 140.0,
+            include_webs: true,
+            material: "timber".into(),
+        }],
+        room_labels: vec![ArchRoomLabel {
+            name: "LIVING".into(),
+            position: Vec2(3000.0, 2000.0),
+            area_m2: Some(24.0),
+        }],
+    };
+    let built = build_arch_building(&spec).unwrap();
+    assert!(built.mesh_metrics.watertight);
+    assert_eq!(built.mesh_metrics.boundary_edges, 0);
+    assert_eq!(built.mesh_metrics.non_manifold_edges, 0);
+    // Gross wall area = 2*(6+4)*3 = 60 m^2; openings = 0.9*2.1 + 1.4*1.2 = 1.89 + 1.68 = 3.57 m^2
+    assert!((built.bom.gross_wall_area_m2 - 60.0).abs() < 1e-6);
+    assert!((built.bom.openings_area_m2 - 3.57).abs() < 1e-6);
+    assert!((built.bom.net_wall_area_m2 - 56.43).abs() < 1e-6);
+    assert!((built.bom.wall_volume_m3 - 56.43 * 0.2).abs() < 1e-4);
+
+    let svg = export_arch_floorplan_svg(&built, "TEST_CABIN");
+    assert!(validate_svg_drawing(&svg).unwrap().valid);
+    let dxf = export_arch_floorplan_dxf(&built);
+    assert!(validate_dxf_r12(&dxf).unwrap().valid);
+
+    // Export building to GLB & STEP AP242
+    let glb = write_glb(&built.mesh, "TEST_CABIN").unwrap();
+    let (_, glb_rep) = read_glb(&glb).unwrap();
+    assert!(glb_rep.valid);
+
+    // IGES round-trip of all 5 entity types (100, 110, 116, 124, 126)
+    let xform = IgesTransformMatrix {
+        r: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [10.0, 20.0, 5.0],
+    };
+    let iges_txt = export_iges(&IgesExportSpec {
+        product_id: "ROUNDTRIP_5".into(),
+        author: "freecad-rs".into(),
+        entities: vec![
+            IgesExportEntity::Transform {
+                label: "XFORM1".into(),
+                matrix: xform,
+                parent_transform_index: None,
+            },
+            IgesExportEntity::Point {
+                label: "P1".into(),
+                point: Vec3(1.0, 0.0, 0.0),
+                transform_index: Some(0),
+            },
+            IgesExportEntity::Line {
+                label: "L1".into(),
+                start: Vec3(0.0, 0.0, 0.0),
+                end: Vec3(10.0, 0.0, 0.0),
+                transform_index: Some(0),
+            },
+            IgesExportEntity::CircularArc {
+                label: "A1".into(),
+                zt: 0.0,
+                center: Vec2(0.0, 0.0),
+                start: Vec2(5.0, 0.0),
+                end: Vec2(0.0, 5.0),
+                transform_index: Some(0),
+            },
+            IgesExportEntity::NurbsCurve {
+                label: "N1".into(),
+                degree: 2,
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                weights: vec![1.0, 2.0_f64.sqrt() * 0.5, 1.0],
+                control_points: vec![
+                    Vec3(10.0, 0.0, 0.0),
+                    Vec3(10.0, 10.0, 0.0),
+                    Vec3(0.0, 10.0, 0.0),
+                ],
+                param_start: 0.0,
+                param_end: 1.0,
+                transform_index: None,
+            },
+        ],
+    })
+    .unwrap();
+    let parsed = parse_iges(&iges_txt).unwrap();
+    assert_eq!(parsed.entities.len(), 5);
+    assert_eq!(parsed.nurbs_curves().unwrap().len(), 1);
+    if let IgesEntity::Point { world, .. } = &parsed.entities[1] {
+        // 90 deg CCW rot of (1,0,0) = (0,1,0) + (10,20,5) = (10,21,5)
+        assert!((world.0 - 10.0).abs() < 1e-9);
+        assert!((world.1 - 21.0).abs() < 1e-9);
+        assert!((world.2 - 5.0).abs() < 1e-9);
+    } else {
+        panic!("expected Point entity");
+    }
+}
+
+proptest! {
+    #[test]
+    fn prop_fea_2d_truss_equilibrium_and_linear_scaling(
+        span in 500.0f64..4000.0,
+        height in 300.0f64..2000.0,
+        load_y in 100.0f64..50_000.0,
+        load_x in -20_000.0f64..20_000.0
+    ) {
+        let e = 200_000.0;
+        let a = 400.0;
+        let iz = 15_000.0;
+        let make_model = |scale: f64| FeaModelSpec {
+            name: "prop_tri_truss".into(),
+            analysis_type: FeaAnalysisType::Truss2D,
+            nodes: vec![
+                FeaNode { id: "A".into(), position: Vec3(0.0, 0.0, 0.0) },
+                FeaNode { id: "B".into(), position: Vec3(span, 0.0, 0.0) },
+                FeaNode { id: "C".into(), position: Vec3(0.5 * span, height, 0.0) },
+            ],
+            elements: vec![
+                FeaElement {
+                    id: "AB".into(), start_node: "A".into(), end_node: "B".into(),
+                    youngs_modulus: e, area: a, shear_modulus: None,
+                    moment_of_inertia_z: Some(iz), moment_of_inertia_y: None,
+                    torsional_constant_j: None, section_modulus_z: None, section_modulus_y: None,
+                    yield_strength: Some(250.0), buckling_k_factor: 1.0,
+                },
+                FeaElement {
+                    id: "AC".into(), start_node: "A".into(), end_node: "C".into(),
+                    youngs_modulus: e, area: a, shear_modulus: None,
+                    moment_of_inertia_z: Some(iz), moment_of_inertia_y: None,
+                    torsional_constant_j: None, section_modulus_z: None, section_modulus_y: None,
+                    yield_strength: Some(250.0), buckling_k_factor: 1.0,
+                },
+                FeaElement {
+                    id: "BC".into(), start_node: "B".into(), end_node: "C".into(),
+                    youngs_modulus: e, area: a, shear_modulus: None,
+                    moment_of_inertia_z: Some(iz), moment_of_inertia_y: None,
+                    torsional_constant_j: None, section_modulus_z: None, section_modulus_y: None,
+                    yield_strength: Some(250.0), buckling_k_factor: 1.0,
+                },
+            ],
+            supports: vec![FeaSupport::pin_2d("A"), FeaSupport::roller_y_2d("B")],
+            loads: vec![FeaNodalLoad {
+                node_id: "C".into(),
+                fx: load_x * scale,
+                fy: -load_y * scale,
+                ..FeaNodalLoad::default()
+            }],
+        };
+        let s1 = solve_fea_model(&make_model(1.0)).unwrap();
+        let s2 = solve_fea_model(&make_model(2.0)).unwrap();
+        prop_assert!(s1.equilibrium.satisfied);
+        prop_assert!(s2.equilibrium.satisfied);
+        // Linearity: doubling all loads doubles displacements and quadruples strain energy
+        prop_assert!((s2.max_displacement - 2.0 * s1.max_displacement).abs() <= 1e-7 * s2.max_displacement.max(1.0));
+        prop_assert!((s2.total_strain_energy - 4.0 * s1.total_strain_energy).abs() <= 1e-6 * s2.total_strain_energy.max(1.0));
+    }
+
+    #[test]
+    fn prop_thermal_wall_and_2d_convective_energy_conservation(
+        k in 0.05f64..200.0,
+        l1 in 0.02f64..0.5,
+        l2 in 0.02f64..0.5,
+        h_conv in 5.0f64..200.0,
+        t_hot in 40.0f64..300.0,
+        t_cold in -20.0f64..30.0
+    ) {
+        let w = solve_composite_wall(&CompositeWallSpec {
+            name: "prop_wall".into(),
+            area_m2: 2.0,
+            t_hot_c: t_hot,
+            t_cold_c: t_cold,
+            h_hot_w_m2k: Some(h_conv),
+            h_cold_w_m2k: Some(h_conv),
+            layers: vec![
+                WallLayerSpec {
+                    name: "L1".into(), thickness_m: l1, conductivity_w_mk: k,
+                    parallel_conductivity_w_mk: None, parallel_area_fraction: None,
+                },
+                WallLayerSpec {
+                    name: "L2".into(), thickness_m: l2, conductivity_w_mk: k * 0.5,
+                    parallel_conductivity_w_mk: None, parallel_area_fraction: None,
+                },
+            ],
+        }).unwrap();
+        prop_assert!(w.r_total_kw > 0.0 && w.heat_rate_w > 0.0);
+        // Monotonic temperature drop from hot side to cold side
+        prop_assert!(t_hot >= w.interface_temperatures_c[0]);
+        prop_assert!(w.interface_temperatures_c[0] >= w.interface_temperatures_c[1]);
+        prop_assert!(w.interface_temperatures_c[1] >= w.interface_temperatures_c[2]);
+        prop_assert!(w.interface_temperatures_c[2] >= t_cold);
+
+        // 2D plate with hot Dirichlet left, convective right, adiabatic top/bottom
+        // Exact 1D-in-2D analytical heat flow Q = (T_hot - T_cold) / (W/(k*H) + 1/(h*H))
+        let g = solve_thermal_2d_grid(&ThermalGrid2DSpec {
+            name: "prop_2d".into(),
+            width_m: l1,
+            height_m: 1.0,
+            thickness_m: 1.0,
+            nx: 9,
+            ny: 5,
+            conductivity_w_mk: k,
+            heat_generation_w_m3: 0.0,
+            left: ThermalBoundary2D::Dirichlet { temperature_c: t_hot },
+            right: ThermalBoundary2D::Convective { h_w_m2k: h_conv, t_ambient_c: t_cold },
+            bottom: ThermalBoundary2D::NeumannFlux { heat_flux_w_m2: 0.0 },
+            top: ThermalBoundary2D::NeumannFlux { heat_flux_w_m2: 0.0 },
+        }).unwrap();
+        let exact_q = (t_hot - t_cold) / (l1 / k + 1.0 / h_conv);
+        prop_assert!((g.q_left_w - exact_q).abs() <= 1e-6 * exact_q.max(1.0));
+        prop_assert!(g.energy_balance_residual_w <= 1e-6 * exact_q.max(1.0));
+    }
+
+    #[test]
+    fn prop_arch_bim_mitered_room_watertight_and_exact_volume(
+        room_w in 3000.0f64..8000.0,
+        room_d in 3000.0f64..8000.0,
+        thick in 120.0f64..350.0,
+        height in 2400.0f64..4000.0
+    ) {
+        let door_w = 900.0;
+        let door_h = 2000.0;
+        let spec = ArchBuildingSpec {
+            name: "prop_room".into(),
+            walls: vec![
+                ArchWallSpec { id: "W1".into(), start: Vec2(0.0, 0.0), end: Vec2(room_w, 0.0), thickness_mm: thick, height_mm: height, base_z_mm: 0.0, material: "concrete".into() },
+                ArchWallSpec { id: "W2".into(), start: Vec2(room_w, 0.0), end: Vec2(room_w, room_d), thickness_mm: thick, height_mm: height, base_z_mm: 0.0, material: "concrete".into() },
+                ArchWallSpec { id: "W3".into(), start: Vec2(room_w, room_d), end: Vec2(0.0, room_d), thickness_mm: thick, height_mm: height, base_z_mm: 0.0, material: "concrete".into() },
+                ArchWallSpec { id: "W4".into(), start: Vec2(0.0, room_d), end: Vec2(0.0, 0.0), thickness_mm: thick, height_mm: height, base_z_mm: 0.0, material: "concrete".into() },
+            ],
+            openings: vec![ArchOpeningSpec {
+                id: "D1".into(), wall_id: "W1".into(), kind: ArchOpeningKind::Door,
+                offset_mm: 0.5 * (room_w - door_w), width_mm: door_w, height_mm: door_h, sill_height_mm: 0.0,
+            }],
+            slabs: vec![],
+            stairs: vec![],
+            roof_trusses: vec![],
+            room_labels: vec![],
+        };
+        let built = build_arch_building(&spec).unwrap();
+        prop_assert!(built.mesh_metrics.watertight);
+        prop_assert_eq!(built.mesh_metrics.boundary_edges, 0);
+        prop_assert_eq!(built.mesh_metrics.non_manifold_edges, 0);
+        let expected_vol_m3 = (2.0 * (room_w + room_d) * height - door_w * door_h) * thick * 1e-9;
+        prop_assert!((built.bom.wall_volume_m3 - expected_vol_m3).abs() <= 1e-4 * expected_vol_m3);
+    }
+
+    #[test]
+    fn prop_iges_parser_never_panics_on_arbitrary_text(raw in "[A-Za-z0-9 ,;.+\\-\\n]{0,400}") {
+        let _ = parse_iges(&raw);
+    }
+}

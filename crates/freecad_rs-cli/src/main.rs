@@ -3,24 +3,28 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
     analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
-    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_sheet_metal,
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_arch_building, build_sheet_metal,
     calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
-    decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve, export_bom_csv,
-    export_bom_json, export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
+    decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
+    export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
+    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
     export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
     export_section_svg, export_step, export_step_ap242_with_pmi, extract_step_pmi,
-    generate_cam_toolpaths, generate_gcode, import_dxf_2d, import_step_mesh,
+    generate_cam_toolpaths, generate_gcode, iges_to_pad, import_dxf_2d, import_step_mesh,
     import_step_mesh_with_options, make_din625_ball_bearing, make_iso4017_hex_bolt,
-    make_iso4032_hex_nut, make_iso7089_washer, material_by_name, project_mesh_views,
+    make_iso4032_hex_nut, make_iso7089_washer, material_by_name, parse_iges, project_mesh_views,
     read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
-    slice_mesh, solve_gear_train, solve_planetary_gearbox, subdivide_loop, validate_dxf_r12,
-    validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj,
-    write_stl_ascii, write_stl_binary, Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis,
-    CamJobSpec, CamToolParams, Din625BearingSpec, Document, DrawingOptions, DxfImportOptions,
-    FourBarLinkage, GearTrainSpec, HoldingTabs, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec,
-    Iso4032HexNutSpec, Iso7089WasherSpec, KinematicChain, PlanetaryGearboxSpec, PmiAnnotation,
-    ProjectionView, RevolveAxis, SectionPlane, SheetMetalPart, SliceOptions, SliderCrankMechanism,
-    StepExportOptions, StepImportOptions, StepSchema, ToleranceChainSpec, Transform3D,
+    slice_mesh, solve_composite_wall, solve_cylindrical_pipe, solve_fea_model, solve_fin_heatsink,
+    solve_gear_train, solve_planetary_gearbox, solve_thermal_2d_grid, solve_thermal_3d_grid,
+    subdivide_loop, validate_dxf_r12, validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes,
+    write_glb, write_gltf, write_obj, write_stl_ascii, write_stl_binary, ArchBuildingSpec,
+    Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams,
+    CompositeWallSpec, CylindricalPipeSpec, Din625BearingSpec, Document, DrawingOptions,
+    DxfImportOptions, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, GearTrainSpec, HoldingTabs,
+    IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec,
+    KinematicChain, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane,
+    SheetMetalPart, SliceOptions, SliderCrankMechanism, StepExportOptions, StepImportOptions,
+    StepSchema, ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, Transform3D,
     TriangleMesh, Vec3,
 };
 use std::fs;
@@ -82,7 +86,7 @@ enum CliStdPartKind {
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD/CAE/CAM kernel: Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Mechanical Kinematics (4-bar/slider-crank/gear-train/FK-IK), ISO 21771 involute gears & standard fasteners/bearings, GD&T tolerance stack-up & ISO 286 fits, STEP AP242 PMI, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer, CNC 2.5D CAM & GRBL G-code, Euler-Bernoulli beam stress & deflection, Assembly BOM & exploded views, Loop subdivision / QEM decimation, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
+    about = "Parametric Rust CAD/CAE/CAM/BIM kernel: 2D/3D Truss & Frame Matrix FEA + Euler buckling, Steady-State 1D/2D/3D Thermal Conduction & Fin Heat-Sink, Parametric Architectural BIM (mitered walls, doors/windows, slabs, stairs, roof trusses, floorplan SVG/DXF, BOM), ISO IGES 5.3 parser, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Mechanical Kinematics, ISO 21771 gears & fasteners/bearings, GD&T stack-up & ISO 286 fits, STEP AP242 PMI, Sheet Metal unfolding, HLR drawings, Slicer, CNC 2.5D CAM, Beam stress, Assembly BOM/exploded views, Loop/QEM mesh ops, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -638,6 +642,90 @@ enum Command {
         extract_pmi: Option<PathBuf>,
 
         /// Emit machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Solve 2D/3D Truss or Euler-Bernoulli Frame structural FEA (displacements, reactions, member forces, Euler buckling, safety factors)
+    Fea {
+        /// Path to FEA model JSON specification (`FeaModelSpec`)
+        spec: PathBuf,
+
+        /// Optional output path for JSON solution report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON FEA report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Solve steady-state 1D/2D/3D thermal conduction & fin heat-sink networks
+    Thermal {
+        /// Path to thermal JSON specification (`mode`: composite_wall | cylindrical_pipe | fin_heatsink | grid_2d | grid_3d)
+        spec: PathBuf,
+
+        /// Optional output path for JSON thermal report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON thermal report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Build parametric Architectural BIM model (mitered walls, doors/windows, slabs, stairs, roof trusses) -> 3D GLB/STL/STEP + 2D floorplan SVG/DXF + BOM
+    Arch {
+        /// Path to Architectural BIM JSON specification (`ArchBuildingSpec`)
+        spec: PathBuf,
+
+        /// Optional 3D building output path (.glb, .stl, .obj, .3mf, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Optional dimensioned 2D floorplan SVG output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Optional layered 2D floorplan DXF R12 output path
+        #[arg(long)]
+        dxf: Option<PathBuf>,
+
+        /// Optional Material Take-Off BOM JSON output path
+        #[arg(long)]
+        bom: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON BIM + BOM report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Parse ISO IGES 5.3 files (Lines 110, Arcs 100, Points 116, NURBS 126, Transforms 124) and optionally extrude to 3D solid
+    ImportIges {
+        /// Input .igs / .iges file path
+        input: PathBuf,
+
+        /// Optional extrusion height (mm) to pad closed XY IGES curves into a 3D solid
+        #[arg(long)]
+        pad: Option<f64>,
+
+        /// Curve tessellation segments per arc/NURBS when extruding
+        #[arg(long, default_value_t = 24)]
+        segments: usize,
+
+        /// Optional 3D mesh/CAD output path when `--pad` is supplied
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON IGES inspection report
         #[arg(long)]
         json: bool,
     },
@@ -2639,6 +2727,272 @@ fn run_tolerance(
     Err("specify --fit, --chain, --extract-pmi, or (--mesh + --pmi + -o)".to_string())
 }
 
+fn run_fea(spec_path: &Path, output: Option<&Path>, json: bool) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: FeaModelSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid FEA spec JSON: {e}"))?;
+    let report = solve_fea_model(&spec).map_err(|e| format!("FEA solve failed: {e}"))?;
+
+    if let Some(out_path) = output {
+        let txt = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        fs::write(out_path, txt)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "FEA `{}` ({:?}): DOFs={}/{} free | max_disp={:.6} (at {}) | max_tension={:.2} | max_comp={:.2} | min_SF={:?} ({:?}) | equilibrium={}",
+            report.name,
+            report.analysis_type,
+            report.free_dofs,
+            report.total_dofs,
+            report.max_displacement,
+            report.max_displacement_node,
+            report.max_axial_tension,
+            report.max_axial_compression,
+            report.min_overall_safety_factor,
+            report.governing_failure_mode,
+            report.equilibrium.satisfied
+        );
+    }
+    Ok(())
+}
+
+fn run_thermal(spec_path: &Path, output: Option<&Path>, json: bool) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid thermal JSON: {e}"))?;
+    let mode = val
+        .get("mode")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            "thermal JSON requires `mode` (`composite_wall` | `cylindrical_pipe` | `fin_heatsink` | `grid_2d` | `grid_3d`)".to_string()
+        })?;
+    let payload = val.get("spec").cloned().unwrap_or(val.clone());
+
+    let out_val = match mode {
+        "composite_wall" => {
+            let spec: CompositeWallSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid composite_wall spec: {e}"))?;
+            let rep = solve_composite_wall(&spec).map_err(|e| e.to_string())?;
+            if !json {
+                println!(
+                    "Thermal Wall `{}`: R_total={:.5} K/W | U={:.4} W/m²K | Q={:.3} W | q={:.3} W/m²",
+                    rep.name, rep.r_total_kw, rep.u_value_w_m2k, rep.heat_rate_w, rep.heat_flux_w_m2
+                );
+            }
+            serde_json::to_value(&rep).map_err(|e| e.to_string())?
+        }
+        "cylindrical_pipe" => {
+            let spec: CylindricalPipeSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid cylindrical_pipe spec: {e}"))?;
+            let rep = solve_cylindrical_pipe(&spec).map_err(|e| e.to_string())?;
+            if !json {
+                println!(
+                    "Thermal Pipe `{}`: R_total={:.5} K/W | Q={:.3} W ({:.3} W/m) | r_crit={:?}",
+                    rep.name,
+                    rep.r_total_kw,
+                    rep.heat_rate_w,
+                    rep.heat_rate_per_meter_w_m,
+                    rep.critical_insulation_radius_m
+                );
+            }
+            serde_json::to_value(&rep).map_err(|e| e.to_string())?
+        }
+        "fin_heatsink" => {
+            let spec: FinHeatSinkSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid fin_heatsink spec: {e}"))?;
+            let rep = solve_fin_heatsink(&spec).map_err(|e| e.to_string())?;
+            if !json {
+                println!(
+                    "Thermal Fin `{}`: m={:.3} 1/m | eta={:.4} | eps={:.3} | Q_total={:.3} W | R_th={:?} K/W",
+                    rep.name,
+                    rep.fin_parameter_m,
+                    rep.fin_efficiency,
+                    rep.fin_effectiveness,
+                    rep.total_heat_rate_w,
+                    rep.heatsink_r_th_kw
+                );
+            }
+            serde_json::to_value(&rep).map_err(|e| e.to_string())?
+        }
+        "grid_2d" => {
+            let spec: ThermalGrid2DSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid grid_2d spec: {e}"))?;
+            let rep = solve_thermal_2d_grid(&spec).map_err(|e| e.to_string())?;
+            if !json {
+                println!(
+                    "Thermal 2D `{}` ({}x{}): T=[{:.3}, {:.3}] C | T_center={:.3} C | balance_res={:.3e} W | R_th={:?} K/W",
+                    rep.name,
+                    rep.nx,
+                    rep.ny,
+                    rep.t_min_c,
+                    rep.t_max_c,
+                    rep.t_center_c,
+                    rep.energy_balance_residual_w,
+                    rep.effective_r_th_kw
+                );
+            }
+            serde_json::to_value(&rep).map_err(|e| e.to_string())?
+        }
+        "grid_3d" => {
+            let spec: ThermalGrid3DSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid grid_3d spec: {e}"))?;
+            let rep = solve_thermal_3d_grid(&spec).map_err(|e| e.to_string())?;
+            if !json {
+                println!(
+                    "Thermal 3D `{}` ({}x{}x{}): iters={} res={:.3e} | T=[{:.3}, {:.3}] C | T_center={:.3} C",
+                    rep.name,
+                    rep.nx,
+                    rep.ny,
+                    rep.nz,
+                    rep.iterations,
+                    rep.residual_norm,
+                    rep.t_min_c,
+                    rep.t_max_c,
+                    rep.t_center_c
+                );
+            }
+            serde_json::to_value(&rep).map_err(|e| e.to_string())?
+        }
+        other => return Err(format!("unknown thermal mode `{other}`")),
+    };
+
+    if let Some(out_path) = output {
+        let txt = serde_json::to_string_pretty(&out_val).map_err(|e| e.to_string())?;
+        fs::write(out_path, txt)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out_val).map_err(|e| e.to_string())?
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_arch(
+    spec_path: &Path,
+    output: Option<&Path>,
+    svg_path: Option<&Path>,
+    dxf_path: Option<&Path>,
+    bom_path: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: ArchBuildingSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid Arch BIM JSON: {e}"))?;
+    let built = build_arch_building(&spec).map_err(|e| format!("Arch BIM build failed: {e}"))?;
+
+    if let Some(out_p) = output {
+        write_mesh_output(&built.mesh, &spec.name, out_p, false, schema.into())?;
+    }
+    if let Some(sp) = svg_path {
+        let svg = export_arch_floorplan_svg(&built, &spec.name);
+        fs::write(sp, svg).map_err(|e| format!("failed to write `{}`: {e}", sp.display()))?;
+    }
+    if let Some(dp) = dxf_path {
+        let dxf = export_arch_floorplan_dxf(&built);
+        fs::write(dp, dxf).map_err(|e| format!("failed to write `{}`: {e}", dp.display()))?;
+    }
+    if let Some(bp) = bom_path {
+        let txt = serde_json::to_string_pretty(&built.bom).map_err(|e| e.to_string())?;
+        fs::write(bp, txt).map_err(|e| format!("failed to write `{}`: {e}", bp.display()))?;
+    }
+
+    if json {
+        let payload = serde_json::json!({
+            "bom": built.bom,
+            "mesh_metrics": built.mesh_metrics,
+            "stairs_metrics": built.stairs_metrics,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Arch BIM `{}`: walls={} doors={} windows={} | net_wall={:.2} m² | floor={:.2} m² | concrete={:.3} m³ | watertight={} tris={}",
+            built.bom.building_name,
+            built.bom.wall_count,
+            built.bom.door_count,
+            built.bom.window_count,
+            built.bom.net_wall_area_m2,
+            built.bom.floor_area_m2,
+            built.bom.total_concrete_volume_m3,
+            built.mesh_metrics.watertight,
+            built.mesh_metrics.triangle_count
+        );
+    }
+    Ok(())
+}
+
+fn run_import_iges(
+    input: &Path,
+    pad: Option<f64>,
+    segments: usize,
+    output: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(input)
+        .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
+    let doc = parse_iges(&raw).map_err(|e| format!("IGES parse failed: {e}"))?;
+
+    let pad_metrics = if let Some(h) = pad {
+        let mesh =
+            iges_to_pad(&doc, h, segments).map_err(|e| format!("IGES extrusion failed: {e}"))?;
+        if let Some(out_p) = output {
+            let name = if doc.global.product_id.is_empty() {
+                "IGES_SOLID"
+            } else {
+                &doc.global.product_id
+            };
+            write_mesh_output(&mesh, name, out_p, false, schema.into())?;
+        }
+        Some(analyze_mesh(&mesh))
+    } else {
+        None
+    };
+
+    if json {
+        let payload = serde_json::json!({
+            "global": doc.global,
+            "section_counts": doc.section_counts,
+            "entity_count": doc.entities.len(),
+            "entity_type_counts": doc.entity_type_counts,
+            "total_curve_length": doc.total_curve_length,
+            "bbox_min": doc.bbox_min,
+            "bbox_max": doc.bbox_max,
+            "pad_metrics": pad_metrics,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "IGES `{}`: entities={} types={:?} | total_length={:.3} | sections(S/G/D/P)={:?}",
+            doc.global.product_id,
+            doc.entities.len(),
+            doc.entity_type_counts,
+            doc.total_curve_length,
+            doc.section_counts
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -3003,9 +3357,64 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Fea { spec, output, json }) => {
+            match run_fea(&spec, output.as_deref(), json) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Thermal { spec, output, json }) => {
+            match run_thermal(&spec, output.as_deref(), json) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Arch {
+            spec,
+            output,
+            svg,
+            dxf,
+            bom,
+            schema,
+            json,
+        }) => match run_arch(
+            &spec,
+            output.as_deref(),
+            svg.as_deref(),
+            dxf.as_deref(),
+            bom.as_deref(),
+            schema,
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::ImportIges {
+            input,
+            pad,
+            segments,
+            output,
+            schema,
+            json,
+        }) => match run_import_iges(&input, pad, segments, output.as_deref(), schema, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

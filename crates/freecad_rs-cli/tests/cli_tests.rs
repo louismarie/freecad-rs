@@ -828,5 +828,173 @@ fn cli_build_inspect_and_diff_pipeline() {
     );
     assert!(String::from_utf8_lossy(&out_pmi_ext.stdout).contains("\"iso_fit\": \"H7/p6\""));
 
+    // 25. Pass 8 CLI: FEA, Thermal, Arch BIM, and ISO IGES Import
+    let fea_spec = dir.join("tri_truss.json");
+    fs::write(
+        &fea_spec,
+        r#"{
+          "name": "cli_truss",
+          "analysis_type": "truss_2d",
+          "nodes": [
+            {"id":"A","position":[0.0,0.0,0.0]},
+            {"id":"B","position":[2000.0,0.0,0.0]},
+            {"id":"C","position":[1000.0,1000.0,0.0]}
+          ],
+          "elements": [
+            {"id":"E1","start_node":"A","end_node":"B","youngs_modulus":200000.0,"area":400.0,"moment_of_inertia_z":20000.0,"yield_strength":250.0},
+            {"id":"E2","start_node":"A","end_node":"C","youngs_modulus":200000.0,"area":400.0,"moment_of_inertia_z":20000.0,"yield_strength":250.0},
+            {"id":"E3","start_node":"B","end_node":"C","youngs_modulus":200000.0,"area":400.0,"moment_of_inertia_z":20000.0,"yield_strength":250.0}
+          ],
+          "supports": [
+            {"node_id":"A","fix_ux":true,"fix_uy":true},
+            {"node_id":"B","fix_uy":true}
+          ],
+          "loads": [
+            {"node_id":"C","fy":-20000.0}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let out_fea = Command::new(bin)
+        .args(["fea", fea_spec.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out_fea.status.success(),
+        "fea CLI failed: {}",
+        String::from_utf8_lossy(&out_fea.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_fea.stdout).contains("\"satisfied\": true"));
+
+    let th_spec = dir.join("wall_thermal.json");
+    fs::write(
+        &th_spec,
+        r#"{
+          "mode": "composite_wall",
+          "spec": {
+            "name": "cli_wall",
+            "area_m2": 5.0,
+            "t_hot_c": 20.0,
+            "t_cold_c": 0.0,
+            "h_hot_w_m2k": 10.0,
+            "h_cold_w_m2k": 25.0,
+            "layers": [
+              {"name":"brick","thickness_m":0.2,"conductivity_w_mk":0.8}
+            ]
+          }
+        }"#,
+    )
+    .unwrap();
+    let out_th = Command::new(bin)
+        .args(["thermal", th_spec.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out_th.status.success(),
+        "thermal CLI failed: {}",
+        String::from_utf8_lossy(&out_th.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_th.stdout).contains("\"heat_rate_w\""));
+
+    let arch_spec = dir.join("room.json");
+    let arch_glb = dir.join("room.glb");
+    let arch_svg = dir.join("room.svg");
+    let arch_dxf = dir.join("room.dxf");
+    fs::write(
+        &arch_spec,
+        r#"{
+          "name": "cli_room",
+          "walls": [
+            {"id":"W1","start":[0.0,0.0],"end":[4000.0,0.0],"thickness_mm":200.0,"height_mm":2800.0},
+            {"id":"W2","start":[4000.0,0.0],"end":[4000.0,3000.0],"thickness_mm":200.0,"height_mm":2800.0},
+            {"id":"W3","start":[4000.0,3000.0],"end":[0.0,3000.0],"thickness_mm":200.0,"height_mm":2800.0},
+            {"id":"W4","start":[0.0,3000.0],"end":[0.0,0.0],"thickness_mm":200.0,"height_mm":2800.0}
+          ],
+          "openings": [
+            {"id":"D1","wall_id":"W1","kind":"door","offset_mm":1500.0,"width_mm":900.0,"height_mm":2100.0,"sill_height_mm":0.0}
+          ],
+          "slabs": [
+            {"id":"S1","footprint":[[-100.0,-100.0],[4100.0,-100.0],[4100.0,3100.0],[-100.0,3100.0]],"thickness_mm":200.0,"base_z_mm":-200.0}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let out_arch = Command::new(bin)
+        .args([
+            "arch",
+            arch_spec.to_str().unwrap(),
+            "-o",
+            arch_glb.to_str().unwrap(),
+            "--svg",
+            arch_svg.to_str().unwrap(),
+            "--dxf",
+            arch_dxf.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_arch.status.success(),
+        "arch CLI failed: {}",
+        String::from_utf8_lossy(&out_arch.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_arch.stdout).contains("\"watertight\": true"));
+    assert!(arch_glb.exists() && arch_svg.exists() && arch_dxf.exists());
+
+    // IGES import CLI with extrusion to STL
+    let igs_path = dir.join("rect.igs");
+    let igs_stl = dir.join("rect_iges.stl");
+    let igs_content = freecad_rs_core::export_iges(&freecad_rs_core::IgesExportSpec {
+        product_id: "CLI_RECT".into(),
+        author: "freecad-rs".into(),
+        entities: vec![
+            freecad_rs_core::IgesExportEntity::Line {
+                label: "L1".into(),
+                start: freecad_rs_core::Vec3(0.0, 0.0, 0.0),
+                end: freecad_rs_core::Vec3(50.0, 0.0, 0.0),
+                transform_index: None,
+            },
+            freecad_rs_core::IgesExportEntity::Line {
+                label: "L2".into(),
+                start: freecad_rs_core::Vec3(50.0, 0.0, 0.0),
+                end: freecad_rs_core::Vec3(50.0, 30.0, 0.0),
+                transform_index: None,
+            },
+            freecad_rs_core::IgesExportEntity::Line {
+                label: "L3".into(),
+                start: freecad_rs_core::Vec3(50.0, 30.0, 0.0),
+                end: freecad_rs_core::Vec3(0.0, 30.0, 0.0),
+                transform_index: None,
+            },
+            freecad_rs_core::IgesExportEntity::Line {
+                label: "L4".into(),
+                start: freecad_rs_core::Vec3(0.0, 30.0, 0.0),
+                end: freecad_rs_core::Vec3(0.0, 0.0, 0.0),
+                transform_index: None,
+            },
+        ],
+    })
+    .unwrap();
+    fs::write(&igs_path, igs_content).unwrap();
+    let out_igs = Command::new(bin)
+        .args([
+            "import-iges",
+            igs_path.to_str().unwrap(),
+            "--pad",
+            "10",
+            "-o",
+            igs_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_igs.status.success(),
+        "import-iges CLI failed: {}",
+        String::from_utf8_lossy(&out_igs.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_igs.stdout).contains("\"watertight\": true"));
+    assert!(igs_stl.exists());
+
     let _ = fs::remove_dir_all(&dir);
 }

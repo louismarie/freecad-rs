@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod pass8;
+
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
     analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
@@ -4857,6 +4859,35 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         }
         Some("e2e_robot_arm_ik_stress_cam") => eval_e2e_robot_arm_ik_stress_cam_fixture(),
         Some("bench_pass7_mechanical_pipeline") => eval_bench_pass7_mechanical_pipeline_fixture(),
+        Some("fea_truss_exact") => pass8::eval_fea_truss_exact(),
+        Some("fea_pratt_bridge") => pass8::eval_fea_pratt_bridge(),
+        Some("fea_warren_truss") => pass8::eval_fea_warren_truss(),
+        Some("fea_indeterminate_3bar") => pass8::eval_fea_indeterminate_3bar(),
+        Some("fea_3d_tripod") => pass8::eval_fea_3d_tripod(),
+        Some("fea_2d_portal_frame") => pass8::eval_fea_2d_portal_frame(),
+        Some("fea_3d_cantilever_frame") => pass8::eval_fea_3d_cantilever_frame(),
+        Some("fea_security_edges") => pass8::eval_fea_security_edges(),
+        Some("thermal_composite_wall") => pass8::eval_thermal_composite_wall(),
+        Some("thermal_cylindrical_pipe") => pass8::eval_thermal_cylindrical_pipe(),
+        Some("thermal_fin_heatsink") => pass8::eval_thermal_fin_heatsink(),
+        Some("thermal_2d_laplace") => pass8::eval_thermal_2d_laplace(),
+        Some("thermal_2d_convective_neumann") => pass8::eval_thermal_2d_convective_neumann(),
+        Some("thermal_3d_block") => pass8::eval_thermal_3d_block(),
+        Some("thermal_security_edges") => pass8::eval_thermal_security_edges(),
+        Some("arch_mitered_room") => pass8::eval_arch_mitered_room(),
+        Some("arch_lshape_floorplan") => pass8::eval_arch_lshape_floorplan(),
+        Some("arch_stairs_slab") => pass8::eval_arch_stairs_slab(),
+        Some("arch_roof_truss") => pass8::eval_arch_roof_truss(),
+        Some("arch_full_house_export") => pass8::eval_arch_full_house_export(),
+        Some("arch_security_edges") => pass8::eval_arch_security_edges(),
+        Some("iges_basic_entities") => pass8::eval_iges_basic_entities(),
+        Some("iges_nurbs_126") => pass8::eval_iges_nurbs_126(),
+        Some("iges_transform_124") => pass8::eval_iges_transform_124(),
+        Some("iges_roundtrip") => pass8::eval_iges_roundtrip(),
+        Some("iges_security_edges") => pass8::eval_iges_security_edges(),
+        Some("e2e_arch_truss_to_fea") => pass8::eval_e2e_arch_truss_to_fea(),
+        Some("e2e_arch_thermal_iges") => pass8::eval_e2e_arch_thermal_iges(),
+        Some("bench_pass8_pipeline") => pass8::eval_bench_pass8_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }
