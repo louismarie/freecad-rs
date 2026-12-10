@@ -8,33 +8,34 @@ use freecad_rs_core::{
     decimate_mesh_clustering, decimate_mesh_qem, design_bolted_flange, design_compression_spring,
     design_torsion_spring, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
     export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
-    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
-    export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
-    export_nest_dxf, export_nest_svg, export_plane_fea_svg, export_section_svg, export_step,
-    export_step_ap242_with_pmi, extract_step_pmi, generate_cam_toolpaths, generate_gcode,
-    generate_notched_plate_mesh, generate_plate_with_hole_mesh,
-    generate_quarter_plate_with_hole_mesh, generate_rect_plate_mesh, iges_to_pad, import_dxf_2d,
-    import_step_mesh, import_step_mesh_with_options, make_din625_ball_bearing,
-    make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer, material_by_name, nest_parts,
-    parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
-    read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal, solve_composite_wall,
-    solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_frame_fea,
-    solve_gear_train, solve_modal_matrices, solve_pipe_network, solve_pipe_run, solve_plane_fea,
-    solve_planetary_gearbox, solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid,
-    subdivide_loop, synthesize_compound_gear_train, validate_dxf_r12, validate_svg_drawing,
+    export_bom_markdown, export_cam_svg, export_disk_cam_dxf, export_disk_cam_svg,
+    export_drawing_dxf, export_drawing_svg, export_exploded_glb, export_exploded_svg,
+    export_flat_pattern_dxf, export_flat_pattern_svg, export_nest_dxf, export_nest_svg,
+    export_plane_fea_svg, export_section_svg, export_step, export_step_ap242_with_pmi,
+    extract_step_pmi, generate_cam_toolpaths, generate_gcode, generate_notched_plate_mesh,
+    generate_plate_with_hole_mesh, generate_quarter_plate_with_hole_mesh, generate_rect_plate_mesh,
+    heal_mesh, iges_to_pad, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
+    make_din625_ball_bearing, make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer,
+    material_by_name, nest_parts, parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes,
+    read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal,
+    solve_composite_wall, solve_cylindrical_pipe, solve_fea_modal, solve_fea_model,
+    solve_fin_heatsink, solve_frame_fea, solve_gear_train, solve_modal_matrices,
+    solve_pipe_network, solve_pipe_run, solve_plane_fea, solve_planetary_gearbox,
+    solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid, subdivide_loop,
+    synthesize_compound_gear_train, synthesize_disk_cam, validate_dxf_r12, validate_svg_drawing,
     write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
     write_stl_binary, ArchBuildingSpec, Assembly, BeamLoadSpec, BeamModalSpec, BeamSupportCase,
     BendingAxis, BoltedFlangeSpec, CamJobSpec, CamToolParams, CompositeWallSpec,
     CompoundGearTrainSpec, CompressionSpringSpec, CylindricalPipeSpec, DiagonalPattern,
-    Din625BearingSpec, Document, DrawingOptions, DxfImportOptions, FeaModalSpec, FeaModelSpec,
-    FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec, HoldingTabs, IkOptions,
-    InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec, KinematicChain,
-    NestJobSpec, PipeNetworkSpec, PipeRunSpec, PlaneAnalysisMode, PlaneFeaModelSpec, PlaneMesh2D,
-    PlaneSupport, PlaneSvgOptions, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView,
-    RevolveAxis, SectionPlane, SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions,
-    SliderCrankMechanism, SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema,
-    ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, TorsionSpringSpec, Transform3D,
-    TriangleMesh, Vec3,
+    Din625BearingSpec, DiskCamSpec, Document, DrawingOptions, DxfImportOptions, FeaModalSpec,
+    FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec, HoldingTabs,
+    HoleFillStrategy, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec,
+    Iso7089WasherSpec, KinematicChain, MeshHealOptions, MonteCarloPrng, NestJobSpec,
+    PipeNetworkSpec, PipeRunSpec, PlaneAnalysisMode, PlaneFeaModelSpec, PlaneMesh2D, PlaneSupport,
+    PlaneSvgOptions, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis,
+    SectionPlane, SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions, SliderCrankMechanism,
+    SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema, ThermalGrid2DSpec,
+    ThermalGrid3DSpec, ToleranceChainSpec, TorsionSpringSpec, Transform3D, TriangleMesh, Vec3,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,40 @@ enum CliStdPartKind {
     HexNut,
     Washer,
     Bearing,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliHoleFillStrategy {
+    Auto,
+    EarClipping,
+    CentroidFan,
+}
+
+impl From<CliHoleFillStrategy> for HoleFillStrategy {
+    fn from(v: CliHoleFillStrategy) -> Self {
+        match v {
+            CliHoleFillStrategy::Auto => HoleFillStrategy::Auto,
+            CliHoleFillStrategy::EarClipping => HoleFillStrategy::EarClipping,
+            CliHoleFillStrategy::CentroidFan => HoleFillStrategy::CentroidFan,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliTolerancePrng {
+    Xoshiro256ss,
+    Pcg64,
+    Splitmix64,
+}
+
+impl From<CliTolerancePrng> for MonteCarloPrng {
+    fn from(v: CliTolerancePrng) -> Self {
+        match v {
+            CliTolerancePrng::Xoshiro256ss => MonteCarloPrng::Xoshiro256StarStar,
+            CliTolerancePrng::Pcg64 => MonteCarloPrng::Pcg64,
+            CliTolerancePrng::Splitmix64 => MonteCarloPrng::SplitMix64,
+        }
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -212,18 +247,38 @@ enum Command {
         json: bool,
     },
 
-    /// Repair a mesh/CAD solid (weld vertices, drop degenerates, fix winding & outward normals)
+    /// Heal & repair a noisy/corrupted mesh (Union-Find vertex weld, drop degenerates/fins, BFS outward winding, planar/near-planar hole capping)
     Repair {
-        /// Input file (.stl, .obj, .step/.stp, or .fcstd)
+        /// Input file (.stl, .obj, .glb, .gltf, .3mf, .step/.stp, or .fcstd)
         input: PathBuf,
 
-        /// Output path (.stl, .obj, or .step/.stp)
+        /// Output path (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
         #[arg(short = 'o', long = "output")]
         output: PathBuf,
 
         /// Vertex weld tolerance (mm)
         #[arg(long, default_value_t = 1e-6)]
         tol: f64,
+
+        /// Minimum acceptable triangle area (mm^2); triangles at or below are dropped
+        #[arg(long, default_value_t = 1e-12)]
+        min_area: f64,
+
+        /// Disable automatic open-boundary hole capping
+        #[arg(long)]
+        no_fill_holes: bool,
+
+        /// Maximum boundary-loop edge count eligible for automatic hole capping
+        #[arg(long, default_value_t = 256)]
+        max_hole_edges: usize,
+
+        /// Hole triangulation strategy (auto, ear-clipping, centroid-fan)
+        #[arg(long, value_enum, default_value_t = CliHoleFillStrategy::Auto)]
+        strategy: CliHoleFillStrategy,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
 
         /// Emit machine-readable JSON repair report
         #[arg(long)]
@@ -369,12 +424,12 @@ enum Command {
         json: bool,
     },
 
-    /// Generate 2.5D CNC milling toolpaths (Profile + holding tabs, Pocket clearing, G81/G83 Peck Drill) and RS-274 / GRBL G-code
+    /// Parametric Disk Cam & Follower Synthesizer (Cycloidal/SHM/3-4-5/4-5-6-7 SVAJ, pressure angle, undercut, 3D STL/STEP + DXF R12) OR 2.5D CNC Milling CAM
     Cam {
-        /// Input CamJobSpec JSON file OR 3D CAD/mesh file (.json, .fcstd, .stl, .obj, .glb, .3mf, .step/.stp)
+        /// Input DiskCamSpec JSON, CamJobSpec JSON, OR 3D CAD/mesh file (.json, .fcstd, .stl, .obj, .glb, .3mf, .step/.stp)
         input: PathBuf,
 
-        /// End-mill / drill cutter diameter in mm (used when deriving from a 3D mesh)
+        /// End-mill / drill cutter diameter in mm (used when deriving CNC CAM from a 3D mesh)
         #[arg(long, default_value_t = 6.0)]
         tool_diameter: f64,
 
@@ -414,15 +469,27 @@ enum Command {
         #[arg(long)]
         tabs: Option<usize>,
 
-        /// Optional GRBL / RS-274 G-code output path (.nc or .gcode)
+        /// Optional 3D extruded disk cam mesh output path (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// Optional 2D disk cam profile DXF R12 output path (.dxf)
+        #[arg(long)]
+        dxf: Option<PathBuf>,
+
+        /// STEP schema when exporting 3D disk cam to .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path (.nc/.gcode for CNC CAM; .stl/.step/.dxf/.svg/.json for Disk Cam)
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
 
-        /// Optional 2D SVG toolpath preview output path
+        /// Optional 2D SVG preview output path
         #[arg(long)]
         svg: Option<PathBuf>,
 
-        /// Emit machine-readable JSON CAM report
+        /// Emit machine-readable JSON report
         #[arg(long)]
         json: bool,
     },
@@ -616,15 +683,31 @@ enum Command {
         json: bool,
     },
 
-    /// GD&T 1D/3D tolerance stack-up (WC/RSS/Monte-Carlo Cpk), ISO 286 hole/shaft fit calculator, and STEP AP242 PMI export/extraction
+    /// GD&T 1D/3D tolerance stack-up (WC/RSS/Modified-RSS/Xoshiro256**/PCG64 Monte-Carlo Cpk/DPMO), ISO 286 fits, and STEP AP242 PMI
     Tolerance {
-        /// Path to tolerance chain JSON specification for 1D/3D WC/RSS/Monte-Carlo analysis
+        /// Path to tolerance chain JSON specification for 1D/3D WC/RSS/Modified-RSS/Monte-Carlo analysis
         #[arg(long)]
         chain: Option<PathBuf>,
 
         /// Run 3D vector tolerance stack-up instead of 1D scalar chain
         #[arg(long)]
         vector_3d: bool,
+
+        /// Override Monte-Carlo sample count (e.g. 100000)
+        #[arg(long)]
+        samples: Option<usize>,
+
+        /// Override deterministic PRNG seed
+        #[arg(long)]
+        seed: Option<u64>,
+
+        /// Override deterministic PRNG backend (xoshiro256ss, pcg64, splitmix64)
+        #[arg(long, value_enum)]
+        prng: Option<CliTolerancePrng>,
+
+        /// Override Bender/Gilson Modified-RSS inflation factor C_f in [1.0, 3.0]
+        #[arg(long)]
+        modified_rss_factor: Option<f64>,
 
         /// ISO 286 hole/shaft fit designation (e.g. `H7/g6`, `H7/k6`, `H7/p6`)
         #[arg(long)]
@@ -642,7 +725,7 @@ enum Command {
         #[arg(long)]
         pmi: Option<PathBuf>,
 
-        /// Optional STEP AP242 output path when exporting mesh + PMI
+        /// Optional output path (STEP AP242 when exporting mesh + PMI, or JSON report when using --chain)
         #[arg(short = 'o', long = "output")]
         output: Option<PathBuf>,
 
@@ -1409,14 +1492,34 @@ fn run_inspect(path: &Path, density: f64, json: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn run_repair(input: &Path, output: &Path, tol: f64, json: bool) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn run_repair(
+    input: &Path,
+    output: &Path,
+    tol: f64,
+    min_area: f64,
+    no_fill_holes: bool,
+    max_hole_edges: usize,
+    strategy: CliHoleFillStrategy,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
     let mesh = load_mesh(input)?;
-    let (repaired, rep) = repair_mesh(&mesh, tol);
+    let opts = MeshHealOptions {
+        weld_tol: tol,
+        min_triangle_area: min_area,
+        fill_holes: !no_fill_holes,
+        max_hole_edges,
+        hole_fill_strategy: strategy.into(),
+        ..MeshHealOptions::default()
+    };
+    let (repaired, rep) =
+        heal_mesh(&mesh, &opts).map_err(|e| format!("mesh repair failed: {e}"))?;
     let name = input
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("repaired");
-    write_mesh_output(&repaired, name, output, false, StepSchema::Ap242)?;
+    write_mesh_output(&repaired, name, output, false, schema.into())?;
 
     if json {
         let out = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
@@ -1424,11 +1527,26 @@ fn run_repair(input: &Path, output: &Path, tol: f64, json: bool) -> Result<(), S
     } else {
         println!("Repaired: {} -> {}", input.display(), output.display());
         println!("  welded_vertices:    {}", rep.welded_vertices);
+        println!(
+            "  degenerates_dropped:{} (invalid={}, dup={}, fins={})",
+            rep.dropped_degenerate_triangles,
+            rep.dropped_invalid_triangles,
+            rep.dropped_duplicate_triangles,
+            rep.removed_non_manifold_fins
+        );
+        println!(
+            "  holes_filled:       {}/{} (+{} cap tris)",
+            rep.holes_filled, rep.holes_detected, rep.hole_cap_triangles_added
+        );
+        println!(
+            "  open_edges:         {} -> {}",
+            rep.before_open_edges, rep.after_open_edges
+        );
         println!("  flipped_triangles:  {}", rep.flipped_triangles);
         println!("  inverted_fixed:     {}", rep.inverted_components_fixed);
         println!(
-            "  watertight:         {} -> {}",
-            rep.before.metrics.watertight, rep.after.metrics.watertight
+            "  watertight:         {} -> {} (proven={})",
+            rep.before.metrics.watertight, rep.after.metrics.watertight, rep.watertight_proven
         );
         println!(
             "  signed_volume:      {:.6} -> {:.6}",
@@ -1898,12 +2016,139 @@ fn run_cam(
     slice_z: Option<f64>,
     depth: Option<f64>,
     tabs: Option<usize>,
+    mesh_out: Option<&Path>,
+    dxf_out: Option<&Path>,
+    schema: CliStepSchema,
     output: Option<&Path>,
     svg_out: Option<&Path>,
     json: bool,
 ) -> Result<(), String> {
     let t0 = Instant::now();
     let ext = file_ext_lower(input);
+    if ext == "json" {
+        let raw = fs::read_to_string(input)
+            .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
+        if let Ok(disk_spec) = serde_json::from_str::<DiskCamSpec>(&raw) {
+            let res = synthesize_disk_cam(&disk_spec)
+                .map_err(|e| format!("disk cam synthesis failed: {e}"))?;
+            let step_schema: StepSchema = schema.into();
+
+            let mut target_mesh = mesh_out.map(Path::to_path_buf);
+            let mut target_dxf = dxf_out.map(Path::to_path_buf);
+            let mut target_svg = svg_out.map(Path::to_path_buf);
+            let mut target_json: Option<PathBuf> = None;
+
+            if let Some(out_path) = output {
+                match file_ext_lower(out_path).as_str() {
+                    "dxf" => {
+                        if target_dxf.is_none() {
+                            target_dxf = Some(out_path.to_path_buf());
+                        }
+                    }
+                    "svg" => {
+                        if target_svg.is_none() {
+                            target_svg = Some(out_path.to_path_buf());
+                        }
+                    }
+                    "json" => target_json = Some(out_path.to_path_buf()),
+                    "stl" | "obj" | "glb" | "gltf" | "3mf" | "step" | "stp" => {
+                        if target_mesh.is_none() {
+                            target_mesh = Some(out_path.to_path_buf());
+                        }
+                    }
+                    _ => target_json = Some(out_path.to_path_buf()),
+                }
+            }
+
+            if let Some(mp) = target_mesh.as_deref() {
+                let mesh = res.mesh.as_ref().ok_or_else(|| {
+                    "disk cam did not generate a 3D mesh (undercut detected or build_3d=false)"
+                        .to_string()
+                })?;
+                write_mesh_output(mesh, &res.report.name, mp, false, step_schema)?;
+            }
+            if let Some(dp) = target_dxf.as_deref() {
+                let dxf = export_disk_cam_dxf(&res)
+                    .map_err(|e| format!("disk cam DXF export failed: {e}"))?;
+                if let Some(parent) = dp.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| {
+                            format!("failed to create output dir `{}`: {e}", parent.display())
+                        })?;
+                    }
+                }
+                fs::write(dp, dxf)
+                    .map_err(|e| format!("failed to write `{}`: {e}", dp.display()))?;
+            }
+            if let Some(sp) = target_svg.as_deref() {
+                let svg = export_disk_cam_svg(&res)
+                    .map_err(|e| format!("disk cam SVG export failed: {e}"))?;
+                if let Some(parent) = sp.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| {
+                            format!("failed to create output dir `{}`: {e}", parent.display())
+                        })?;
+                    }
+                }
+                fs::write(sp, svg)
+                    .map_err(|e| format!("failed to write `{}`: {e}", sp.display()))?;
+            }
+            if let Some(jp) = target_json.as_deref() {
+                let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+                if let Some(parent) = jp.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| {
+                            format!("failed to create output dir `{}`: {e}", parent.display())
+                        })?;
+                    }
+                }
+                fs::write(jp, txt)
+                    .map_err(|e| format!("failed to write `{}`: {e}", jp.display()))?;
+            }
+
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if json {
+                let s = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                let r = &res.report;
+                println!(
+                    "Disk Cam `{}`: Rb={:.2}mm Rp={:.2}mm lift={:.2}mm t={:.2}mm | elapsed={:.2} ms",
+                    r.name,
+                    r.base_circle_radius_mm,
+                    r.prime_circle_radius_mm,
+                    r.max_lift_mm,
+                    r.thickness_mm,
+                    elapsed_ms
+                );
+                println!(
+                    "  SVAJ:       v_max={:.2} mm/s | a_max={:.2} mm/s^2 | j_max={:.2} mm/s^3 | finite_jerk={} | C3={}",
+                    r.peak_velocity_mm_s,
+                    r.peak_acceleration_mm_s2,
+                    r.peak_interior_jerk_mm_s3,
+                    r.finite_jerk,
+                    r.jerk_continuous
+                );
+                println!(
+                    "  checks:     alpha_max={:.2}deg (ok={}) | rho_min={:.2}mm vs Rr={:.2}mm (undercut_safe={}) | valid={}",
+                    r.max_pressure_angle_deg,
+                    r.pressure_angle_ok,
+                    r.min_convex_pitch_curvature_radius_mm,
+                    r.roller_radius_mm,
+                    r.undercut_safe,
+                    r.design_valid
+                );
+                println!(
+                    "  3D mesh:    vol={:?} mm^3 (analytical={:.2}) | watertight={} | euler={:?}",
+                    r.mesh_volume_mm3,
+                    r.analytical_volume_mm3,
+                    r.mesh_watertight,
+                    r.mesh_euler_characteristic
+                );
+            }
+            return Ok(());
+        }
+    }
     let spec: CamJobSpec = if ext == "json" {
         let raw = fs::read_to_string(input)
             .map_err(|e| format!("failed to read `{}`: {e}", input.display()))?;
@@ -2774,6 +3019,10 @@ fn run_stdpart(
 fn run_tolerance(
     chain_path: Option<&Path>,
     vector_3d: bool,
+    samples_override: Option<usize>,
+    seed_override: Option<u64>,
+    prng_override: Option<CliTolerancePrng>,
+    modified_rss_factor_override: Option<f64>,
     fit: Option<&str>,
     nominal: f64,
     mesh_path: Option<&Path>,
@@ -2863,49 +3112,89 @@ fn run_tolerance(
     if let Some(cp) = chain_path {
         let raw = fs::read_to_string(cp)
             .map_err(|e| format!("failed to read `{}`: {e}", cp.display()))?;
-        let spec: ToleranceChainSpec =
+        let mut spec: ToleranceChainSpec =
             serde_json::from_str(&raw).map_err(|e| format!("invalid tolerance chain JSON: {e}"))?;
+        if let Some(n) = samples_override {
+            spec.monte_carlo_samples = n;
+        }
+        if let Some(s) = seed_override {
+            spec.seed = s;
+        }
+        if let Some(p) = prng_override {
+            spec.prng = p.into();
+        }
+        if let Some(cf) = modified_rss_factor_override {
+            spec.modified_rss_factor = cf;
+        }
         if vector_3d {
             let rep = analyze_tolerance_stack_3d(&spec)
                 .map_err(|e| format!("3D tolerance analysis failed: {e}"))?;
+            let rendered = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                }
+                fs::write(out_path, &rendered)
+                    .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+            }
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
-                );
+                println!("{rendered}");
             } else {
                 println!(
-                    "3D Tolerance Stack `{}`: wc_radial={:.4}mm | rss_3s_radial={:.4}mm | mc(N={}) p99={:.4}mm yield={:.2}%",
+                    "3D Tolerance Stack `{}`: wc_radial={:.4}mm | rss_3s_radial={:.4}mm | mrss_radial={:.4}mm | mc(N={}, {:?}) p99={:.4}mm yield={:.2}% DPMO={:.1}",
                     rep.name,
                     rep.wc_radial_bound,
                     rep.rss_radial_3sigma,
+                    rep.modified_rss_radial_3sigma,
                     rep.mc_samples,
+                    rep.prng,
                     rep.mc_p99_radial_error,
-                    rep.mc_in_spec_pct
+                    rep.mc_in_spec_pct,
+                    rep.mc_dpmo
                 );
             }
         } else {
             let rep = analyze_tolerance_stack_1d(&spec)
                 .map_err(|e| format!("1D tolerance analysis failed: {e}"))?;
+            let rendered = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                }
+                fs::write(out_path, &rendered)
+                    .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+            }
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
-                );
+                println!("{rendered}");
             } else {
+                let top_driver = rep
+                    .sensitivity_ranking
+                    .first()
+                    .map(|r| format!("{} ({:.1}%)", r.name, r.variance_pct))
+                    .unwrap_or_else(|| "none".to_string());
                 println!(
-                    "1D Tolerance Stack `{}`: nom={:.4}mm | WC=[{:.4}, {:.4}] | RSS 3s=±{:.4} | MC(N={}) mean={:.4} sd={:.4} yield={:.2}% | Cpk={:?} Ppk={:?}",
+                    "1D Tolerance Stack `{}`: nom={:.4}mm | WC=[{:.4}, {:.4}] | RSS 3s=±{:.4} | ModRSS(Cf={:.2})=±{:.4} | MC(N={}, {:?}) mean={:.4} sd={:.4} yield={:.3}% | Cpk={:?} Ppk={:?} | DPMO(ana={:.1}, mc={:.1}) | #1 driver={}",
                     rep.name,
                     rep.nominal_sum,
                     rep.wc_min,
                     rep.wc_max,
                     rep.rss_3sigma,
+                    rep.modified_rss_factor,
+                    rep.modified_rss_half_band,
                     rep.mc_samples,
+                    rep.prng,
                     rep.mc_mean,
                     rep.mc_std_dev,
                     rep.mc_yield_pct,
                     rep.cpk,
-                    rep.ppk
+                    rep.ppk,
+                    rep.analytical_dpmo,
+                    rep.mc_dpmo,
+                    top_driver
                 );
             }
         }
@@ -4053,8 +4342,23 @@ fn main() -> ExitCode {
             input,
             output,
             tol,
+            min_area,
+            no_fill_holes,
+            max_hole_edges,
+            strategy,
+            schema,
             json,
-        }) => match run_repair(&input, &output, tol, json) {
+        }) => match run_repair(
+            &input,
+            &output,
+            tol,
+            min_area,
+            no_fill_holes,
+            max_hole_edges,
+            strategy,
+            schema,
+            json,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -4168,6 +4472,9 @@ fn main() -> ExitCode {
             slice_z,
             depth,
             tabs,
+            mesh,
+            dxf,
+            schema,
             output,
             svg,
             json,
@@ -4183,6 +4490,9 @@ fn main() -> ExitCode {
             slice_z,
             depth,
             tabs,
+            mesh.as_deref(),
+            dxf.as_deref(),
+            schema,
             output.as_deref(),
             svg.as_deref(),
             json,
@@ -4312,6 +4622,10 @@ fn main() -> ExitCode {
         Some(Command::Tolerance {
             chain,
             vector_3d,
+            samples,
+            seed,
+            prng,
+            modified_rss_factor,
             fit,
             nominal,
             mesh,
@@ -4322,6 +4636,10 @@ fn main() -> ExitCode {
         }) => match run_tolerance(
             chain.as_deref(),
             vector_3d,
+            samples,
+            seed,
+            prng,
+            modified_rss_factor,
             fit.as_deref(),
             nominal,
             mesh.as_deref(),

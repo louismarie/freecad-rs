@@ -1480,3 +1480,175 @@ fn cli_plane_fea_spring_flange_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_pass12_disk_cam_tolerance_mc_and_mesh_repair_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_freecad-rs");
+    let dir = std::env::temp_dir().join(format!("freecad_rs_cli_pass12_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. Parametric Disk Cam CLI -> watertight 3D STL + STEP AP242 + DXF R12 + SVG
+    let cam_spec = dir.join("cycloidal_cam.json");
+    let cam_stl = dir.join("cycloidal_cam.stl");
+    let cam_step = dir.join("cycloidal_cam.step");
+    let cam_dxf = dir.join("cycloidal_cam.dxf");
+    let cam_svg = dir.join("cycloidal_cam.svg");
+    fs::write(
+        &cam_spec,
+        r#"{
+          "name": "cli_cycloidal_cam",
+          "base_circle_radius_mm": 50.0,
+          "thickness_mm": 12.0,
+          "bore_diameter_mm": 18.0,
+          "rpm": 120.0,
+          "follower": { "type": "roller", "roller_radius_mm": 8.0, "offset_mm": 0.0 },
+          "segments": [
+            { "law": "cycloidal", "span_deg": 120.0, "start_lift_mm": 0.0, "end_lift_mm": 16.0 },
+            { "law": "dwell", "span_deg": 60.0, "start_lift_mm": 16.0, "end_lift_mm": 16.0 },
+            { "law": "polynomial345", "span_deg": 120.0, "start_lift_mm": 16.0, "end_lift_mm": 0.0 },
+            { "law": "dwell", "span_deg": 60.0, "start_lift_mm": 0.0, "end_lift_mm": 0.0 }
+          ],
+          "samples": 180
+        }"#,
+    )
+    .unwrap();
+    let out_cam = Command::new(bin)
+        .args([
+            "cam",
+            cam_spec.to_str().unwrap(),
+            "--mesh",
+            cam_stl.to_str().unwrap(),
+            "--dxf",
+            cam_dxf.to_str().unwrap(),
+            "--svg",
+            cam_svg.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_cam.status.success(),
+        "disk cam CLI failed: {}",
+        String::from_utf8_lossy(&out_cam.stderr)
+    );
+    let cam_stdout = String::from_utf8_lossy(&out_cam.stdout);
+    assert!(cam_stdout.contains("\"acceleration_continuous\": true"));
+    assert!(cam_stdout.contains("\"finite_jerk\": true"));
+    assert!(cam_stdout.contains("\"pressure_angle_ok\": true"));
+    assert!(cam_stdout.contains("\"undercut_safe\": true"));
+    assert!(cam_stdout.contains("\"mesh_watertight\": true"));
+    assert!(cam_stl.exists() && cam_dxf.exists() && cam_svg.exists());
+    assert!(
+        freecad_rs_core::validate_dxf_r12(&fs::read_to_string(&cam_dxf).unwrap())
+            .unwrap()
+            .valid
+    );
+
+    // Also export 3D cam directly to STEP AP242 via -o
+    let out_cam_step = Command::new(bin)
+        .args([
+            "cam",
+            cam_spec.to_str().unwrap(),
+            "-o",
+            cam_step.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_cam_step.status.success(),
+        "disk cam STEP export failed: {}",
+        String::from_utf8_lossy(&out_cam_step.stderr)
+    );
+    assert!(
+        freecad_rs_core::parse_and_validate_step(&fs::read_to_string(&cam_step).unwrap())
+            .unwrap()
+            .valid
+    );
+
+    // 2. Tolerance Stack-Up 100k Xoshiro256** & PCG64 + Modified RSS + DPMO + Sensitivity Ranking CLI
+    let tol_spec = dir.join("stack_100k.json");
+    let tol_out = dir.join("stack_report.json");
+    fs::write(
+        &tol_spec,
+        r#"{
+          "name": "cli_gearbox_gap",
+          "contributors": [
+            { "name": "housing", "nominal": 80.0, "upper_dev": 0.10, "lower_dev": -0.10, "sensitivity": 1.0, "distribution": { "normal": { "sigma_level": 3.0 } } },
+            { "name": "spacer", "nominal": 45.0, "upper_dev": 0.06, "lower_dev": -0.06, "sensitivity": -1.0, "distribution": "triangular" },
+            { "name": "bearing", "nominal": 34.0, "upper_dev": 0.04, "lower_dev": -0.04, "sensitivity": -1.0, "distribution": "uniform" }
+          ],
+          "spec_min": 0.78,
+          "spec_max": 1.22,
+          "monte_carlo_samples": 100000,
+          "seed": 4242,
+          "modified_rss_factor": 1.5,
+          "prng": "xoshiro256_star_star"
+        }"#,
+    )
+    .unwrap();
+    let out_tol = Command::new(bin)
+        .args([
+            "tolerance",
+            "--chain",
+            tol_spec.to_str().unwrap(),
+            "--prng",
+            "pcg64",
+            "-o",
+            tol_out.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_tol.status.success(),
+        "tolerance 100k CLI failed: {}",
+        String::from_utf8_lossy(&out_tol.stderr)
+    );
+    let tol_stdout = String::from_utf8_lossy(&out_tol.stdout);
+    assert!(tol_stdout.contains("\"mc_samples\": 100000"));
+    assert!(tol_stdout.contains("\"prng\": \"pcg64\""));
+    assert!(tol_stdout.contains("\"analytical_dpmo\""));
+    assert!(tol_stdout.contains("\"sensitivity_ranking\""));
+    assert!(tol_out.exists());
+
+    // 3. Watertight Mesh Repair CLI on corrupted STL with open hole, flipped faces & degenerates
+    let corrupt_obj = dir.join("corrupted_hole.obj");
+    let healed_stl = dir.join("healed_solid.stl");
+    let mut b = freecad_rs_core::make_box(30.0, 20.0, 10.0, false);
+    b.triangles.pop();
+    b.triangles.pop(); // 4-edge open hole
+    b.triangles[0].swap(1, 2); // flipped winding
+    b.triangles[1].swap(1, 2);
+    let obj_txt = freecad_rs_core::write_obj(&b, "corrupt").unwrap();
+    fs::write(&corrupt_obj, obj_txt).unwrap();
+
+    let out_rep = Command::new(bin)
+        .args([
+            "repair",
+            corrupt_obj.to_str().unwrap(),
+            "-o",
+            healed_stl.to_str().unwrap(),
+            "--tol",
+            "1e-5",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_rep.status.success(),
+        "repair CLI failed: {}",
+        String::from_utf8_lossy(&out_rep.stderr)
+    );
+    let rep_stdout = String::from_utf8_lossy(&out_rep.stdout);
+    assert!(rep_stdout.contains("\"watertight_proven\": true"));
+    assert!(rep_stdout.contains("\"holes_filled\": 1"));
+    assert!(rep_stdout.contains("\"after_open_edges\": 0"));
+    assert!(healed_stl.exists());
+    let healed_mesh = freecad_rs_core::read_stl_auto(&fs::read(&healed_stl).unwrap()).unwrap();
+    let hm = freecad_rs_core::analyze_mesh(&healed_mesh);
+    assert!(hm.watertight && hm.signed_volume > 0.0 && (hm.signed_volume - 6000.0).abs() < 1e-2);
+    assert_eq!(hm.euler_characteristic, 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}

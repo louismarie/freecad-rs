@@ -3386,6 +3386,7 @@ fn gdt_tolerance_stackup_iso286_fits_and_step_ap242_pmi_roundtrip() {
         spec_max: Some(1.6),
         monte_carlo_samples: 10_000,
         seed: 2026,
+        ..ToleranceChainSpec::default()
     };
     let rep1 = analyze_tolerance_stack_1d(&chain).unwrap();
     let rep2 = analyze_tolerance_stack_1d(&chain).unwrap();
@@ -3609,6 +3610,7 @@ proptest! {
             spec_max: Some(16.0),
             monte_carlo_samples: 200,
             seed: 7,
+            ..ToleranceChainSpec::default()
         };
         let rep = analyze_tolerance_stack_1d(&chain).unwrap();
         // L2 <= L1 norm inequality: for 3-sigma normal contributors, RSS 3-sigma always lies within WC
@@ -5361,4 +5363,399 @@ fn pass11_unit_plane_fea_spring_flange_smoke() {
     .unwrap();
     assert!(fl.report.joint_safe && fl.report.all_components_watertight);
     assert_eq!(fl.report.lower_flange_euler, Some(-12));
+}
+
+// =============================================================================
+// Pass 12: Parametric Disk Cam & Follower Synthesizer,
+//          1D/3D Modified-RSS & Xoshiro256**/PCG64 Monte Carlo Tolerance Stack-Up,
+//          and Watertight Mesh Healing & Hole-Filling Engine
+// =============================================================================
+
+#[test]
+fn pass12_unit_disk_cam_tolerance_and_mesh_repair_smoke() {
+    // 1. Disk cam synthesis across all 4 motion laws + continuity + watertight 3D + DXF R12
+    for (law, exp_cont_a, exp_cont_j) in [
+        (CamMotionLaw::SimpleHarmonic, false, false),
+        (CamMotionLaw::Cycloidal, true, false),
+        (CamMotionLaw::Polynomial345, true, false),
+        (CamMotionLaw::Polynomial4567, true, true),
+    ] {
+        let spec = DiskCamSpec::rise_dwell_return_dwell(
+            format!("unit_{law:?}"),
+            law,
+            45.0,
+            15.0,
+            120.0,
+            60.0,
+            120.0,
+            60.0,
+            14.0,
+            16.0,
+            120.0,
+            CamFollowerKind::Roller {
+                roller_radius_mm: 8.0,
+                offset_mm: 0.0,
+            },
+            180,
+        );
+        let res = synthesize_disk_cam(&spec).unwrap();
+        let r = &res.report;
+        assert_eq!(r.acceleration_continuous, exp_cont_a, "law={law:?}");
+        assert_eq!(r.finite_jerk, exp_cont_a, "law={law:?}");
+        assert_eq!(r.jerk_continuous, exp_cont_j, "law={law:?}");
+        assert!(
+            r.pressure_angle_ok,
+            "law={law:?} alpha={}",
+            r.max_pressure_angle_deg
+        );
+        assert!(
+            r.undercut_safe,
+            "law={law:?} rho_min={}",
+            r.min_convex_pitch_curvature_radius_mm
+        );
+        assert!(r.mesh_watertight);
+        assert_eq!(r.mesh_euler_characteristic, Some(0));
+        let mv = r.mesh_volume_mm3.unwrap();
+        assert!((mv - r.analytical_volume_mm3).abs() / r.analytical_volume_mm3 < 1e-3);
+
+        let dxf = export_disk_cam_dxf(&res).unwrap();
+        assert!(validate_dxf_r12(&dxf).unwrap().valid);
+        let svg = export_disk_cam_svg(&res).unwrap();
+        assert!(svg.contains("<svg") && svg.contains("id=\"cam-profile\""));
+    }
+
+    // 2. Tolerance stack-up 100k Xoshiro256** & PCG64 + exact normal erfc DPMO + sensitivity ranking
+    let dpmo_3s = normal_dpmo(10.0, 1.0, Some(7.0), Some(13.0));
+    assert!((dpmo_3s - 2699.796063).abs() < 1e-3, "dpmo_3s={dpmo_3s}");
+    let dpmo_4s = normal_dpmo(10.0, 1.0, Some(6.0), Some(14.0));
+    assert!((dpmo_4s - 63.342484).abs() < 1e-3, "dpmo_4s={dpmo_4s}");
+
+    let tol_spec = ToleranceChainSpec {
+        name: "unit_100k_stack".into(),
+        contributors: vec![
+            ToleranceContributor {
+                name: "housing".into(),
+                nominal: 100.0,
+                upper_dev: 0.12,
+                lower_dev: -0.12,
+                sensitivity: 1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+            ToleranceContributor {
+                name: "spacer".into(),
+                nominal: 60.0,
+                upper_dev: 0.06,
+                lower_dev: -0.06,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+            ToleranceContributor {
+                name: "washer".into(),
+                nominal: 39.0,
+                upper_dev: 0.03,
+                lower_dev: -0.03,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+        ],
+        spec_min: Some(0.82),
+        spec_max: Some(1.18),
+        monte_carlo_samples: 100_000,
+        seed: 20261210,
+        modified_rss_factor: 1.5,
+        prng: MonteCarloPrng::Xoshiro256StarStar,
+    };
+    let rep = analyze_tolerance_stack_1d(&tol_spec).unwrap();
+    assert!((rep.nominal_sum - 1.0).abs() < 1e-12);
+    assert!(rep.wc_min <= rep.modified_rss_min && rep.modified_rss_min <= rep.rss_min_3sigma);
+    assert!(rep.rss_max_3sigma <= rep.modified_rss_max && rep.modified_rss_max <= rep.wc_max);
+    assert!((rep.mc_std_dev - rep.rss_sigma).abs() / rep.rss_sigma < 0.015);
+    assert_eq!(rep.sensitivity_ranking[0].name, "housing");
+    assert_eq!(rep.sensitivity_ranking[1].name, "spacer");
+    assert_eq!(rep.sensitivity_ranking[2].name, "washer");
+    let var_sum: f64 = rep.sensitivity_ranking.iter().map(|s| s.variance_pct).sum();
+    assert!((var_sum - 100.0).abs() < 1e-9);
+
+    // 3. Watertight mesh healing: noisy duplicate vertices + degenerates + flipped faces + open hole
+    let mut box_m = make_box(20.0, 15.0, 10.0, false);
+    // Remove 2 triangles forming one planar face (4-edge open hole)
+    box_m.triangles.pop();
+    box_m.triangles.pop();
+    // Flip 3 remaining triangles
+    for idx in [0usize, 3, 6] {
+        box_m.triangles[idx].swap(1, 2);
+    }
+    // Explode into unshared vertices with micro-noise + inject zero-area degenerate triangle
+    let mut corrupt_verts = Vec::new();
+    let mut corrupt_tris = Vec::new();
+    for (ti, &[a, b, c]) in box_m.triangles.iter().enumerate() {
+        let base = corrupt_verts.len();
+        let eps = ((ti % 5) as f64 - 2.0) * 1e-7;
+        corrupt_verts.push(box_m.vertices[a] + Vec3(eps, -eps, 0.5 * eps));
+        corrupt_verts.push(box_m.vertices[b] + Vec3(-eps, eps, 0.25 * eps));
+        corrupt_verts.push(box_m.vertices[c] + Vec3(0.5 * eps, 0.5 * eps, -eps));
+        corrupt_tris.push([base, base + 1, base + 2]);
+    }
+    let d0 = corrupt_verts.len();
+    corrupt_verts.push(Vec3(0.0, 0.0, 0.0));
+    corrupt_verts.push(Vec3(5.0, 0.0, 0.0));
+    corrupt_verts.push(Vec3(10.0, 0.0, 0.0));
+    corrupt_tris.push([d0, d0 + 1, d0 + 2]);
+
+    let corrupt = TriangleMesh {
+        vertices: corrupt_verts,
+        triangles: corrupt_tris,
+    };
+    let (healed, hrep) = heal_mesh(
+        &corrupt,
+        &MeshHealOptions {
+            weld_tol: 1e-4,
+            ..MeshHealOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(hrep.watertight_proven);
+    assert_eq!(hrep.after_open_edges, 0);
+    assert_eq!(hrep.holes_filled, 1);
+    assert!(hrep.dropped_degenerate_triangles >= 1);
+    let m = analyze_mesh(&healed);
+    assert!(m.watertight && m.signed_volume > 0.0);
+    assert!((m.signed_volume - 3000.0).abs() < 1e-2);
+    assert_eq!(m.euler_characteristic, 2);
+}
+
+proptest! {
+    #[test]
+    fn prop_disk_cam_motion_laws_derivatives_and_watertight_3d(
+        law_idx in 0usize..4,
+        rb in 35.0f64..75.0,
+        lift in 4.0f64..14.0,
+        rise_deg in 80.0f64..120.0,
+        high_dwell_deg in 25.0f64..55.0,
+        return_deg in 80.0f64..120.0,
+        rr in 0.0f64..8.0,
+        has_bore in prop::bool::ANY,
+        u in 0.08f64..0.92
+    ) {
+        let law = match law_idx {
+            0 => CamMotionLaw::SimpleHarmonic,
+            1 => CamMotionLaw::Cycloidal,
+            2 => CamMotionLaw::Polynomial345,
+            _ => CamMotionLaw::Polynomial4567,
+        };
+        let low_dwell_deg = 360.0 - rise_deg - high_dwell_deg - return_deg;
+        prop_assume!(low_dwell_deg >= 15.0);
+
+        // Verify analytical derivatives against central finite differences
+        let h = 1e-5;
+        let (f0, fp, fpp, fppp) = eval_cam_motion_law(law, u).unwrap();
+        let (fp_p, fp_1p, fpp_1p, _) = eval_cam_motion_law(law, u + h).unwrap();
+        let (fp_m, fp_1m, fpp_1m, _) = eval_cam_motion_law(law, u - h).unwrap();
+        prop_assert!((0.0..=1.0).contains(&f0));
+        prop_assert!((fp - (fp_p - fp_m) / (2.0 * h)).abs() < 1e-5);
+        prop_assert!((fpp - (fp_1p - fp_1m) / (2.0 * h)).abs() < 1e-4);
+        prop_assert!((fppp - (fpp_1p - fpp_1m) / (2.0 * h)).abs() < 5e-3);
+
+        let bore = if has_bore { (rb * 0.4).min(20.0) } else { 0.0 };
+        let spec = DiskCamSpec::rise_dwell_return_dwell(
+            "prop_cam",
+            law,
+            rb,
+            lift,
+            rise_deg,
+            high_dwell_deg,
+            return_deg,
+            low_dwell_deg,
+            10.0,
+            bore,
+            60.0,
+            CamFollowerKind::Roller {
+                roller_radius_mm: rr,
+                offset_mm: 0.0,
+            },
+            72,
+        );
+        let res = synthesize_disk_cam(&spec).unwrap();
+        let r = &res.report;
+        let expect_cont_a = !matches!(law, CamMotionLaw::SimpleHarmonic);
+        prop_assert_eq!(r.acceleration_continuous, expect_cont_a);
+        prop_assert_eq!(r.finite_jerk, expect_cont_a);
+        prop_assert_eq!(r.jerk_continuous, matches!(law, CamMotionLaw::Polynomial4567));
+        prop_assert!((r.max_lift_mm - lift).abs() < 1e-6);
+        prop_assert!(r.max_pressure_angle_deg > 0.0 && r.max_pressure_angle_deg < 90.0);
+        if r.undercut_safe {
+            prop_assert!(r.mesh_watertight);
+            prop_assert_eq!(r.mesh_euler_characteristic, Some(if has_bore { 0 } else { 2 }));
+            let mv = r.mesh_volume_mm3.unwrap();
+            prop_assert!((mv - r.analytical_volume_mm3).abs() / r.analytical_volume_mm3.max(1.0) < 0.01);
+        }
+    }
+
+    #[test]
+    fn prop_tolerance_1d_3d_wc_rss_mrss_and_sensitivity_invariants(
+        t1 in 0.02f64..0.25,
+        t2 in 0.02f64..0.25,
+        t3 in 0.02f64..0.25,
+        cf in 1.0f64..2.0,
+        prng_idx in 0usize..3,
+        dist_idx in 0usize..3,
+        seed in 1u64..100_000
+    ) {
+        let prng = match prng_idx {
+            0 => MonteCarloPrng::Xoshiro256StarStar,
+            1 => MonteCarloPrng::Pcg64,
+            _ => MonteCarloPrng::SplitMix64,
+        };
+        let d2 = match dist_idx {
+            0 => ToleranceDistribution::Normal { sigma_level: 3.0 },
+            1 => ToleranceDistribution::Uniform,
+            _ => ToleranceDistribution::Triangular,
+        };
+        let spec = ToleranceChainSpec {
+            name: "prop_tol12".into(),
+            contributors: vec![
+                ToleranceContributor {
+                    name: "c1".into(),
+                    nominal: 60.0,
+                    upper_dev: t1,
+                    lower_dev: -t1,
+                    sensitivity: 1.0,
+                    direction_3d: Some([1.0, 0.0, 0.0]),
+                    distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+                },
+                ToleranceContributor {
+                    name: "c2".into(),
+                    nominal: 35.0,
+                    upper_dev: t2,
+                    lower_dev: -t2,
+                    sensitivity: -1.0,
+                    direction_3d: Some([0.0, 1.0, 0.0]),
+                    distribution: d2,
+                },
+                ToleranceContributor {
+                    name: "c3".into(),
+                    nominal: 20.0,
+                    upper_dev: t3,
+                    lower_dev: -t3,
+                    sensitivity: -1.0,
+                    direction_3d: Some([0.0, 0.0, 1.0]),
+                    distribution: ToleranceDistribution::Triangular,
+                },
+            ],
+            spec_min: Some(4.5),
+            spec_max: Some(5.5),
+            monte_carlo_samples: 400,
+            seed,
+            modified_rss_factor: cf,
+            prng,
+        };
+        let r1 = analyze_tolerance_stack_1d(&spec).unwrap();
+        let r2 = analyze_tolerance_stack_1d(&spec).unwrap();
+        prop_assert_eq!(&r1, &r2);
+        prop_assert!(r1.wc_min <= r1.modified_rss_min + 1e-12);
+        prop_assert!(r1.modified_rss_max <= r1.wc_max + 1e-12);
+        // For Normal/Triangular/Uniform, check Modified RSS <= WC and >= min(WC, RSS)
+        prop_assert!(r1.modified_rss_half_band <= 0.5 * r1.wc_total_band + 1e-12);
+        prop_assert!(r1.analytical_dpmo >= 0.0 && r1.analytical_dpmo <= 1_000_000.0);
+        prop_assert!(r1.mc_dpmo >= 0.0 && r1.mc_dpmo <= 1_000_000.0);
+        let vsum: f64 = r1.sensitivity_ranking.iter().map(|s| s.variance_pct).sum();
+        let wsum: f64 = r1.sensitivity_ranking.iter().map(|s| s.wc_pct).sum();
+        prop_assert!((vsum - 100.0).abs() < 1e-6);
+        prop_assert!((wsum - 100.0).abs() < 1e-6);
+        for w in r1.sensitivity_ranking.windows(2) {
+            prop_assert!(w[0].variance_pct >= w[1].variance_pct - 1e-12);
+        }
+
+        // 3D radial chain invariants
+        let mut spec3 = spec;
+        spec3.spec_min = None;
+        spec3.spec_max = Some(0.45);
+        let r3 = analyze_tolerance_stack_3d(&spec3).unwrap();
+        prop_assert!(r3.modified_rss_radial_3sigma <= r3.wc_radial_bound + 1e-12);
+        let v3sum: f64 = r3.sensitivity_ranking.iter().map(|s| s.variance_pct).sum();
+        prop_assert!((v3sum - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn prop_mesh_repair_corrupted_solids_watertight_proof(
+        sx in 6.0f64..50.0,
+        sy in 6.0f64..50.0,
+        sz in 6.0f64..50.0,
+        tx in -250.0f64..250.0,
+        ty in -250.0f64..250.0,
+        tz in -250.0f64..250.0,
+        hole_mode in 0usize..3,
+        flip_mask in 0u32..4096
+    ) {
+        let mut base = make_box(sx, sy, sz, false);
+        for v in &mut base.vertices {
+            *v = *v + Vec3(tx, ty, tz);
+        }
+        // Create deterministic open hole(s):
+        // 0: delete 1 triangle (3-edge hole)
+        // 1: delete 2 triangles on right face (4-edge planar hole)
+        // 2: delete 2 triangles on bottom face (0,1) + 2 triangles on top face (2,3) (two opposite 4-edge planar holes)
+        let kept_tris: Vec<[usize; 3]> = base
+            .triangles
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| match hole_mode {
+                0 => idx != 11,
+                1 => idx < 10,
+                _ => idx >= 4,
+            })
+            .map(|(_, &t)| t)
+            .collect();
+
+        // Explode vertices with micro-noise + apply flip_mask + inject degenerate & duplicate triangles
+        let mut verts = Vec::new();
+        let mut tris = Vec::new();
+        for (ti, &[a, b, c]) in kept_tris.iter().enumerate() {
+            let v0 = verts.len();
+            let j = (((ti as i32) % 3) - 1) as f64 * 1e-7;
+            verts.push(base.vertices[a] + Vec3(j, -j, 0.5 * j));
+            verts.push(base.vertices[b] + Vec3(-0.5 * j, j, j));
+            verts.push(base.vertices[c] + Vec3(j, 0.5 * j, -j));
+            if ((flip_mask >> (ti % 12)) & 1) == 1 {
+                tris.push([v0, v0 + 2, v0 + 1]);
+            } else {
+                tris.push([v0, v0 + 1, v0 + 2]);
+            }
+        }
+        // Duplicate first triangle + add collinear zero-area degenerate triangle
+        if let Some(&first) = tris.first() {
+            tris.push(first);
+        }
+        let d0 = verts.len();
+        verts.push(Vec3(tx, ty, tz));
+        verts.push(Vec3(tx + 1.0, ty, tz));
+        verts.push(Vec3(tx + 2.0, ty, tz));
+        tris.push([d0, d0 + 1, d0 + 2]);
+
+        let corrupted = TriangleMesh {
+            vertices: verts,
+            triangles: tris,
+        };
+        let (healed, rep) = heal_mesh(
+            &corrupted,
+            &MeshHealOptions {
+                weld_tol: 1e-4,
+                ..MeshHealOptions::default()
+            },
+        )
+        .unwrap();
+        prop_assert!(rep.watertight_proven);
+        prop_assert_eq!(rep.after_open_edges, 0);
+        prop_assert_eq!(rep.after.metrics.non_manifold_edges, 0);
+        prop_assert_eq!(rep.after.inconsistently_oriented_edges, 0);
+        let m = analyze_mesh(&healed);
+        prop_assert!(m.watertight);
+        prop_assert!(m.signed_volume > 0.0);
+        let exp_vol = sx * sy * sz;
+        prop_assert!((m.signed_volume - exp_vol).abs() / exp_vol < 1e-4);
+        prop_assert_eq!(m.euler_characteristic, 2);
+    }
 }

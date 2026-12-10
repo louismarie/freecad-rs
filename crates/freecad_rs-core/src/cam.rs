@@ -1,8 +1,11 @@
+use crate::csg::csg_cut;
 use crate::error::{CadError, CadResult};
-use crate::math::{polygon_signed_area_2d, Vec2};
+use crate::math::{polygon_signed_area_2d, Vec2, Vec3};
 use crate::mesh::{analyze_mesh, TriangleMesh};
+use crate::primitives::{make_cylinder, pad_polygon};
 use crate::slicer::extract_z_slice_loops;
 use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
 use std::ops::{Add, Sub};
 
 /// Maximum number of Z stepdown passes allowed per operation (DoS guard).
@@ -1667,5 +1670,1294 @@ pub fn export_cam_svg(spec: &CamJobSpec, result: &CamResult) -> CadResult<String
 "##,
     );
 
+    Ok(svg)
+}
+
+// ============================================================================
+// Parametric Disk Cam & Follower Motion-Law Synthesizer
+// ============================================================================
+
+/// Maximum motion segments permitted in a single 360-degree disk cam cycle (DoS guard).
+pub const MAX_CAM_SEGMENTS: usize = 64;
+/// Maximum angular discretization samples permitted for disk cam synthesis (DoS guard).
+pub const MAX_CAM_SAMPLES: usize = 36_000;
+/// Standard textbook pressure-angle limit (degrees) for translating roller followers.
+pub const DEFAULT_MAX_PRESSURE_ANGLE_DEG: f64 = 30.0;
+
+fn default_cam_rpm() -> f64 {
+    60.0
+}
+
+fn default_cam_samples() -> usize {
+    360
+}
+
+fn default_max_pressure_angle_deg() -> f64 {
+    DEFAULT_MAX_PRESSURE_ANGLE_DEG
+}
+
+fn validate_cam_finite(name: &str, v: f64) -> CadResult<()> {
+    if !v.is_finite() {
+        return Err(CadError::InvalidParameter {
+            name: name.to_string(),
+            reason: "must be finite".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_cam_positive(name: &str, v: f64) -> CadResult<()> {
+    if !v.is_finite() || v <= 0.0 {
+        return Err(CadError::InvalidParameter {
+            name: name.to_string(),
+            reason: "must be finite and > 0".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_cam_non_negative(name: &str, v: f64) -> CadResult<()> {
+    if !v.is_finite() || v < 0.0 {
+        return Err(CadError::InvalidParameter {
+            name: name.to_string(),
+            reason: "must be finite and >= 0".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Standard cam-follower rise/return/dwell kinematic motion laws.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CamMotionLaw {
+    /// Constant displacement dwell (`s' = s'' = s''' = 0`).
+    Dwell,
+    /// Simple Harmonic Motion (`f(u) = (1 - cos(pi*u))/2`): continuous `s, v`, discontinuous `a` (impulse jerk at dwell transitions).
+    SimpleHarmonic,
+    /// Cycloidal Motion (`f(u) = u - sin(2*pi*u)/(2*pi)`): continuous `s, v, a` and finite jerk everywhere.
+    Cycloidal,
+    /// 3-4-5 Polynomial (`f(u) = 10u^3 - 15u^4 + 6u^5`): continuous `s, v, a` (`C^2`) and finite jerk everywhere.
+    Polynomial345,
+    /// 4-5-6-7 Polynomial (`f(u) = 35u^4 - 84u^5 + 70u^6 - 20u^7`): continuous `s, v, a, j` (`C^3`, zero jerk at dwell boundaries).
+    Polynomial4567,
+}
+
+/// Translating follower contact geometry for disk cam synthesis.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CamFollowerKind {
+    /// Translating roller follower (`roller_radius_mm == 0.0` reduces to a knife-edge follower).
+    Roller {
+        /// Roller radius `R_r` in mm (`>= 0.0`).
+        roller_radius_mm: f64,
+        /// Horizontal eccentricity/offset `e` in mm (`|e| < R_b + R_r`; positive reduces rise pressure angle for CCW rotation).
+        #[serde(default)]
+        offset_mm: f64,
+    },
+    /// Translating flat-faced follower (zero pressure angle; convexity requires `R_b + s + s'' > 0`).
+    FlatFaced,
+}
+
+impl Default for CamFollowerKind {
+    fn default() -> Self {
+        Self::Roller {
+            roller_radius_mm: 8.0,
+            offset_mm: 0.0,
+        }
+    }
+}
+
+/// Single angular segment in a closed 360-degree disk cam motion program.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CamMotionSegment {
+    pub law: CamMotionLaw,
+    /// Cam rotation angular span `beta` in degrees (`> 0.0`; sum across all segments must equal `360.0`).
+    pub span_deg: f64,
+    /// Follower displacement at start of segment (`mm`, `>= 0.0`).
+    pub start_lift_mm: f64,
+    /// Follower displacement at end of segment (`mm`, `>= 0.0`).
+    pub end_lift_mm: f64,
+}
+
+/// Complete parametric disk cam & follower synthesis specification.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskCamSpec {
+    pub name: String,
+    /// Base circle radius `R_b` in mm (`> 0.0`).
+    pub base_circle_radius_mm: f64,
+    /// Axial extrusion thickness of the 3D cam disk in mm (`> 0.0`).
+    pub thickness_mm: f64,
+    /// Optional central shaft bore diameter in mm (`0.0` = solid disk `Euler = 2`, `> 0.0` = bored `Euler = 0`).
+    #[serde(default)]
+    pub bore_diameter_mm: f64,
+    /// Constant cam rotational speed in RPM (default `60.0`, i.e., `omega = 2*pi rad/s`).
+    #[serde(default = "default_cam_rpm")]
+    pub rpm: f64,
+    /// Translating follower configuration (roller with optional offset, or flat-faced).
+    #[serde(default)]
+    pub follower: CamFollowerKind,
+    /// Ordered sequence of rise/dwell/return/dwell segments summing to `360.0` degrees.
+    pub segments: Vec<CamMotionSegment>,
+    /// Number of uniform angular profile samples around 360 degrees (default `360`, range `36..=36000`).
+    #[serde(default = "default_cam_samples")]
+    pub samples: usize,
+    /// Allowable maximum absolute pressure angle threshold in degrees (default `30.0`).
+    #[serde(default = "default_max_pressure_angle_deg")]
+    pub max_allowable_pressure_angle_deg: f64,
+    /// Whether to construct the watertight 3D extruded cam mesh (default `true`).
+    #[serde(default = "default_true")]
+    pub build_3d: bool,
+}
+
+impl DiskCamSpec {
+    /// Construct a standard 4-segment Rise -> High-Dwell -> Return -> Low-Dwell disk cam.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rise_dwell_return_dwell(
+        name: impl Into<String>,
+        law: CamMotionLaw,
+        base_circle_radius_mm: f64,
+        lift_mm: f64,
+        rise_deg: f64,
+        high_dwell_deg: f64,
+        return_deg: f64,
+        low_dwell_deg: f64,
+        thickness_mm: f64,
+        bore_diameter_mm: f64,
+        rpm: f64,
+        follower: CamFollowerKind,
+        samples: usize,
+    ) -> Self {
+        let mut segments = Vec::with_capacity(4);
+        if rise_deg > 0.0 {
+            segments.push(CamMotionSegment {
+                law,
+                span_deg: rise_deg,
+                start_lift_mm: 0.0,
+                end_lift_mm: lift_mm,
+            });
+        }
+        if high_dwell_deg > 0.0 {
+            segments.push(CamMotionSegment {
+                law: CamMotionLaw::Dwell,
+                span_deg: high_dwell_deg,
+                start_lift_mm: lift_mm,
+                end_lift_mm: lift_mm,
+            });
+        }
+        if return_deg > 0.0 {
+            segments.push(CamMotionSegment {
+                law,
+                span_deg: return_deg,
+                start_lift_mm: lift_mm,
+                end_lift_mm: 0.0,
+            });
+        }
+        if low_dwell_deg > 0.0 {
+            segments.push(CamMotionSegment {
+                law: CamMotionLaw::Dwell,
+                span_deg: low_dwell_deg,
+                start_lift_mm: 0.0,
+                end_lift_mm: 0.0,
+            });
+        }
+        Self {
+            name: name.into(),
+            base_circle_radius_mm,
+            thickness_mm,
+            bore_diameter_mm,
+            rpm,
+            follower,
+            segments,
+            samples,
+            max_allowable_pressure_angle_deg: DEFAULT_MAX_PRESSURE_ANGLE_DEG,
+            build_3d: true,
+        }
+    }
+}
+
+/// Instantaneous kinematic & geometric sample evaluated at a specific cam angle `theta`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CamKinematicSample {
+    pub theta_deg: f64,
+    pub theta_rad: f64,
+    pub segment_index: usize,
+    /// Follower lift `s(theta)` in mm.
+    pub displacement_mm: f64,
+    /// Geometric first derivative `ds/dtheta` in mm/rad.
+    pub ds_dtheta_mm_rad: f64,
+    /// Geometric second derivative `d2s/dtheta2` in mm/rad^2.
+    pub d2s_dtheta2_mm_rad2: f64,
+    /// Geometric third derivative `d3s/dtheta3` in mm/rad^3.
+    pub d3s_dtheta3_mm_rad3: f64,
+    /// Follower velocity `v = omega * s'` in mm/s.
+    pub velocity_mm_s: f64,
+    /// Follower acceleration `a = omega^2 * s''` in mm/s^2.
+    pub acceleration_mm_s2: f64,
+    /// Follower jerk `j = omega^3 * s'''` in mm/s^3.
+    pub jerk_mm_s3: f64,
+    /// Signed pressure angle `alpha(theta)` in degrees.
+    pub pressure_angle_deg: f64,
+    /// Signed convex curvature `kappa_pitch` in 1/mm (positive = convex outward, negative = concave).
+    pub pitch_curvature_inv_mm: f64,
+    /// Signed radius of curvature `1 / kappa_pitch` in mm (`None` at exact inflection `kappa == 0`).
+    pub pitch_radius_of_curvature_mm: Option<f64>,
+    /// Follower roller-center pitch curve point `[x, y]` in cam-fixed frame (mm).
+    pub pitch_point: [f64; 2],
+    /// Actual physical cam contact surface point `[x, y]` in cam-fixed frame (mm).
+    pub cam_point: [f64; 2],
+}
+
+/// Continuity residual across a single segment transition boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CamBoundaryContinuity {
+    pub boundary_deg: f64,
+    pub from_segment: usize,
+    pub to_segment: usize,
+    pub displacement_jump_mm: f64,
+    pub velocity_jump_mm_rad: f64,
+    pub acceleration_jump_mm_rad2: f64,
+    pub jerk_jump_mm_rad3: f64,
+}
+
+/// Complete kinematic, dynamic, pressure-angle, curvature/undercut, and 3D geometry report for a disk cam.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskCamReport {
+    pub name: String,
+    pub base_circle_radius_mm: f64,
+    pub prime_circle_radius_mm: f64,
+    pub roller_radius_mm: f64,
+    pub follower_offset_mm: f64,
+    pub thickness_mm: f64,
+    pub bore_diameter_mm: f64,
+    pub rpm: f64,
+    pub omega_rad_s: f64,
+    pub max_lift_mm: f64,
+    pub min_lift_mm: f64,
+    pub peak_velocity_mm_s: f64,
+    pub peak_velocity_mm_rad: f64,
+    pub peak_acceleration_mm_s2: f64,
+    pub peak_acceleration_mm_rad2: f64,
+    pub peak_interior_jerk_mm_s3: f64,
+    pub peak_interior_jerk_mm_rad3: f64,
+    pub displacement_continuous: bool,
+    pub velocity_continuous: bool,
+    pub acceleration_continuous: bool,
+    /// True iff `s, s', s''` are continuous across all transitions (no Dirac-delta impulse jerk spikes).
+    pub finite_jerk: bool,
+    /// True iff `s'''` is also continuous across all segment transitions (e.g. 4-5-6-7 polynomial).
+    pub jerk_continuous: bool,
+    pub max_acceleration_jump_mm_rad2: f64,
+    pub max_jerk_jump_mm_rad3: f64,
+    pub boundaries: Vec<CamBoundaryContinuity>,
+    /// Maximum absolute pressure angle `max |alpha(theta)|` in degrees.
+    pub max_pressure_angle_deg: f64,
+    pub max_pressure_angle_theta_deg: f64,
+    pub max_allowable_pressure_angle_deg: f64,
+    pub pressure_angle_ok: bool,
+    /// Minimum positive (convex) pitch-curve radius of curvature `rho_min` in mm (cam surface for flat-faced).
+    pub min_convex_pitch_curvature_radius_mm: f64,
+    pub min_convex_curvature_theta_deg: f64,
+    /// Minimum physical cam-surface convex radius of curvature `rho_min - R_roller` in mm.
+    pub min_cam_surface_curvature_radius_mm: f64,
+    /// True when `rho_min <= R_roller` (roller follower) or `rho_min <= 0` (flat-faced follower).
+    pub undercut_detected: bool,
+    pub undercut_safe: bool,
+    pub undercut_margin_mm: f64,
+    /// Minimum required follower face width `max(s') - min(s')` for flat-faced followers.
+    pub flat_face_min_width_mm: Option<f64>,
+    pub profile_area_mm2: f64,
+    pub profile_perimeter_mm: f64,
+    pub analytical_volume_mm3: f64,
+    pub mesh_volume_mm3: Option<f64>,
+    pub mesh_watertight: bool,
+    pub mesh_euler_characteristic: Option<i64>,
+    pub design_valid: bool,
+}
+
+/// Complete output from `synthesize_disk_cam`: engineering report, sampled SVAJ curves, 2D CCW contours, and optional 3D mesh.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskCamResult {
+    pub report: DiskCamReport,
+    pub samples: Vec<CamKinematicSample>,
+    pub cam_profile_ccw: Vec<Vec2>,
+    pub pitch_curve_ccw: Vec<Vec2>,
+    pub mesh: Option<TriangleMesh>,
+}
+
+/// Evaluate normalized displacement and first three derivatives `(f(u), f'(u), f''(u), f'''(u))`
+/// for a standard cam motion law over `u in [0.0, 1.0]`.
+pub fn eval_cam_motion_law(law: CamMotionLaw, u: f64) -> CadResult<(f64, f64, f64, f64)> {
+    validate_cam_finite("u", u)?;
+    if !(-1e-12..=1.0 + 1e-12).contains(&u) {
+        return Err(CadError::InvalidParameter {
+            name: "u".to_string(),
+            reason: format!("normalized parameter u ({u}) must be in [0.0, 1.0]"),
+        });
+    }
+    let u = u.clamp(0.0, 1.0);
+    let out = match law {
+        CamMotionLaw::Dwell => (0.0, 0.0, 0.0, 0.0),
+        CamMotionLaw::SimpleHarmonic => {
+            let arg = PI * u;
+            let (s, c) = arg.sin_cos();
+            let pi2 = PI * PI;
+            let pi3 = pi2 * PI;
+            (0.5 * (1.0 - c), 0.5 * PI * s, 0.5 * pi2 * c, -0.5 * pi3 * s)
+        }
+        CamMotionLaw::Cycloidal => {
+            let two_pi = 2.0 * PI;
+            let arg = two_pi * u;
+            let (s, c) = arg.sin_cos();
+            (u - s / two_pi, 1.0 - c, two_pi * s, two_pi * two_pi * c)
+        }
+        CamMotionLaw::Polynomial345 => {
+            let u2 = u * u;
+            let u3 = u2 * u;
+            let u4 = u3 * u;
+            let u5 = u4 * u;
+            (
+                10.0 * u3 - 15.0 * u4 + 6.0 * u5,
+                30.0 * u2 - 60.0 * u3 + 30.0 * u4,
+                60.0 * u - 180.0 * u2 + 120.0 * u3,
+                60.0 - 360.0 * u + 360.0 * u2,
+            )
+        }
+        CamMotionLaw::Polynomial4567 => {
+            let u2 = u * u;
+            let u3 = u2 * u;
+            let u4 = u3 * u;
+            let u5 = u4 * u;
+            let u6 = u5 * u;
+            let u7 = u6 * u;
+            (
+                35.0 * u4 - 84.0 * u5 + 70.0 * u6 - 20.0 * u7,
+                140.0 * u3 - 420.0 * u4 + 420.0 * u5 - 140.0 * u6,
+                420.0 * u2 - 1680.0 * u3 + 2100.0 * u4 - 840.0 * u5,
+                840.0 * u - 5040.0 * u2 + 8400.0 * u3 - 4200.0 * u4,
+            )
+        }
+    };
+    Ok(out)
+}
+
+fn validate_disk_cam_spec(spec: &DiskCamSpec) -> CadResult<Vec<(f64, f64)>> {
+    validate_cam_positive("base_circle_radius_mm", spec.base_circle_radius_mm)?;
+    validate_cam_positive("thickness_mm", spec.thickness_mm)?;
+    validate_cam_non_negative("bore_diameter_mm", spec.bore_diameter_mm)?;
+    validate_cam_positive("rpm", spec.rpm)?;
+    validate_cam_positive(
+        "max_allowable_pressure_angle_deg",
+        spec.max_allowable_pressure_angle_deg,
+    )?;
+    if spec.max_allowable_pressure_angle_deg >= 90.0 {
+        return Err(CadError::InvalidParameter {
+            name: "max_allowable_pressure_angle_deg".to_string(),
+            reason: "must be strictly less than 90 degrees".to_string(),
+        });
+    }
+    if spec.samples < 36 || spec.samples > MAX_CAM_SAMPLES {
+        return Err(CadError::InvalidParameter {
+            name: "samples".to_string(),
+            reason: format!("must be in 36..={MAX_CAM_SAMPLES}"),
+        });
+    }
+    if spec.segments.is_empty() || spec.segments.len() > MAX_CAM_SEGMENTS {
+        return Err(CadError::InvalidParameter {
+            name: "segments".to_string(),
+            reason: format!("must contain 1..={MAX_CAM_SEGMENTS} motion segments"),
+        });
+    }
+
+    match spec.follower {
+        CamFollowerKind::Roller {
+            roller_radius_mm,
+            offset_mm,
+        } => {
+            validate_cam_non_negative("follower.roller_radius_mm", roller_radius_mm)?;
+            validate_cam_finite("follower.offset_mm", offset_mm)?;
+            let r_prime = spec.base_circle_radius_mm + roller_radius_mm;
+            if offset_mm.abs() >= r_prime - 1e-6 {
+                return Err(CadError::InvalidParameter {
+                    name: "follower.offset_mm".to_string(),
+                    reason: format!(
+                        "|offset_mm| ({:.4}) must be strictly less than prime circle radius R_b + R_r ({:.4})",
+                        offset_mm.abs(),
+                        r_prime
+                    ),
+                });
+            }
+        }
+        CamFollowerKind::FlatFaced => {}
+    }
+
+    if spec.bore_diameter_mm > 0.0
+        && 0.5 * spec.bore_diameter_mm >= spec.base_circle_radius_mm - 1e-3
+    {
+        return Err(CadError::InvalidParameter {
+            name: "bore_diameter_mm".to_string(),
+            reason: "bore radius must be strictly smaller than base_circle_radius_mm".to_string(),
+        });
+    }
+
+    let mut ranges = Vec::with_capacity(spec.segments.len());
+    let mut cursor_deg = 0.0_f64;
+    for (idx, seg) in spec.segments.iter().enumerate() {
+        validate_cam_positive(&format!("segments[{idx}].span_deg"), seg.span_deg)?;
+        validate_cam_non_negative(&format!("segments[{idx}].start_lift_mm"), seg.start_lift_mm)?;
+        validate_cam_non_negative(&format!("segments[{idx}].end_lift_mm"), seg.end_lift_mm)?;
+        if matches!(seg.law, CamMotionLaw::Dwell)
+            && (seg.end_lift_mm - seg.start_lift_mm).abs() > 1e-9
+        {
+            return Err(CadError::InvalidParameter {
+                name: format!("segments[{idx}]"),
+                reason: "dwell segment must have end_lift_mm == start_lift_mm".to_string(),
+            });
+        }
+        let next_deg = cursor_deg + seg.span_deg;
+        ranges.push((cursor_deg, next_deg));
+        cursor_deg = next_deg;
+    }
+
+    if (cursor_deg - 360.0).abs() > 1e-5 {
+        return Err(CadError::InvalidParameter {
+            name: "segments".to_string(),
+            reason: format!(
+                "segment angular spans must sum to 360.0 deg (got {cursor_deg:.6} deg)"
+            ),
+        });
+    }
+
+    // Verify closed continuous displacement across every segment transition
+    let n = spec.segments.len();
+    for idx in 0..n {
+        let next_idx = (idx + 1) % n;
+        if let (Some(cur), Some(nxt)) = (spec.segments.get(idx), spec.segments.get(next_idx)) {
+            if (cur.end_lift_mm - nxt.start_lift_mm).abs() > 1e-6 {
+                return Err(CadError::InvalidParameter {
+                    name: format!("segments[{idx}]->segments[{next_idx}]"),
+                    reason: format!(
+                        "displacement discontinuity: segment {idx} ends at {:.6} mm but segment {next_idx} starts at {:.6} mm",
+                        cur.end_lift_mm, nxt.start_lift_mm
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(ranges)
+}
+
+fn eval_segment_kinematics(seg: &CamMotionSegment, u: f64) -> CadResult<(f64, f64, f64, f64)> {
+    let (f, fp, fpp, fppp) = eval_cam_motion_law(seg.law, u)?;
+    let h = seg.end_lift_mm - seg.start_lift_mm;
+    let beta_rad = seg.span_deg.to_radians();
+    let s = seg.start_lift_mm + h * f;
+    let sp = (h / beta_rad) * fp;
+    let spp = (h / (beta_rad * beta_rad)) * fpp;
+    let sppp = (h / (beta_rad * beta_rad * beta_rad)) * fppp;
+    Ok((s, sp, spp, sppp))
+}
+
+fn sample_from_kinematics(
+    spec: &DiskCamSpec,
+    theta_deg: f64,
+    segment_index: usize,
+    s: f64,
+    sp: f64,
+    spp: f64,
+    sppp: f64,
+) -> CamKinematicSample {
+    let omega = 2.0 * PI * spec.rpm / 60.0;
+    let theta_rad = theta_deg.to_radians();
+    let (sin_t, cos_t) = theta_rad.sin_cos();
+
+    let (pressure_angle_deg, kappa_pitch, pitch_point, cam_point) = match spec.follower {
+        CamFollowerKind::Roller {
+            roller_radius_mm,
+            offset_mm,
+        } => {
+            let r_prime = spec.base_circle_radius_mm + roller_radius_mm;
+            let s_init = (r_prime * r_prime - offset_mm * offset_mm)
+                .max(1e-18)
+                .sqrt();
+            let r = s_init + s;
+            let e = offset_mm;
+            let alpha_rad = (sp - e).atan2(r);
+
+            // Pitch curve in cam-fixed frame (CCW cam rotation -> CW inversion by -theta)
+            let xp = e * cos_t + r * sin_t;
+            let yp = -e * sin_t + r * cos_t;
+            let xp_p = (sp - e) * sin_t + r * cos_t;
+            let yp_p = (sp - e) * cos_t - r * sin_t;
+            let speed_sq = r * r + (sp - e) * (sp - e);
+            let speed = speed_sq.sqrt().max(1e-15);
+
+            // Outward unit normal to CW pitch curve is (-yp', xp') / speed
+            // Physical cam contact point is offset inward by R_roller
+            let xc = xp + roller_radius_mm * (yp_p / speed);
+            let yc = yp - roller_radius_mm * (xp_p / speed);
+
+            // Exact convex curvature kappa = [R^2 + 2*(s')^2 - 3*e*s' + e^2 - R*s''] / [R^2 + (s'-e)^2]^(3/2)
+            let numer = r * r + 2.0 * sp * sp - 3.0 * e * sp + e * e - r * spp;
+            let denom = speed_sq * speed;
+            let kappa = numer / denom.max(1e-18);
+
+            (alpha_rad.to_degrees(), kappa, [xp, yp], [xc, yc])
+        }
+        CamFollowerKind::FlatFaced => {
+            let r = spec.base_circle_radius_mm + s;
+            let xc = r * sin_t + sp * cos_t;
+            let yc = r * cos_t - sp * sin_t;
+            let rho = r + spp;
+            let kappa = if rho.abs() > 1e-12 {
+                1.0 / rho
+            } else if rho >= 0.0 {
+                1e12
+            } else {
+                -1e12
+            };
+            (0.0, kappa, [xc, yc], [xc, yc])
+        }
+    };
+
+    let pitch_radius_of_curvature_mm = if kappa_pitch.abs() > 1e-12 {
+        Some(1.0 / kappa_pitch)
+    } else {
+        None
+    };
+
+    CamKinematicSample {
+        theta_deg,
+        theta_rad,
+        segment_index,
+        displacement_mm: s,
+        ds_dtheta_mm_rad: sp,
+        d2s_dtheta2_mm_rad2: spp,
+        d3s_dtheta3_mm_rad3: sppp,
+        velocity_mm_s: omega * sp,
+        acceleration_mm_s2: omega * omega * spp,
+        jerk_mm_s3: omega * omega * omega * sppp,
+        pressure_angle_deg,
+        pitch_curvature_inv_mm: kappa_pitch,
+        pitch_radius_of_curvature_mm,
+        pitch_point,
+        cam_point,
+    }
+}
+
+/// Evaluate exact follower kinematics, pressure angle, curvature, and cam coordinates at any angle `theta_deg`.
+pub fn eval_disk_cam_at_angle(spec: &DiskCamSpec, theta_deg: f64) -> CadResult<CamKinematicSample> {
+    validate_cam_finite("theta_deg", theta_deg)?;
+    let ranges = validate_disk_cam_spec(spec)?;
+    let mut wrapped = theta_deg % 360.0;
+    if wrapped < 0.0 {
+        wrapped += 360.0;
+    }
+    if (wrapped - 360.0).abs() < 1e-12 {
+        wrapped = 0.0;
+    }
+
+    let mut seg_idx = ranges.len().saturating_sub(1);
+    let mut seg_start = 0.0;
+    for (idx, &(lo, hi)) in ranges.iter().enumerate() {
+        if wrapped >= lo - 1e-12 && (wrapped < hi - 1e-12 || idx + 1 == ranges.len()) {
+            seg_idx = idx;
+            seg_start = lo;
+            break;
+        }
+    }
+
+    let seg = spec.segments.get(seg_idx).ok_or_else(|| {
+        CadError::InvalidGeometry("internal error: cam segment index out of range".to_string())
+    })?;
+    let u = ((wrapped - seg_start) / seg.span_deg).clamp(0.0, 1.0);
+    let (s, sp, spp, sppp) = eval_segment_kinematics(seg, u)?;
+    Ok(sample_from_kinematics(
+        spec, wrapped, seg_idx, s, sp, spp, sppp,
+    ))
+}
+
+fn build_disk_cam_3d_mesh(
+    profile_ccw: &[Vec2],
+    thickness_mm: f64,
+    bore_diameter_mm: f64,
+) -> CadResult<TriangleMesh> {
+    let n = profile_ccw.len();
+    if n < 3 {
+        return Err(CadError::InvalidProfile(
+            "cam profile requires at least 3 vertices".to_string(),
+        ));
+    }
+
+    // Check if strictly star-shaped about the cam rotation center (0, 0)
+    let mut star_shaped = true;
+    let mut min_r = f64::INFINITY;
+    for i in 0..n {
+        let Some(&a) = profile_ccw.get(i) else {
+            star_shaped = false;
+            break;
+        };
+        let Some(&b) = profile_ccw.get((i + 1) % n) else {
+            star_shaped = false;
+            break;
+        };
+        min_r = min_r.min(a.norm());
+        if a.cross(b) <= 1e-9 {
+            star_shaped = false;
+            break;
+        }
+    }
+
+    let has_bore = bore_diameter_mm > 0.0;
+    let r_bore = 0.5 * bore_diameter_mm;
+    if has_bore && r_bore >= min_r - 1e-3 {
+        return Err(CadError::InvalidParameter {
+            name: "bore_diameter_mm".to_string(),
+            reason: format!(
+                "bore radius ({r_bore:.4} mm) encroaches on cam profile minimum radius ({min_r:.4} mm)"
+            ),
+        });
+    }
+
+    if star_shaped {
+        if !has_bore {
+            // Exact O(N) watertight genus-0 solid (Euler = 2)
+            let mut vertices = Vec::with_capacity(2 * n + 2);
+            for &p in profile_ccw {
+                vertices.push(Vec3(p.0, p.1, 0.0));
+            }
+            for &p in profile_ccw {
+                vertices.push(Vec3(p.0, p.1, thickness_mm));
+            }
+            let bot_center = 2 * n;
+            let top_center = 2 * n + 1;
+            vertices.push(Vec3(0.0, 0.0, 0.0));
+            vertices.push(Vec3(0.0, 0.0, thickness_mm));
+
+            let mut triangles = Vec::with_capacity(4 * n);
+            for i in 0..n {
+                let next = (i + 1) % n;
+                let b0 = i;
+                let b1 = next;
+                let t0 = n + i;
+                let t1 = n + next;
+                // Bottom cap (outward normal -Z)
+                triangles.push([bot_center, b1, b0]);
+                // Top cap (outward normal +Z)
+                triangles.push([top_center, t0, t1]);
+                // Outer cylindrical cam flank (outward normal radial out)
+                triangles.push([b0, b1, t1]);
+                triangles.push([b0, t1, t0]);
+            }
+            return Ok(TriangleMesh {
+                vertices,
+                triangles,
+            });
+        } else {
+            // Exact O(N) watertight genus-1 annular solid (Euler = 0)
+            let mut vertices = Vec::with_capacity(4 * n);
+            let mut inner_pts = Vec::with_capacity(n);
+            for &p in profile_ccw {
+                let r = p.norm().max(1e-12);
+                inner_pts.push(Vec2(p.0 * (r_bore / r), p.1 * (r_bore / r)));
+            }
+            // Layout: [0..n] outer_bot, [n..2n] outer_top, [2n..3n] inner_bot, [3n..4n] inner_top
+            for &p in profile_ccw {
+                vertices.push(Vec3(p.0, p.1, 0.0));
+            }
+            for &p in profile_ccw {
+                vertices.push(Vec3(p.0, p.1, thickness_mm));
+            }
+            for &p in &inner_pts {
+                vertices.push(Vec3(p.0, p.1, 0.0));
+            }
+            for &p in &inner_pts {
+                vertices.push(Vec3(p.0, p.1, thickness_mm));
+            }
+
+            let mut triangles = Vec::with_capacity(8 * n);
+            for i in 0..n {
+                let next = (i + 1) % n;
+                let ob0 = i;
+                let ob1 = next;
+                let ot0 = n + i;
+                let ot1 = n + next;
+                let ib0 = 2 * n + i;
+                let ib1 = 2 * n + next;
+                let it0 = 3 * n + i;
+                let it1 = 3 * n + next;
+
+                // Bottom annulus (-Z outward normal)
+                triangles.push([ib0, ob1, ob0]);
+                triangles.push([ib0, ib1, ob1]);
+                // Top annulus (+Z outward normal)
+                triangles.push([it0, ot0, ot1]);
+                triangles.push([it0, ot1, it1]);
+                // Outer cam wall (radial outward normal)
+                triangles.push([ob0, ob1, ot1]);
+                triangles.push([ob0, ot1, ot0]);
+                // Inner bore wall (radial inward normal toward shaft center)
+                triangles.push([ib1, ib0, it0]);
+                triangles.push([ib1, it0, it1]);
+            }
+            return Ok(TriangleMesh {
+                vertices,
+                triangles,
+            });
+        }
+    }
+
+    // General non-star-shaped fallback via ear-clipping Pad + optional CSG bore cut
+    let solid = pad_polygon(profile_ccw, thickness_mm, false)?;
+    if has_bore {
+        let mut bore = make_cylinder(r_bore, thickness_mm + 2.0, n.clamp(32, 96));
+        for v in &mut bore.vertices {
+            v.2 -= 1.0;
+        }
+        csg_cut(&solid, &bore)
+    } else {
+        Ok(solid)
+    }
+}
+
+/// Synthesize a complete parametric disk cam & translating follower profile with exact SVAJ motion
+/// laws (Cycloidal, Simple Harmonic, 3-4-5 Polynomial, 4-5-6-7 Polynomial), transition continuity
+/// verification, pressure-angle check (`alpha_max`), curvature/undercut verification (`rho_min > R_r`),
+/// and watertight 3D extruded mesh generation.
+pub fn synthesize_disk_cam(spec: &DiskCamSpec) -> CadResult<DiskCamResult> {
+    let ranges = validate_disk_cam_spec(spec)?;
+    let omega = 2.0 * PI * spec.rpm / 60.0;
+    let (roller_radius_mm, follower_offset_mm, prime_circle_radius_mm) = match spec.follower {
+        CamFollowerKind::Roller {
+            roller_radius_mm,
+            offset_mm,
+        } => (
+            roller_radius_mm,
+            offset_mm,
+            spec.base_circle_radius_mm + roller_radius_mm,
+        ),
+        CamFollowerKind::FlatFaced => (0.0, 0.0, spec.base_circle_radius_mm),
+    };
+
+    // 1. Exact analytical continuity check at every segment transition boundary
+    let n_segs = spec.segments.len();
+    let mut boundaries = Vec::with_capacity(n_segs);
+    let mut max_disp_jump = 0.0_f64;
+    let mut max_vel_jump = 0.0_f64;
+    let mut max_acc_jump = 0.0_f64;
+    let mut max_jerk_jump = 0.0_f64;
+
+    for idx in 0..n_segs {
+        let next_idx = (idx + 1) % n_segs;
+        if let (Some(cur), Some(nxt), Some(&(_, boundary_deg))) = (
+            spec.segments.get(idx),
+            spec.segments.get(next_idx),
+            ranges.get(idx),
+        ) {
+            let (s1, v1, a1, j1) = eval_segment_kinematics(cur, 1.0)?;
+            let (s0, v0, a0, j0) = eval_segment_kinematics(nxt, 0.0)?;
+            let ds = (s0 - s1).abs();
+            let dv = (v0 - v1).abs();
+            let da = (a0 - a1).abs();
+            let dj = (j0 - j1).abs();
+            max_disp_jump = max_disp_jump.max(ds);
+            max_vel_jump = max_vel_jump.max(dv);
+            max_acc_jump = max_acc_jump.max(da);
+            max_jerk_jump = max_jerk_jump.max(dj);
+            boundaries.push(CamBoundaryContinuity {
+                boundary_deg,
+                from_segment: idx,
+                to_segment: next_idx,
+                displacement_jump_mm: ds,
+                velocity_jump_mm_rad: dv,
+                acceleration_jump_mm_rad2: da,
+                jerk_jump_mm_rad3: dj,
+            });
+        }
+    }
+
+    // 2. Dense analytical extrema scan across every segment (including critical polynomial extrema points)
+    let mut max_lift_mm = 0.0_f64;
+    let mut min_lift_mm = f64::INFINITY;
+    let mut peak_vel_rad = 0.0_f64;
+    let mut peak_acc_rad = 0.0_f64;
+    let mut peak_jerk_rad = 0.0_f64;
+    let mut max_sp = f64::NEG_INFINITY;
+    let mut min_sp = f64::INFINITY;
+    let mut max_alpha_deg = 0.0_f64;
+    let mut max_alpha_theta = 0.0_f64;
+    let mut max_convex_kappa = f64::NEG_INFINITY;
+    let mut max_kappa_theta = 0.0_f64;
+    let mut min_flat_rho = f64::INFINITY;
+    let mut min_flat_rho_theta = 0.0_f64;
+
+    let special_us: [f64; 9] = [
+        0.0,
+        0.25,
+        0.5 - 0.5 / 3.0_f64.sqrt(),
+        0.5 - 0.5 / 5.0_f64.sqrt(),
+        0.5,
+        0.5 + 0.5 / 5.0_f64.sqrt(),
+        0.5 + 0.5 / 3.0_f64.sqrt(),
+        0.75,
+        1.0,
+    ];
+
+    let mut update_extrema = |sample: &CamKinematicSample| {
+        max_lift_mm = max_lift_mm.max(sample.displacement_mm);
+        min_lift_mm = min_lift_mm.min(sample.displacement_mm);
+        peak_vel_rad = peak_vel_rad.max(sample.ds_dtheta_mm_rad.abs());
+        peak_acc_rad = peak_acc_rad.max(sample.d2s_dtheta2_mm_rad2.abs());
+        peak_jerk_rad = peak_jerk_rad.max(sample.d3s_dtheta3_mm_rad3.abs());
+        max_sp = max_sp.max(sample.ds_dtheta_mm_rad);
+        min_sp = min_sp.min(sample.ds_dtheta_mm_rad);
+        if sample.pressure_angle_deg.abs() > max_alpha_deg {
+            max_alpha_deg = sample.pressure_angle_deg.abs();
+            max_alpha_theta = sample.theta_deg;
+        }
+        match spec.follower {
+            CamFollowerKind::Roller { .. } => {
+                if sample.pitch_curvature_inv_mm > max_convex_kappa {
+                    max_convex_kappa = sample.pitch_curvature_inv_mm;
+                    max_kappa_theta = sample.theta_deg;
+                }
+            }
+            CamFollowerKind::FlatFaced => {
+                let rho = spec.base_circle_radius_mm
+                    + sample.displacement_mm
+                    + sample.d2s_dtheta2_mm_rad2;
+                if rho < min_flat_rho {
+                    min_flat_rho = rho;
+                    min_flat_rho_theta = sample.theta_deg;
+                }
+            }
+        }
+    };
+
+    for (seg_idx, seg) in spec.segments.iter().enumerate() {
+        let seg_start = ranges.get(seg_idx).map(|r| r.0).unwrap_or(0.0);
+        let dense_n = ((seg.span_deg / 360.0) * (spec.samples as f64) * 4.0)
+            .ceil()
+            .clamp(64.0, 2000.0) as usize;
+        for k in 0..=dense_n {
+            let u = (k as f64) / (dense_n as f64);
+            let theta_deg = seg_start + u * seg.span_deg;
+            let (s, sp, spp, sppp) = eval_segment_kinematics(seg, u)?;
+            let sample = sample_from_kinematics(spec, theta_deg, seg_idx, s, sp, spp, sppp);
+            update_extrema(&sample);
+        }
+        for &u in &special_us {
+            let theta_deg = seg_start + u * seg.span_deg;
+            let (s, sp, spp, sppp) = eval_segment_kinematics(seg, u)?;
+            let sample = sample_from_kinematics(spec, theta_deg, seg_idx, s, sp, spp, sppp);
+            update_extrema(&sample);
+        }
+    }
+
+    // 3. Uniform angular sample table & 2D CCW profile extraction
+    let mut samples = Vec::with_capacity(spec.samples);
+    let mut cam_cw = Vec::with_capacity(spec.samples);
+    let mut pitch_cw = Vec::with_capacity(spec.samples);
+
+    for i in 0..spec.samples {
+        let theta_deg = 360.0 * (i as f64) / (spec.samples as f64);
+        let sample = eval_disk_cam_at_angle(spec, theta_deg)?;
+        update_extrema(&sample);
+        cam_cw.push(Vec2(sample.cam_point[0], sample.cam_point[1]));
+        pitch_cw.push(Vec2(sample.pitch_point[0], sample.pitch_point[1]));
+        samples.push(sample);
+    }
+
+    // Reverse CW kinematic-inversion contour into standard CCW 2D polygon
+    let mut cam_profile_ccw: Vec<Vec2> = cam_cw.into_iter().rev().collect();
+    if polygon_signed_area_2d(&cam_profile_ccw) < 0.0 {
+        cam_profile_ccw.reverse();
+    }
+    let mut pitch_curve_ccw: Vec<Vec2> = pitch_cw.into_iter().rev().collect();
+    if polygon_signed_area_2d(&pitch_curve_ccw) < 0.0 {
+        pitch_curve_ccw.reverse();
+    }
+
+    let profile_area_mm2 = polygon_signed_area_2d(&cam_profile_ccw).abs();
+    let mut profile_perimeter_mm = 0.0_f64;
+    let n_prof = cam_profile_ccw.len();
+    for i in 0..n_prof {
+        if let (Some(&a), Some(&b)) = (
+            cam_profile_ccw.get(i),
+            cam_profile_ccw.get((i + 1) % n_prof),
+        ) {
+            profile_perimeter_mm += b.sub(a).norm();
+        }
+    }
+    let bore_area_mm2 = if spec.bore_diameter_mm > 0.0 {
+        PI * (0.5 * spec.bore_diameter_mm).powi(2)
+    } else {
+        0.0
+    };
+    let analytical_volume_mm3 = (profile_area_mm2 - bore_area_mm2).max(0.0) * spec.thickness_mm;
+
+    let (
+        min_convex_pitch_curvature_radius_mm,
+        min_convex_curvature_theta_deg,
+        min_cam_surface_curvature_radius_mm,
+        undercut_detected,
+        undercut_margin_mm,
+        flat_face_min_width_mm,
+    ) = match spec.follower {
+        CamFollowerKind::Roller {
+            roller_radius_mm, ..
+        } => {
+            let rho_min = if max_convex_kappa > 1e-12 {
+                1.0 / max_convex_kappa
+            } else {
+                prime_circle_radius_mm
+            };
+            let margin = rho_min - roller_radius_mm;
+            let undercut = rho_min <= roller_radius_mm + 1e-9;
+            (rho_min, max_kappa_theta, margin, undercut, margin, None)
+        }
+        CamFollowerKind::FlatFaced => {
+            let undercut = min_flat_rho <= 1e-9;
+            let width = (max_sp - min_sp).max(0.0);
+            (
+                min_flat_rho,
+                min_flat_rho_theta,
+                min_flat_rho,
+                undercut,
+                min_flat_rho,
+                Some(width),
+            )
+        }
+    };
+
+    let displacement_continuous = max_disp_jump <= 1e-6;
+    let velocity_continuous = max_vel_jump <= 1e-6;
+    let acceleration_continuous = max_acc_jump <= 1e-6;
+    let peak_velocity_mm_s = omega * peak_vel_rad;
+    let peak_acceleration_mm_s2 = omega * omega * peak_acc_rad;
+    let peak_interior_jerk_mm_s3 = omega * omega * omega * peak_jerk_rad;
+    let finite_jerk = displacement_continuous
+        && velocity_continuous
+        && acceleration_continuous
+        && peak_interior_jerk_mm_s3.is_finite();
+    let jerk_continuous = finite_jerk && max_jerk_jump <= 1e-5;
+    let pressure_angle_ok = max_alpha_deg <= spec.max_allowable_pressure_angle_deg + 1e-9;
+    let undercut_safe = !undercut_detected;
+
+    // 4. Watertight 3D extruded cam solid (skipped only if build_3d=false or undercut self-intersects)
+    let mesh = if spec.build_3d && undercut_safe {
+        Some(build_disk_cam_3d_mesh(
+            &cam_profile_ccw,
+            spec.thickness_mm,
+            spec.bore_diameter_mm,
+        )?)
+    } else {
+        None
+    };
+
+    let (mesh_volume_mm3, mesh_watertight, mesh_euler_characteristic) = if let Some(ref m) = mesh {
+        let met = analyze_mesh(m);
+        (
+            Some(met.volume),
+            met.watertight && met.signed_volume > 0.0,
+            Some(met.euler_characteristic),
+        )
+    } else {
+        (None, false, None)
+    };
+
+    let design_valid =
+        pressure_angle_ok && undercut_safe && displacement_continuous && velocity_continuous;
+
+    let report = DiskCamReport {
+        name: spec.name.clone(),
+        base_circle_radius_mm: spec.base_circle_radius_mm,
+        prime_circle_radius_mm,
+        roller_radius_mm,
+        follower_offset_mm,
+        thickness_mm: spec.thickness_mm,
+        bore_diameter_mm: spec.bore_diameter_mm,
+        rpm: spec.rpm,
+        omega_rad_s: omega,
+        max_lift_mm,
+        min_lift_mm: if min_lift_mm.is_finite() {
+            min_lift_mm
+        } else {
+            0.0
+        },
+        peak_velocity_mm_s,
+        peak_velocity_mm_rad: peak_vel_rad,
+        peak_acceleration_mm_s2,
+        peak_acceleration_mm_rad2: peak_acc_rad,
+        peak_interior_jerk_mm_s3,
+        peak_interior_jerk_mm_rad3: peak_jerk_rad,
+        displacement_continuous,
+        velocity_continuous,
+        acceleration_continuous,
+        finite_jerk,
+        jerk_continuous,
+        max_acceleration_jump_mm_rad2: max_acc_jump,
+        max_jerk_jump_mm_rad3: max_jerk_jump,
+        boundaries,
+        max_pressure_angle_deg: max_alpha_deg,
+        max_pressure_angle_theta_deg: max_alpha_theta,
+        max_allowable_pressure_angle_deg: spec.max_allowable_pressure_angle_deg,
+        pressure_angle_ok,
+        min_convex_pitch_curvature_radius_mm,
+        min_convex_curvature_theta_deg,
+        min_cam_surface_curvature_radius_mm,
+        undercut_detected,
+        undercut_safe,
+        undercut_margin_mm,
+        flat_face_min_width_mm,
+        profile_area_mm2,
+        profile_perimeter_mm,
+        analytical_volume_mm3,
+        mesh_volume_mm3,
+        mesh_watertight,
+        mesh_euler_characteristic,
+        design_valid,
+    };
+
+    Ok(DiskCamResult {
+        report,
+        samples,
+        cam_profile_ccw,
+        pitch_curve_ccw,
+        mesh,
+    })
+}
+
+/// Export a synthesized disk cam 2D profile (cam contour, pitch curve, base circle, optional bore,
+/// centerlines, and kinematic title annotations) as deterministic AutoCAD DXF R12 (`AC1009`).
+pub fn export_disk_cam_dxf(res: &DiskCamResult) -> CadResult<String> {
+    if res.cam_profile_ccw.len() < 3 {
+        return Err(CadError::InvalidProfile(
+            "cannot export empty cam profile to DXF".to_string(),
+        ));
+    }
+
+    let mut ext_min = [f64::INFINITY; 2];
+    let mut ext_max = [f64::NEG_INFINITY; 2];
+    for p in res.cam_profile_ccw.iter().chain(res.pitch_curve_ccw.iter()) {
+        ext_min[0] = ext_min[0].min(p.0);
+        ext_min[1] = ext_min[1].min(p.1);
+        ext_max[0] = ext_max[0].max(p.0);
+        ext_max[1] = ext_max[1].max(p.1);
+    }
+    let span = (ext_max[0] - ext_min[0])
+        .max(ext_max[1] - ext_min[1])
+        .max(10.0);
+    let pad = span * 0.15;
+    ext_min[0] -= pad;
+    ext_min[1] -= pad;
+    ext_max[0] += pad;
+    ext_max[1] += pad;
+
+    let mut out = String::with_capacity(res.cam_profile_ccw.len() * 140 + 2048);
+    // HEADER
+    out.push_str("0\nSECTION\n2\nHEADER\n");
+    out.push_str("9\n$ACADVER\n1\nAC1009\n");
+    out.push_str("9\n$INSUNITS\n70\n4\n");
+    out.push_str(&format!(
+        "9\n$EXTMIN\n10\n{:.6}\n20\n{:.6}\n30\n0.0\n",
+        ext_min[0], ext_min[1]
+    ));
+    out.push_str(&format!(
+        "9\n$EXTMAX\n10\n{:.6}\n20\n{:.6}\n30\n0.0\n",
+        ext_max[0], ext_max[1]
+    ));
+    out.push_str("0\nENDSEC\n");
+
+    // TABLES
+    out.push_str("0\nSECTION\n2\nTABLES\n");
+    out.push_str("0\nTABLE\n2\nLTYPE\n70\n2\n");
+    out.push_str("0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n");
+    out.push_str(
+        "0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n4.5\n49\n3.0\n49\n-1.5\n",
+    );
+    out.push_str("0\nENDTAB\n");
+    out.push_str("0\nTABLE\n2\nLAYER\n70\n6\n");
+    for (name, color, ltype) in [
+        ("CAM_PROFILE", 7, "CONTINUOUS"),
+        ("PITCH_CURVE", 3, "DASHED"),
+        ("BASE_CIRCLE", 5, "DASHED"),
+        ("BORE", 1, "CONTINUOUS"),
+        ("CENTERLINES", 8, "DASHED"),
+        ("ANNOTATIONS", 2, "CONTINUOUS"),
+    ] {
+        out.push_str(&format!(
+            "0\nLAYER\n2\n{name}\n70\n0\n62\n{color}\n6\n{ltype}\n"
+        ));
+    }
+    out.push_str("0\nENDTAB\n");
+    out.push_str("0\nENDSEC\n");
+
+    // ENTITIES
+    out.push_str("0\nSECTION\n2\nENTITIES\n");
+
+    let emit_loop = |dst: &mut String, layer: &str, pts: &[Vec2]| {
+        let n = pts.len();
+        for i in 0..n {
+            if let (Some(&a), Some(&b)) = (pts.get(i), pts.get((i + 1) % n)) {
+                dst.push_str(&format!(
+                    "0\nLINE\n8\n{layer}\n10\n{:.6}\n20\n{:.6}\n30\n0.0\n11\n{:.6}\n21\n{:.6}\n31\n0.0\n",
+                    a.0, a.1, b.0, b.1
+                ));
+            }
+        }
+    };
+
+    emit_loop(&mut out, "CAM_PROFILE", &res.cam_profile_ccw);
+    emit_loop(&mut out, "PITCH_CURVE", &res.pitch_curve_ccw);
+
+    // Base circle
+    out.push_str(&format!(
+        "0\nCIRCLE\n8\nBASE_CIRCLE\n10\n0.0\n20\n0.0\n30\n0.0\n40\n{:.6}\n",
+        res.report.base_circle_radius_mm
+    ));
+
+    // Optional central shaft bore
+    if res.report.bore_diameter_mm > 0.0 {
+        out.push_str(&format!(
+            "0\nCIRCLE\n8\nBORE\n10\n0.0\n20\n0.0\n30\n0.0\n40\n{:.6}\n",
+            0.5 * res.report.bore_diameter_mm
+        ));
+    }
+
+    // Centerlines
+    let half_cross = span * 0.55;
+    out.push_str(&format!(
+        "0\nLINE\n8\nCENTERLINES\n10\n{:.6}\n20\n0.0\n30\n0.0\n11\n{:.6}\n21\n0.0\n31\n0.0\n",
+        -half_cross, half_cross
+    ));
+    out.push_str(&format!(
+        "0\nLINE\n8\nCENTERLINES\n10\n0.0\n20\n{:.6}\n30\n0.0\n11\n0.0\n21\n{:.6}\n31\n0.0\n",
+        -half_cross, half_cross
+    ));
+
+    // Engineering annotation text
+    let text_h = (span * 0.03).clamp(1.5, 8.0);
+    let safe_name = res.report.name.replace(['\r', '\n'], " ");
+    out.push_str(&format!(
+        "0\nTEXT\n8\nANNOTATIONS\n10\n{:.6}\n20\n{:.6}\n30\n0.0\n40\n{:.6}\n1\nCAM: {} | Rb={:.2}mm Lift={:.2}mm alpha_max={:.2}deg rho_min={:.2}mm\n",
+        ext_min[0] + text_h,
+        ext_min[1] + text_h * 0.6,
+        text_h,
+        safe_name,
+        res.report.base_circle_radius_mm,
+        res.report.max_lift_mm,
+        res.report.max_pressure_angle_deg,
+        res.report.min_convex_pitch_curvature_radius_mm
+    ));
+
+    out.push_str("0\nENDSEC\n0\nEOF\n");
+    Ok(out)
+}
+
+/// Export a 2D SVG preview of a synthesized disk cam (profile, pitch curve, base circle, bore, summary).
+pub fn export_disk_cam_svg(res: &DiskCamResult) -> CadResult<String> {
+    if res.cam_profile_ccw.len() < 3 {
+        return Err(CadError::InvalidProfile(
+            "cannot export empty cam profile to SVG".to_string(),
+        ));
+    }
+    let mut max_r = res.report.prime_circle_radius_mm;
+    for p in res.cam_profile_ccw.iter().chain(res.pitch_curve_ccw.iter()) {
+        max_r = max_r.max(p.norm());
+    }
+    max_r = max_r.max(1.0);
+
+    let width = 720.0_f64;
+    let height = 760.0_f64;
+    let cx = 360.0_f64;
+    let cy = 350.0_f64;
+    let scale = 280.0 / max_r;
+    let map_pt = |p: Vec2| (cx + p.0 * scale, cy - p.1 * scale);
+
+    let mut svg = String::with_capacity(res.cam_profile_ccw.len() * 48 + 2048);
+    svg.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width:.0} {height:.0}\" width=\"{width:.0}\" height=\"{height:.0}\">\n"
+    ));
+    svg.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#f8fafc\"/>\n");
+    let safe_svg_name = res
+        .report
+        .name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    svg.push_str(&format!(
+        "  <text x=\"24\" y=\"32\" font-family=\"monospace\" font-size=\"15\" font-weight=\"bold\" fill=\"#0f172a\">Disk Cam: {} | Rb={:.1}mm | Lift={:.1}mm | alpha_max={:.2}deg | rho_min={:.2}mm</text>\n",
+        safe_svg_name,
+        res.report.base_circle_radius_mm,
+        res.report.max_lift_mm,
+        res.report.max_pressure_angle_deg,
+        res.report.min_convex_pitch_curvature_radius_mm
+    ));
+
+    // Centerlines
+    svg.push_str(&format!(
+        "  <line x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"#94a3b8\" stroke-dasharray=\"5,4\"/>\n",
+        cx - 300.0, cx + 300.0
+    ));
+    svg.push_str(&format!(
+        "  <line x1=\"{cx:.1}\" y1=\"{:.1}\" x2=\"{cx:.1}\" y2=\"{:.1}\" stroke=\"#94a3b8\" stroke-dasharray=\"5,4\"/>\n",
+        cy - 300.0, cy + 300.0
+    ));
+
+    // Pitch curve
+    let mut pitch_d = String::new();
+    for (i, &p) in res.pitch_curve_ccw.iter().enumerate() {
+        let (x, y) = map_pt(p);
+        if i == 0 {
+            pitch_d.push_str(&format!("M{x:.2},{y:.2}"));
+        } else {
+            pitch_d.push_str(&format!(" L{x:.2},{y:.2}"));
+        }
+    }
+    pitch_d.push_str(" Z");
+    svg.push_str(&format!(
+        "  <path id=\"pitch-curve\" d=\"{pitch_d}\" fill=\"none\" stroke=\"#16a34a\" stroke-width=\"1.4\" stroke-dasharray=\"6,4\"/>\n"
+    ));
+
+    // Cam profile
+    let mut cam_d = String::new();
+    for (i, &p) in res.cam_profile_ccw.iter().enumerate() {
+        let (x, y) = map_pt(p);
+        if i == 0 {
+            cam_d.push_str(&format!("M{x:.2},{y:.2}"));
+        } else {
+            cam_d.push_str(&format!(" L{x:.2},{y:.2}"));
+        }
+    }
+    cam_d.push_str(" Z");
+    svg.push_str(&format!(
+        "  <path id=\"cam-profile\" d=\"{cam_d}\" fill=\"#dbeafe\" fill-opacity=\"0.65\" stroke=\"#0f172a\" stroke-width=\"2.2\"/>\n"
+    ));
+
+    // Base circle
+    svg.push_str(&format!(
+        "  <circle id=\"base-circle\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.2}\" fill=\"none\" stroke=\"#2563eb\" stroke-width=\"1.2\" stroke-dasharray=\"4,4\"/>\n",
+        res.report.base_circle_radius_mm * scale
+    ));
+
+    // Bore
+    if res.report.bore_diameter_mm > 0.0 {
+        svg.push_str(&format!(
+            "  <circle id=\"bore\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{:.2}\" fill=\"#f8fafc\" stroke=\"#dc2626\" stroke-width=\"1.8\"/>\n",
+            0.5 * res.report.bore_diameter_mm * scale
+        ));
+    }
+
+    svg.push_str(&format!(
+        "  <text x=\"24\" y=\"715\" font-family=\"monospace\" font-size=\"12\" fill=\"#334155\">v_max={:.2} mm/s | a_max={:.2} mm/s^2 | j_max={:.2} mm/s^3 | finite_jerk={} | alpha_ok={} | undercut_safe={}</text>\n",
+        res.report.peak_velocity_mm_s,
+        res.report.peak_acceleration_mm_s2,
+        res.report.peak_interior_jerk_mm_s3,
+        res.report.finite_jerk,
+        res.report.pressure_angle_ok,
+        res.report.undercut_safe
+    ));
+    svg.push_str("</svg>\n");
     Ok(svg)
 }

@@ -2,6 +2,7 @@
 
 mod pass10;
 mod pass11;
+mod pass12;
 mod pass8;
 mod pass9;
 
@@ -4382,6 +4383,7 @@ fn eval_security_pass7_edges_fixture() -> Result<(bool, String), Box<dyn std::er
         spec_max: None,
         monte_carlo_samples: 100,
         seed: 1,
+        ..ToleranceChainSpec::default()
     };
     if analyze_tolerance_stack_1d(&bad_chain_tol).is_err() {
         rejected += 1;
@@ -4493,6 +4495,7 @@ fn eval_e2e_gearbox_standards_kinematics_pmi_fixture(
         spec_max: Some(1.6),
         monte_carlo_samples: 10_000,
         seed: 77,
+        ..ToleranceChainSpec::default()
     })?;
     // 5. STEP AP242 PMI round-trip on the sun gear bore
     let pmi = vec![
@@ -4757,6 +4760,7 @@ fn eval_bench_pass7_mechanical_pipeline_fixture(
         spec_max: Some(1.5),
         monte_carlo_samples: 10_000,
         seed: 42,
+        ..ToleranceChainSpec::default()
     })?;
     let fit = calculate_iso286_fit(20.0, "H7/g6")?;
     let t_tol = t2.elapsed().as_micros();
@@ -5001,6 +5005,54 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
             pass11::eval_e2e_torsion_spring_flange_notched_fea()
         }
         Some("bench_pass11_pipeline") => pass11::eval_bench_pass11_pipeline(),
+        Some("cam_cycloidal_svaj_exact") => pass12::eval_cam_cycloidal_svaj_exact(),
+        Some("cam_shm_vs_cycloidal") => pass12::eval_cam_shm_vs_cycloidal(),
+        Some("cam_poly345_exact") => pass12::eval_cam_poly345_exact(),
+        Some("cam_poly4567_exact_c3") => pass12::eval_cam_poly4567_exact_c3(),
+        Some("cam_pressure_angle_and_offset") => pass12::eval_cam_pressure_angle_and_offset(),
+        Some("cam_curvature_undercut_check") => pass12::eval_cam_curvature_undercut_check(),
+        Some("cam_flat_faced_follower") => pass12::eval_cam_flat_faced_follower(),
+        Some("cam_3d_stl_step_roundtrip") => pass12::eval_cam_3d_stl_step_roundtrip(),
+        Some("cam_dxf_svg_roundtrip") => pass12::eval_cam_dxf_svg_roundtrip(),
+        Some("cam_multi_segment_double_lift") => pass12::eval_cam_multi_segment_double_lift(),
+        Some("cam_knife_vs_roller_offset_invariance") => {
+            pass12::eval_cam_knife_vs_roller_offset_invariance()
+        }
+        Some("cam_rpm_dynamic_scaling") => pass12::eval_cam_rpm_dynamic_scaling(),
+        Some("tol_1d_100k_xoshiro_normal") => pass12::eval_tol_1d_100k_xoshiro_normal(),
+        Some("tol_1d_100k_pcg64_mixed") => pass12::eval_tol_1d_100k_pcg64_mixed(),
+        Some("tol_modified_rss_sweep") => pass12::eval_tol_modified_rss_sweep(),
+        Some("tol_erfc_six_sigma_dpmo") => pass12::eval_tol_erfc_six_sigma_dpmo(),
+        Some("tol_sensitivity_pareto_ranking") => pass12::eval_tol_sensitivity_pareto_ranking(),
+        Some("tol_3d_100k_radial_ranking") => pass12::eval_tol_3d_100k_radial_ranking(),
+        Some("tol_asymmetric_mean_shift") => pass12::eval_tol_asymmetric_mean_shift(),
+        Some("tol_one_sided_spec_limits") => pass12::eval_tol_one_sided_spec_limits(),
+        Some("tol_zero_tolerance_datum_edge") => pass12::eval_tol_zero_tolerance_datum_edge(),
+        Some("repair_noisy_soup_order_invariance") => {
+            pass12::eval_repair_noisy_soup_order_invariance()
+        }
+        Some("repair_degenerates_duplicates_fins") => {
+            pass12::eval_repair_degenerates_duplicates_fins()
+        }
+        Some("repair_bfs_scrambled_and_translated") => {
+            pass12::eval_repair_bfs_scrambled_and_translated()
+        }
+        Some("repair_tri_and_quad_holes") => pass12::eval_repair_tri_and_quad_holes(),
+        Some("repair_multi_hole_and_folded_corner") => {
+            pass12::eval_repair_multi_hole_and_folded_corner()
+        }
+        Some("repair_cylinder_missing_endcap") => pass12::eval_repair_cylinder_missing_endcap(),
+        Some("repair_concave_l_shape_hole") => pass12::eval_repair_concave_l_shape_hole(),
+        Some("repair_genus1_and_multi_shell") => pass12::eval_repair_genus1_and_multi_shell(),
+        Some("repair_full_chaos_stl_step_roundtrip") => {
+            pass12::eval_repair_full_chaos_stl_step_roundtrip()
+        }
+        Some("cam_security_edges") => pass12::eval_cam_security_edges(),
+        Some("tol_security_edges") => pass12::eval_tol_security_edges(),
+        Some("repair_security_edges") => pass12::eval_repair_security_edges(),
+        Some("e2e_cam_to_tolerance_stack") => pass12::eval_e2e_cam_to_tolerance_stack(),
+        Some("e2e_cam_repair_to_cnc_gcode") => pass12::eval_e2e_cam_repair_to_cnc_gcode(),
+        Some("bench_pass12_pipeline") => pass12::eval_bench_pass12_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

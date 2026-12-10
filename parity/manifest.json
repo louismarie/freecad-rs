@@ -1466,6 +1466,222 @@
       "category": "benchmark",
       "description": "Full Pass-11 Multi-Discipline Benchmark: 2D CST plate-with-hole FEA + SVG contour + watertight 3D compression & torsion springs + watertight 8-bolt raised-hub flange assembly + binary STL",
       "fixture": "fixtures/244_bench_pass11_plane_fea_spring_flange.json"
+    },
+    {
+      "id": "245_cam_cycloidal_svaj_exact_continuous_accel",
+      "category": "cam_synthesis",
+      "description": "Cycloidal rise-dwell-return-dwell disk cam exact analytical SVAJ peaks (v=2h*w/b, a=2pi*h*w^2/b^2, j=4pi^2*h*w^3/b^3), central FD derivative check, continuous acceleration & finite jerk",
+      "fixture": "fixtures/245_cam_cycloidal_svaj_exact_continuous_accel.json"
+    },
+    {
+      "id": "246_cam_shm_impulse_jerk_vs_cycloidal_comparison",
+      "category": "cam_synthesis",
+      "description": "Simple Harmonic Motion vs Cycloidal cam comparison proving exact SHM acceleration jump (pi^2*h/(2*b^2)) and infinite impulse jerk at dwell transitions vs smooth Cycloidal",
+      "fixture": "fixtures/246_cam_shm_impulse_jerk_vs_cycloidal_comparison.json"
+    },
+    {
+      "id": "247_cam_polynomial_345_svaj_exact_c2",
+      "category": "cam_synthesis",
+      "description": "3-4-5 Polynomial disk cam exact C2 continuity (f'=1.875, f''=10/sqrt(3), f'''=60), zero endpoint accel, finite jerk, pressure-angle & undercut verification, and watertight 3D mesh",
+      "fixture": "fixtures/247_cam_polynomial_345_svaj_exact_c2.json"
+    },
+    {
+      "id": "248_cam_polynomial_4567_svaj_exact_c3_zero_jerk",
+      "category": "cam_synthesis",
+      "description": "4-5-6-7 Polynomial disk cam exact C3 continuity (f'=35/16, f''=84*sqrt(5)/25, f'''=52.5) proving zero jerk jump at dwell transitions (jerk_continuous=true) and watertight 3D mesh",
+      "fixture": "fixtures/248_cam_polynomial_4567_svaj_exact_c3_zero_jerk.json"
+    },
+    {
+      "id": "249_cam_pressure_angle_limit_and_eccentric_offset",
+      "category": "cam_synthesis",
+      "description": "Disk cam pressure-angle formula verification tan(alpha)=(s'-e)/(sqrt(Rp^2-e^2)+s), > 30 deg violation flagging, base-circle remediation, and eccentric offset rise-angle reduction",
+      "fixture": "fixtures/249_cam_pressure_angle_limit_and_eccentric_offset.json"
+    },
+    {
+      "id": "250_cam_curvature_undercut_detection_and_fix",
+      "category": "cam_synthesis",
+      "description": "Exact analytical pitch-curve curvature vs numerical Frenet curvature, oversized roller undercut detection (rho_min <= R_roller), and non-undercut remediation",
+      "fixture": "fixtures/250_cam_curvature_undercut_detection_and_fix.json"
+    },
+    {
+      "id": "251_cam_flat_faced_follower_convexity_and_width",
+      "category": "cam_synthesis",
+      "description": "Translating flat-faced follower disk cam exact zero pressure angle, convexity undercut check (R_b + s + s'' > 0), exact minimum face width max(s')-min(s'), and watertight 3D solid",
+      "fixture": "fixtures/251_cam_flat_faced_follower_convexity_and_width.json"
+    },
+    {
+      "id": "252_cam_3d_watertight_solid_and_bored_stl_step",
+      "category": "cam_synthesis",
+      "description": "Watertight 3D extruded disk cams for solid (Euler=2) and bored (Euler=0) geometry verifying exact analytical volume, binary STL round-trip, and STEP AP242 B-Rep conservation",
+      "fixture": "fixtures/252_cam_3d_watertight_solid_and_bored_stl_step.json"
+    },
+    {
+      "id": "253_cam_dxf_r12_and_svg_profile_roundtrip",
+      "category": "cam_synthesis",
+      "description": "Disk cam AutoCAD DXF R12 (AC1009) layered profile export, structural validation, DXF-to-3D Pad volume conservation round-trip, and deterministic 2D SVG export",
+      "fixture": "fixtures/253_cam_dxf_r12_and_svg_profile_roundtrip.json"
+    },
+    {
+      "id": "254_cam_asymmetric_multi_segment_dwell_program",
+      "category": "cam_synthesis",
+      "description": "6-segment double-lift mixed-law cam program (Cycloidal + Dwell + 3-4-5 + Dwell + 4-5-6-7 + Dwell) proving exact closure, C2 finite jerk, and watertight bored 3D cam",
+      "fixture": "fixtures/254_cam_asymmetric_multi_segment_dwell_program.json"
+    },
+    {
+      "id": "255_cam_knife_edge_vs_roller_offset_invariance",
+      "category": "cam_synthesis",
+      "description": "Knife-edge vs roller follower prime-circle pitch-curve invariance and exact outward normal offset ||p_pitch - p_cam|| == R_roller to < 1e-11 across full 360 deg",
+      "fixture": "fixtures/255_cam_knife_edge_vs_roller_offset_invariance.json"
+    },
+    {
+      "id": "256_cam_rpm_dynamic_scaling_laws",
+      "category": "cam_synthesis",
+      "description": "Disk cam rotational speed dynamic scaling laws (v ~ omega^1, a ~ omega^2, j ~ omega^3 to < 1e-12) across 60/300/1200 RPM with speed-invariant geometry and pressure angle",
+      "fixture": "fixtures/256_cam_rpm_dynamic_scaling_laws.json"
+    },
+    {
+      "id": "257_tol_1d_100k_xoshiro_normal_exact_convergence",
+      "category": "tolerance_stackup",
+      "description": "100,000-sample Xoshiro256** pure-Normal 1D tolerance stack-up proving exact analytical variance convergence (< 1%), Cp/Cpk vs Pp/Ppk, exact 3-sigma 2699.8 DPMO, and 100% variance sum",
+      "fixture": "fixtures/257_tol_1d_100k_xoshiro_normal_exact_convergence.json"
+    },
+    {
+      "id": "258_tol_1d_100k_pcg64_mixed_distributions",
+      "category": "tolerance_stackup",
+      "description": "100,000-sample PCG64 mixed Normal + Uniform + Triangular 1D tolerance chain verifying exact theoretical variance shares, empirical convergence, and strict bit-identical determinism",
+      "fixture": "fixtures/258_tol_1d_100k_pcg64_mixed_distributions.json"
+    },
+    {
+      "id": "259_tol_modified_rss_bender_bounds_and_sweep",
+      "category": "tolerance_stackup",
+      "description": "Modified RSS (Bender/Gilson C_f sweep 1.0 -> 2.5) verifying exact RSS <= Modified-RSS <= Worst-Case nesting, C_f=1.0 exact RSS identity, WC capping, and monotonic Cpk",
+      "fixture": "fixtures/259_tol_modified_rss_bender_bounds_and_sweep.json"
+    },
+    {
+      "id": "260_tol_erfc_dpmo_six_sigma_benchmark_exact",
+      "category": "tolerance_stackup",
+      "description": "High-precision pure-Rust erfc_exact / normal_cdf / normal_dpmo verification against NIST 2s/3s/4s/5s/6s Six-Sigma DPMO reference table (45500 -> 0.001973 DPMO) and shifted-mean sensitivity",
+      "fixture": "fixtures/260_tol_erfc_dpmo_six_sigma_benchmark_exact.json"
+    },
+    {
+      "id": "261_tol_sensitivity_ranking_pareto_and_amplified",
+      "category": "tolerance_stackup",
+      "description": "Amplified lever-ratio sensitivity ranking Pareto proving quadratic variance weighting, strict descending rank ordering, 100% variance & WC sums, and superior #1 driver tightening ROI",
+      "fixture": "fixtures/261_tol_sensitivity_ranking_pareto_and_amplified.json"
+    },
+    {
+      "id": "262_tol_3d_linear_radial_100k_mc_and_ranking",
+      "category": "tolerance_stackup",
+      "description": "3D vector linear/radial tolerance stack-up with 100,000 Xoshiro256** samples verifying per-axis WC/RSS/Modified-RSS, radial Cpk & DPMO, and 3D sensitivity ranking summing to 100%",
+      "fixture": "fixtures/262_tol_3d_linear_radial_100k_mc_and_ranking.json"
+    },
+    {
+      "id": "263_tol_asymmetric_bilateral_mean_shift_cp_vs_cpk",
+      "category": "tolerance_stackup",
+      "description": "Asymmetric bilateral tolerance chain proving mean_sum != nominal_sum, Cpk < Cp/2 off-center penalty, and 100k Monte-Carlo upper/lower directional tail DPMO agreement",
+      "fixture": "fixtures/263_tol_asymmetric_bilateral_mean_shift_cp_vs_cpk.json"
+    },
+    {
+      "id": "264_tol_one_sided_spec_limit_clearance_chain",
+      "category": "tolerance_stackup",
+      "description": "One-sided LSL-only minimum clearance and USL-only maximum gap chains verifying Cp=None, exact Cpk=1.0, exact one-sided 1349.9 DPMO, and zero opposite-tail defects",
+      "fixture": "fixtures/264_tol_one_sided_spec_limit_clearance_chain.json"
+    },
+    {
+      "id": "265_tol_zero_tolerance_rigid_datum_edge",
+      "category": "tolerance_stackup",
+      "description": "Zero-tolerance rigid datum features mixed with active tolerances and all-rigid chains verifying zero NaN/div-by-zero, 0% datum variance, and 100% active variance conservation",
+      "fixture": "fixtures/265_tol_zero_tolerance_rigid_datum_edge.json"
+    },
+    {
+      "id": "266_repair_noisy_soup_weld_and_order_invariance",
+      "category": "mesh_repair",
+      "description": "Exploded noisy cylinder triangle soup Union-Find spatial-hash vertex welding proving watertight recovery (open_edges=0, Euler=2), exact volume, and vertex/triangle permutation invariance",
+      "fixture": "fixtures/266_repair_noisy_soup_weld_and_order_invariance.json"
+    },
+    {
+      "id": "267_repair_degenerate_slivers_duplicates_and_fins",
+      "category": "mesh_repair",
+      "description": "Mesh healing stripping collinear zero-area degenerates, collapsed vertices, exact/reversed duplicates, NaN/OOB indices, and dangling non-manifold fin triangles to exact watertight solid",
+      "fixture": "fixtures/267_repair_degenerate_slivers_duplicates_and_fins.json"
+    },
+    {
+      "id": "268_repair_bfs_scrambled_winding_and_inverted_shell",
+      "category": "mesh_repair",
+      "description": "BFS manifold edge-adjacency winding propagation on scrambled & inverted sphere far from origin (5000,-3000,2000) proving shift-stabilized positive signed volume and zero inconsistent edges",
+      "fixture": "fixtures/268_repair_bfs_scrambled_winding_and_inverted_shell.json"
+    },
+    {
+      "id": "269_repair_single_triangle_and_planar_quad_hole",
+      "category": "mesh_repair",
+      "description": "Automatic open-boundary loop extraction and capping on 3-edge missing triangle and 4-edge missing planar face (with inverted shell) restoring exact 12-triangle box volume & Euler=2",
+      "fixture": "fixtures/269_repair_single_triangle_and_planar_quad_hole.json"
+    },
+    {
+      "id": "270_repair_multi_hole_and_folded_corner_dihedral",
+      "category": "mesh_repair",
+      "description": "Simultaneous dual opposite planar face holes AND folded 90-degree corner hole proving dihedral-aware diagonal selection recovers the exact sharp CAD edge and full box volume",
+      "fixture": "fixtures/270_repair_multi_hole_and_folded_corner_dihedral.json"
+    },
+    {
+      "id": "271_repair_cylinder_missing_endcap_centroid_fan",
+      "category": "mesh_repair",
+      "description": "32-edge circular missing cylinder end-cap automatically sealed via centroid-fan hole capping restoring open_edges=0, watertight_proven=true, exact pi*R^2*H volume, and Euler=2",
+      "fixture": "fixtures/271_repair_cylinder_missing_endcap_centroid_fan.json"
+    },
+    {
+      "id": "272_repair_concave_l_shape_planar_hole_earclip",
+      "category": "mesh_repair",
+      "description": "6-edge concave L-shaped planar top hole sealed via edge-safe ear-clipping without bridging the reflex corner, restoring exact L-prism volume (7560 mm^3), open_edges=0, and Euler=2",
+      "fixture": "fixtures/272_repair_concave_l_shape_planar_hole_earclip.json"
+    },
+    {
+      "id": "273_repair_genus1_torus_and_multi_component_shells",
+      "category": "mesh_repair",
+      "description": "Hole healing & BFS winding repair on genus-1 Torus (preserving exact Euler=0) and dual disconnected shells (independent hole fill + outward orientation, exact Euler=4)",
+      "fixture": "fixtures/273_repair_genus1_torus_and_multi_component_shells.json"
+    },
+    {
+      "id": "274_repair_full_chaos_stl_step_roundtrip",
+      "category": "mesh_repair",
+      "description": "Full corruption cocktail (noisy soup + hole + inverted + scrambled + slivers + duplicates + fin) healed to watertight_proven=true and verified through binary STL & STEP AP242 round-trip",
+      "fixture": "fixtures/274_repair_full_chaos_stl_step_roundtrip.json"
+    },
+    {
+      "id": "275_cam_security_invalid_segments_offset_bore_nan",
+      "category": "security_hardening",
+      "description": "Adversarial disk cam rejection: empty segments, non-360 deg span, lift discontinuity, non-flat dwell, |offset| >= R_p, oversized bore, NaN RPM, sample DoS, and out-of-range u",
+      "fixture": "fixtures/275_cam_security_invalid_segments_offset_bore_nan.json"
+    },
+    {
+      "id": "276_tol_security_invalid_bounds_prng_cf_nan",
+      "category": "security_hardening",
+      "description": "Adversarial tolerance stack-up rejection: empty chain, spec_min >= spec_max, C_f outside [1,3], Monte-Carlo DoS bounds, sigma_level <= 0, NaN nominal/direction, and negative 3D spec_max",
+      "fixture": "fixtures/276_tol_security_invalid_bounds_prng_cf_nan.json"
+    },
+    {
+      "id": "277_repair_security_empty_all_nan_bad_tol_bounds",
+      "category": "security_hardening",
+      "description": "Adversarial mesh repair rejection: empty mesh, all-NaN vertices, all-degenerate triangles, negative/NaN tolerances, invalid max_hole_edges, and clean non-panicking oversized hole skip",
+      "fixture": "fixtures/277_repair_security_empty_all_nan_bad_tol_bounds.json"
+    },
+    {
+      "id": "278_e2e_cam_mechanism_to_tolerance_stack_and_dxf_step",
+      "category": "multidiscipline_e2e",
+      "description": "Full Valve Cam Assembly Pipeline: C3 4-5-6-7 disk cam -> watertight STEP AP242 & DXF R12 -> ISO 286 H7/g6 shaft fit + 100k Xoshiro256** axial end-play tolerance stack-up (Cpk > 1.33, DPMO < 100)",
+      "fixture": "fixtures/278_e2e_cam_mechanism_to_tolerance_stack_and_dxf_step.json"
+    },
+    {
+      "id": "279_e2e_cam_corrupt_stl_heal_repair_and_cnc_cam",
+      "category": "multidiscipline_e2e",
+      "description": "Full Scan-to-Manufacture Pipeline: Cycloidal disk cam -> corrupted noisy open-hole mesh -> watertight mesh healing (open_edges=0, Euler=2) -> zero-gouge 2.5D CNC GRBL G-code toolpath",
+      "fixture": "fixtures/279_e2e_cam_corrupt_stl_heal_repair_and_cnc_cam.json"
+    },
+    {
+      "id": "280_bench_pass12_cam_tolerance_100k_mesh_repair",
+      "category": "benchmark",
+      "description": "Full Pass-12 Multi-Discipline Benchmark: C3 4-5-6-7 disk cam 3D/DXF + 100,000-sample Xoshiro256** tolerance stack-up + 32-edge open-cap noisy cylinder mesh healing",
+      "fixture": "fixtures/280_bench_pass12_cam_tolerance_100k_mesh_repair.json"
     }
   ]
 }

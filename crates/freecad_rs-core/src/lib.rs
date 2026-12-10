@@ -21,6 +21,7 @@ pub mod io;
 pub mod kinematics;
 pub mod math;
 pub mod mesh;
+pub mod mesh_repair;
 pub mod modal;
 pub mod nest;
 pub mod nurbs;
@@ -53,9 +54,13 @@ pub use assembly::{
     Transform3D,
 };
 pub use cam::{
-    cam_job_from_mesh, export_cam_svg, generate_cam_toolpaths, min_dist_to_polygon_edges,
-    point_in_polygon_2d, CamJobSpec, CamMoveKind, CamOperation, CamOperationSummary, CamResult,
-    CamSegment, CamToolParams, HoldingTabs, ProfileSide, MAX_CAM_POCKET_RINGS, MAX_CAM_Z_PASSES,
+    cam_job_from_mesh, eval_cam_motion_law, eval_disk_cam_at_angle, export_cam_svg,
+    export_disk_cam_dxf, export_disk_cam_svg, generate_cam_toolpaths, min_dist_to_polygon_edges,
+    point_in_polygon_2d, synthesize_disk_cam, CamBoundaryContinuity, CamFollowerKind, CamJobSpec,
+    CamKinematicSample, CamMotionLaw, CamMotionSegment, CamMoveKind, CamOperation,
+    CamOperationSummary, CamResult, CamSegment, CamToolParams, DiskCamReport, DiskCamResult,
+    DiskCamSpec, HoldingTabs, ProfileSide, DEFAULT_MAX_PRESSURE_ANGLE_DEG, MAX_CAM_POCKET_RINGS,
+    MAX_CAM_SAMPLES, MAX_CAM_SEGMENTS, MAX_CAM_Z_PASSES,
 };
 pub use csg::{csg_common, csg_cut, csg_union};
 pub use dag::{
@@ -138,6 +143,11 @@ pub use mesh::{
     repair_mesh, resolve_t_junctions, subdivide_loop, weld_vertices, DecimationReport,
     MassProperties, MeshDiagnostics, MeshDiffReport, MeshMetrics, MeshRepairReport,
     SubdivisionReport, TriangleMesh, MAX_SUBDIV_ITERATIONS, MAX_SUBDIV_TRIANGLES,
+};
+pub use mesh_repair::{
+    heal_mesh, heal_mesh_default, DetectedHoleLoop, HoleFillStrategy, MeshHealOptions,
+    MeshHealingReport, DEFAULT_MAX_HOLE_EDGES, DEFAULT_MIN_AREA_EPS, DEFAULT_WELD_TOL,
+    MAX_REPAIR_HOLE_EDGES,
 };
 pub use modal::{
     analytical_beam_natural_frequencies, solve_beam_modal, solve_fea_modal, solve_modal_matrices,
@@ -236,8 +246,10 @@ pub use thermal::{
     MAX_THERMAL_2D_GRID_NODES, MAX_THERMAL_3D_GRID_NODES, MAX_THERMAL_LAYERS,
 };
 pub use tolerance::{
-    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, calculate_iso286_fit,
-    iso286_zone_deviations_um, ContributorBreakdown, GdtSymbol, Iso286FitKind, Iso286FitReport,
-    MaterialCondition, PmiAnnotation, ToleranceChainSpec, ToleranceContributor,
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, calculate_iso286_fit, erfc_exact,
+    iso286_zone_deviations_um, normal_cdf, normal_dpmo, Contributor3DBreakdown,
+    ContributorBreakdown, GdtSymbol, Iso286FitKind, Iso286FitReport, MaterialCondition,
+    MonteCarloPrng, PmiAnnotation, SensitivityRankEntry, ToleranceChainSpec, ToleranceContributor,
     ToleranceDistribution, ToleranceStack3DReport, ToleranceStackReport,
+    DEFAULT_MODIFIED_RSS_FACTOR, DEFAULT_MONTE_CARLO_SAMPLES, MAX_MONTE_CARLO_SAMPLES,
 };
