@@ -17,7 +17,10 @@ pub mod io;
 pub mod kinematics;
 pub mod math;
 pub mod mesh;
+pub mod modal;
+pub mod nest;
 pub mod nurbs;
+pub mod piping;
 pub mod primitives;
 pub mod section;
 pub mod sheetmetal;
@@ -109,9 +112,27 @@ pub use mesh::{
     MassProperties, MeshDiagnostics, MeshDiffReport, MeshMetrics, MeshRepairReport,
     SubdivisionReport, TriangleMesh, MAX_SUBDIV_ITERATIONS, MAX_SUBDIV_TRIANGLES,
 };
+pub use modal::{
+    analytical_beam_natural_frequencies, solve_beam_modal, solve_fea_modal, solve_modal_matrices,
+    solve_spring_mass_modal, BeamLumpedMass, BeamMassFormulation, BeamModalBoundary, BeamModalSpec,
+    FeaModalSpec, FeaNodalMass, ModalMode, ModalSolutionReport, SpringConnection,
+    SpringMassModalSpec, MAX_MODAL_BEAM_ELEMENTS, MAX_MODAL_DOFS,
+};
+pub use nest::{
+    export_nest_dxf, export_nest_svg, nest_parts, NestHeuristic, NestJobSpec, NestPartSpec,
+    NestReport, NestedSheet, PlacedNestPart, RotationPolicy, StockSheetPreset, StockSheetSpec,
+    MAX_NEST_INSTANCES, MAX_NEST_PART_VERTICES, MAX_NEST_SHEETS,
+};
 pub use nurbs::{
     clamped_uniform_knots, cox_de_boor_basis, cox_de_boor_basis_ders, find_knot_span,
     validate_knot_vector, NurbsCurve, NurbsSurface,
+};
+pub use piping::{
+    colebrook_white_friction_factor, darcy_friction_factor, solve_pipe_network, solve_pipe_run,
+    FlowRegime, FluidPreset, FluidProperties, PipeBranchSpec, PipeFittingKind, PipeFittingSpec,
+    PipeMaterial, PipeNetworkReport, PipeNetworkResult, PipeNetworkSpec, PipeNetworkTopology,
+    PipeRunReport, PipeRunResult, PipeRunSpec, MAX_PIPE_BRANCHES, MAX_PIPE_CIRC_SEGMENTS,
+    MAX_PIPE_WAYPOINTS, STANDARD_GRAVITY_M_S2,
 };
 pub use primitives::{
     linear_pattern, make_box, make_cone, make_cylinder, make_sphere, make_torus, mirror_mesh,

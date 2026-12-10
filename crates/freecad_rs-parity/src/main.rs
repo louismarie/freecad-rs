@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod pass8;
+mod pass9;
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
@@ -4888,6 +4889,36 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("e2e_arch_truss_to_fea") => pass8::eval_e2e_arch_truss_to_fea(),
         Some("e2e_arch_thermal_iges") => pass8::eval_e2e_arch_thermal_iges(),
         Some("bench_pass8_pipeline") => pass8::eval_bench_pass8_pipeline(),
+        Some("modal_sdof_2dof_exact") => pass9::eval_modal_sdof_2dof_exact(),
+        Some("modal_5dof_chain_orthogonality") => pass9::eval_modal_5dof_chain_orthogonality(),
+        Some("modal_cantilever_analytical") => pass9::eval_modal_cantilever_analytical(),
+        Some("modal_simply_supported_harmonics") => pass9::eval_modal_simply_supported_harmonics(),
+        Some("modal_fixed_fixed_pinned") => pass9::eval_modal_fixed_fixed_pinned(),
+        Some("modal_free_free_rigid_modes") => pass9::eval_modal_free_free_rigid_modes(),
+        Some("modal_cantilever_tip_mass") => pass9::eval_modal_cantilever_tip_mass(),
+        Some("modal_fea_frame_and_truss") => pass9::eval_modal_fea_frame_and_truss(),
+        Some("piping_laminar_poiseuille") => pass9::eval_piping_laminar_poiseuille(),
+        Some("piping_turbulent_colebrook") => pass9::eval_piping_turbulent_colebrook(),
+        Some("piping_roughness_sweep") => pass9::eval_piping_roughness_sweep(),
+        Some("piping_3d_elbows_valves_minor") => pass9::eval_piping_3d_elbows_valves_minor(),
+        Some("piping_elevation_pump_power") => pass9::eval_piping_elevation_pump_power(),
+        Some("piping_parallel_two_branch") => pass9::eval_piping_parallel_two_branch(),
+        Some("piping_series_reducer") => pass9::eval_piping_series_reducer(),
+        Some("piping_mesh_volume_glb_step") => pass9::eval_piping_mesh_volume_glb_step(),
+        Some("nest_exact_tiling_100pct") => pass9::eval_nest_exact_tiling_100pct(),
+        Some("nest_kerf_and_margin") => pass9::eval_nest_kerf_and_margin(),
+        Some("nest_rotation_unlocks_fit") => pass9::eval_nest_rotation_unlocks_fit(),
+        Some("nest_multi_sheet_batch") => pass9::eval_nest_multi_sheet_batch(),
+        Some("nest_non_rectangular_polygons") => pass9::eval_nest_non_rectangular_polygons(),
+        Some("nest_svg_dxf_roundtrip") => pass9::eval_nest_svg_dxf_roundtrip(),
+        Some("nest_from_dxf_and_heuristics") => pass9::eval_nest_from_dxf_and_heuristics(),
+        Some("modal_security_edges") => pass9::eval_modal_security_edges(),
+        Some("piping_security_edges") => pass9::eval_piping_security_edges(),
+        Some("nest_security_edges") => pass9::eval_nest_security_edges(),
+        Some("e2e_sheetmetal_unfold_nest_dxf") => pass9::eval_e2e_sheetmetal_unfold_nest_dxf(),
+        Some("e2e_frame_fea_modal_step_bom") => pass9::eval_e2e_frame_fea_modal_step_bom(),
+        Some("e2e_piping_thermal_glb") => pass9::eval_e2e_piping_thermal_glb(),
+        Some("bench_pass9_pipeline") => pass9::eval_bench_pass9_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

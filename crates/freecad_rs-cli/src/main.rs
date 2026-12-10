@@ -9,21 +9,24 @@ use freecad_rs_core::{
     export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
     export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
     export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
-    export_section_svg, export_step, export_step_ap242_with_pmi, extract_step_pmi,
-    generate_cam_toolpaths, generate_gcode, iges_to_pad, import_dxf_2d, import_step_mesh,
-    import_step_mesh_with_options, make_din625_ball_bearing, make_iso4017_hex_bolt,
-    make_iso4032_hex_nut, make_iso7089_washer, material_by_name, parse_iges, project_mesh_views,
-    read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
-    slice_mesh, solve_composite_wall, solve_cylindrical_pipe, solve_fea_model, solve_fin_heatsink,
-    solve_gear_train, solve_planetary_gearbox, solve_thermal_2d_grid, solve_thermal_3d_grid,
-    subdivide_loop, validate_dxf_r12, validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes,
-    write_glb, write_gltf, write_obj, write_stl_ascii, write_stl_binary, ArchBuildingSpec,
-    Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams,
+    export_nest_dxf, export_nest_svg, export_section_svg, export_step, export_step_ap242_with_pmi,
+    extract_step_pmi, generate_cam_toolpaths, generate_gcode, iges_to_pad, import_dxf_2d,
+    import_step_mesh, import_step_mesh_with_options, make_din625_ball_bearing,
+    make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer, material_by_name, nest_parts,
+    parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
+    read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal, solve_composite_wall,
+    solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_gear_train,
+    solve_modal_matrices, solve_pipe_network, solve_pipe_run, solve_planetary_gearbox,
+    solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid, subdivide_loop,
+    validate_dxf_r12, validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes, write_glb,
+    write_gltf, write_obj, write_stl_ascii, write_stl_binary, ArchBuildingSpec, Assembly,
+    BeamLoadSpec, BeamModalSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams,
     CompositeWallSpec, CylindricalPipeSpec, Din625BearingSpec, Document, DrawingOptions,
-    DxfImportOptions, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, GearTrainSpec, HoldingTabs,
-    IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec,
-    KinematicChain, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane,
-    SheetMetalPart, SliceOptions, SliderCrankMechanism, StepExportOptions, StepImportOptions,
+    DxfImportOptions, FeaModalSpec, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, GearTrainSpec,
+    HoldingTabs, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec,
+    Iso7089WasherSpec, KinematicChain, NestJobSpec, PipeNetworkSpec, PipeRunSpec,
+    PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane, SheetMetalPart,
+    SliceOptions, SliderCrankMechanism, SpringMassModalSpec, StepExportOptions, StepImportOptions,
     StepSchema, ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, Transform3D,
     TriangleMesh, Vec3,
 };
@@ -86,7 +89,7 @@ enum CliStdPartKind {
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD/CAE/CAM/BIM kernel: 2D/3D Truss & Frame Matrix FEA + Euler buckling, Steady-State 1D/2D/3D Thermal Conduction & Fin Heat-Sink, Parametric Architectural BIM (mitered walls, doors/windows, slabs, stairs, roof trusses, floorplan SVG/DXF, BOM), ISO IGES 5.3 parser, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Mechanical Kinematics, ISO 21771 gears & fasteners/bearings, GD&T stack-up & ISO 286 fits, STEP AP242 PMI, Sheet Metal unfolding, HLR drawings, Slicer, CNC 2.5D CAM, Beam stress, Assembly BOM/exploded views, Loop/QEM mesh ops, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
+    about = "Parametric Rust CAD/CAE/CAM/BIM kernel: Structural Modal Vibration Eigen-Solver (generalized Cholesky-Jacobi), 3D Fluid Piping Darcy-Weisbach/Colebrook-White Network Solver & Swept Meshes, 2D Sheet-Metal Laser-Cut Nesting Optimizer (SVG/DXF R12), 2D/3D Truss & Frame Matrix FEA + Euler buckling, Steady-State 1D/2D/3D Thermal Conduction & Fin Heat-Sink, Parametric Architectural BIM, ISO IGES 5.3 parser, Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Kinematics, ISO gears & fasteners/bearings, GD&T & ISO 286 fits, STEP AP242 PMI, Sheet Metal unfolding, HLR drawings, Slicer, CNC 2.5D CAM, Beam stress, Assembly BOM/exploded views, Loop/QEM mesh ops, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -726,6 +729,68 @@ enum Command {
         schema: CliStepSchema,
 
         /// Emit machine-readable JSON IGES inspection report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Structural modal / natural frequency eigen-solver (generalized Cholesky-Jacobi K*phi = omega^2*M*phi for spring-mass, Euler-Bernoulli beams, and FEA frames)
+    Modal {
+        /// Path to modal JSON specification (`mode`: spring_mass | beam | fea | matrices)
+        spec: PathBuf,
+
+        /// Optional output path for JSON modal solution report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON modal report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 3D fluid piping hydraulic pressure-drop network solver (Darcy-Weisbach / Colebrook-White + minor losses + pump power + watertight 3D pipe mesh)
+    Piping {
+        /// Path to piping JSON specification (`mode`: run | network, or auto-detected from fields)
+        spec: PathBuf,
+
+        /// Optional output 3D swept pipe mesh (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON hydraulic report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON piping report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 2D sheet-metal laser-cut nesting & stock optimizer (MaxRects/BLF packing with kerf, 0/90/180/270 deg rotations, zero-overlap verification, SVG & DXF R12 export)
+    Nest {
+        /// Path to NestJobSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional nested sheet SVG drawing output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Optional ready-to-cut nested sheet DXF R12 output path
+        #[arg(long)]
+        dxf: Option<PathBuf>,
+
+        /// Zero-based sheet index to export when writing `--svg` or `--dxf` (default 0)
+        #[arg(long, default_value_t = 0)]
+        sheet_index: usize,
+
+        /// Optional output path for JSON nesting report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON nesting report on stdout
         #[arg(long)]
         json: bool,
     },
@@ -2993,6 +3058,233 @@ fn run_import_iges(
     Ok(())
 }
 
+fn run_modal(spec_path: &Path, output: Option<&Path>, json: bool) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid modal JSON: {e}"))?;
+
+    let mode = val
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if val.get("springs").is_some() {
+                "spring_mass".to_string()
+            } else if val.get("boundary").is_some() {
+                "beam".to_string()
+            } else if val.get("model").is_some() {
+                "fea".to_string()
+            } else {
+                "matrices".to_string()
+            }
+        });
+
+    let payload = val.get("spec").cloned().unwrap_or(val.clone());
+
+    let rep = match mode.as_str() {
+        "spring_mass" => {
+            let spec: SpringMassModalSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid spring_mass modal spec: {e}"))?;
+            solve_spring_mass_modal(&spec).map_err(|e| e.to_string())?
+        }
+        "beam" => {
+            let spec: BeamModalSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid beam modal spec: {e}"))?;
+            solve_beam_modal(&spec).map_err(|e| e.to_string())?
+        }
+        "fea" => {
+            let spec: FeaModalSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid fea modal spec: {e}"))?;
+            solve_fea_modal(&spec).map_err(|e| e.to_string())?
+        }
+        "matrices" => {
+            let name = payload
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("modal_matrices")
+                .to_string();
+            let k: Vec<Vec<f64>> = serde_json::from_value(
+                payload
+                    .get("stiffness_matrix")
+                    .cloned()
+                    .ok_or_else(|| "missing `stiffness_matrix`".to_string())?,
+            )
+            .map_err(|e| format!("invalid stiffness_matrix: {e}"))?;
+            let m: Vec<Vec<f64>> = serde_json::from_value(
+                payload
+                    .get("mass_matrix")
+                    .cloned()
+                    .ok_or_else(|| "missing `mass_matrix`".to_string())?,
+            )
+            .map_err(|e| format!("invalid mass_matrix: {e}"))?;
+            let max_modes: Option<usize> = payload
+                .get("max_modes")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            solve_modal_matrices(&name, &k, &m, max_modes, None).map_err(|e| e.to_string())?
+        }
+        other => return Err(format!("unknown modal mode `{other}`")),
+    };
+
+    if let Some(out_path) = output {
+        let txt = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        fs::write(out_path, txt)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+        );
+    } else {
+        let f1 = rep.modes.first().map(|m| m.frequency_hz).unwrap_or(0.0);
+        println!(
+            "Modal `{}`: active_dofs={} modes={} | f1={f1:.4} Hz | max_res={:.2e} | M_orth_err={:.2e}",
+            rep.name,
+            rep.active_dofs,
+            rep.modes.len(),
+            rep.max_eigen_residual,
+            rep.max_mass_orthogonality_error
+        );
+    }
+    Ok(())
+}
+
+fn run_piping(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid piping JSON: {e}"))?;
+
+    let mode = val
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if val.get("branches").is_some() {
+                "network".to_string()
+            } else {
+                "run".to_string()
+            }
+        });
+    let payload = val.get("spec").cloned().unwrap_or(val.clone());
+
+    let out_val = match mode.as_str() {
+        "run" => {
+            let spec: PipeRunSpec =
+                serde_json::from_value(payload).map_err(|e| format!("invalid PipeRunSpec: {e}"))?;
+            let res = solve_pipe_run(&spec).map_err(|e| e.to_string())?;
+            if let Some(mp) = mesh_path {
+                write_mesh_output(&res.mesh, &spec.name, mp, false, schema.into())?;
+            }
+            if !json {
+                println!(
+                    "Piping `{}`: Re={:.0} ({:?}) | f={:.5} | h_L={:.4} m | dP={:.1} Pa | P_hyd={:.2} W | watertight={} tris={}",
+                    res.report.name,
+                    res.report.reynolds_number,
+                    res.report.flow_regime,
+                    res.report.friction_factor,
+                    res.report.total_head_loss_m,
+                    res.report.pressure_drop_total_pa,
+                    res.report.hydraulic_power_w,
+                    res.report.mesh_watertight,
+                    res.report.mesh_triangles
+                );
+            }
+            serde_json::to_value(&res.report).map_err(|e| e.to_string())?
+        }
+        "network" => {
+            let spec: PipeNetworkSpec = serde_json::from_value(payload)
+                .map_err(|e| format!("invalid PipeNetworkSpec: {e}"))?;
+            let res = solve_pipe_network(&spec).map_err(|e| e.to_string())?;
+            if let Some(mp) = mesh_path {
+                write_mesh_output(&res.mesh, &spec.name, mp, false, schema.into())?;
+            }
+            if !json {
+                println!(
+                    "Piping Network `{}` ({:?}, {} branches): h_L={:.4} m | dP={:.1} Pa | P_hyd={:.2} W | q_err={:.2e} | watertight={}",
+                    res.report.name,
+                    res.report.topology,
+                    res.report.branches.len(),
+                    res.report.network_head_loss_m,
+                    res.report.total_pressure_drop_pa,
+                    res.report.hydraulic_power_w,
+                    res.report.flow_balance_error_m3_s,
+                    res.report.combined_mesh_watertight
+                );
+            }
+            serde_json::to_value(&res.report).map_err(|e| e.to_string())?
+        }
+        other => return Err(format!("unknown piping mode `{other}`")),
+    };
+
+    if let Some(out_p) = output {
+        let txt = serde_json::to_string_pretty(&out_val).map_err(|e| e.to_string())?;
+        fs::write(out_p, txt).map_err(|e| format!("failed to write `{}`: {e}", out_p.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out_val).map_err(|e| e.to_string())?
+        );
+    }
+    Ok(())
+}
+
+fn run_nest(
+    spec_path: &Path,
+    svg_path: Option<&Path>,
+    dxf_path: Option<&Path>,
+    sheet_index: usize,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: NestJobSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid NestJobSpec JSON: {e}"))?;
+    let rep = nest_parts(&spec).map_err(|e| format!("nesting failed: {e}"))?;
+
+    if let Some(sp) = svg_path {
+        let svg = export_nest_svg(&rep, sheet_index).map_err(|e| e.to_string())?;
+        fs::write(sp, svg).map_err(|e| format!("failed to write `{}`: {e}", sp.display()))?;
+    }
+    if let Some(dp) = dxf_path {
+        let dxf = export_nest_dxf(&rep, sheet_index).map_err(|e| e.to_string())?;
+        fs::write(dp, dxf).map_err(|e| format!("failed to write `{}`: {e}", dp.display()))?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Nest `{}`: sheets={} parts={} | util={:.2}% (bbox {:.2}%) | zero_overlaps={} within_bounds={} | heuristic={}",
+            rep.name,
+            rep.sheets_used,
+            rep.total_parts_placed,
+            rep.utilization_pct,
+            rep.bbox_utilization_pct,
+            rep.zero_overlaps,
+            rep.all_within_bounds,
+            rep.heuristic_used
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -3412,9 +3704,52 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Modal { spec, output, json }) => {
+            match run_modal(&spec, output.as_deref(), json) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Piping {
+            spec,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_piping(&spec, mesh.as_deref(), schema, output.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Nest {
+            spec,
+            svg,
+            dxf,
+            sheet_index,
+            output,
+            json,
+        }) => match run_nest(
+            &spec,
+            svg.as_deref(),
+            dxf.as_deref(),
+            sheet_index,
+            output.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

@@ -4265,4 +4265,297 @@ proptest! {
     fn prop_iges_parser_never_panics_on_arbitrary_text(raw in "[A-Za-z0-9 ,;.+\\-\\n]{0,400}") {
         let _ = parse_iges(&raw);
     }
+
+    #[test]
+    fn prop_modal_spring_mass_orthogonality_and_scaling(
+        m1 in 0.5f64..50.0,
+        m2 in 0.5f64..50.0,
+        m3 in 0.5f64..50.0,
+        k0 in 50.0f64..10_000.0,
+        k12 in 50.0f64..10_000.0,
+        k23 in 50.0f64..10_000.0
+    ) {
+        let spec1 = SpringMassModalSpec {
+            name: "prop_3dof".into(),
+            masses: vec![m1, m2, m3],
+            springs: vec![
+                SpringConnection { dof_a: 0, dof_b: None, stiffness: k0 },
+                SpringConnection { dof_a: 0, dof_b: Some(1), stiffness: k12 },
+                SpringConnection { dof_a: 1, dof_b: Some(2), stiffness: k23 },
+            ],
+            max_modes: None,
+        };
+        let r1 = solve_spring_mass_modal(&spec1).unwrap();
+        prop_assert_eq!(r1.modes.len(), 3);
+        prop_assert!(r1.max_eigen_residual < 1e-10);
+        prop_assert!(r1.max_mass_orthogonality_error < 1e-10);
+        prop_assert!(r1.max_stiffness_orthogonality_error < 1e-10);
+
+        let eff_sum: f64 = r1.modes.iter().filter_map(|m| m.effective_modal_mass).sum();
+        let total_m = m1 + m2 + m3;
+        prop_assert!((eff_sum - total_m).abs() <= 1e-9 * total_m);
+
+        // Scaling all stiffnesses by 4x must exactly double every natural frequency
+        let mut spec4 = spec1;
+        for sp in &mut spec4.springs {
+            sp.stiffness *= 4.0;
+        }
+        let r4 = solve_spring_mass_modal(&spec4).unwrap();
+        for (a, b) in r1.modes.iter().zip(r4.modes.iter()) {
+            prop_assert!((b.frequency_hz - 2.0 * a.frequency_hz).abs() <= 1e-9 * b.frequency_hz.max(1.0));
+        }
+    }
+
+    #[test]
+    fn prop_modal_cantilever_beam_matches_analytical(
+        length_m in 0.4f64..4.0,
+        width_m in 0.01f64..0.15,
+        height_m in 0.01f64..0.15,
+        e_gpa in 50.0f64..250.0,
+        rho in 1000.0f64..9000.0
+    ) {
+        let area = width_m * height_m;
+        let inertia = width_m * height_m.powi(3) / 12.0;
+        let e_pa = e_gpa * 1e9;
+        let rep = solve_beam_modal(&BeamModalSpec {
+            name: "prop_cant".into(),
+            boundary: BeamModalBoundary::Cantilever,
+            length_m,
+            youngs_modulus_pa: e_pa,
+            moment_of_inertia_m4: inertia,
+            density_kg_m3: rho,
+            area_m2: area,
+            num_elements: 10,
+            mass_formulation: BeamMassFormulation::Consistent,
+            lumped_masses: vec![],
+            max_modes: Some(3),
+        }).unwrap();
+        let anal = analytical_beam_natural_frequencies(
+            BeamModalBoundary::Cantilever,
+            length_m,
+            e_pa,
+            inertia,
+            rho,
+            area,
+            1,
+        ).unwrap();
+        let rel_err = (rep.modes[0].frequency_hz - anal[0]).abs() / anal[0];
+        prop_assert!(rel_err < 1e-3, "rel_err={rel_err}");
+        prop_assert!(rep.max_mass_orthogonality_error < 1e-10);
+        prop_assert!(rep.max_eigen_residual < 1e-10);
+    }
+
+    #[test]
+    fn prop_piping_colebrook_and_laminar_darcy_invariants(
+        re_lam in 10.0f64..2250.0,
+        re_turb in 4500.0f64..5_000_000.0,
+        ed1 in 0.0f64..0.02,
+        ed_delta in 1e-5f64..0.03
+    ) {
+        let (f_lam, reg_lam) = darcy_friction_factor(re_lam, ed1).unwrap();
+        prop_assert_eq!(reg_lam, FlowRegime::Laminar);
+        prop_assert!((f_lam - 64.0 / re_lam).abs() <= 1e-12);
+
+        let (f_t1, reg_t1) = darcy_friction_factor(re_turb, ed1).unwrap();
+        prop_assert_eq!(reg_t1, FlowRegime::Turbulent);
+        let lhs = 1.0 / f_t1.sqrt();
+        let rhs = -2.0 * (ed1 / 3.7 + 2.51 / (re_turb * f_t1.sqrt())).log10();
+        prop_assert!((lhs - rhs).abs() < 1e-12, "colebrook residual={}", (lhs - rhs).abs());
+
+        // Increasing relative roughness strictly increases turbulent friction factor
+        let f_t2 = colebrook_white_friction_factor(re_turb, ed1 + ed_delta).unwrap();
+        prop_assert!(f_t2 > f_t1);
+    }
+
+    #[test]
+    fn prop_piping_3d_run_watertight_and_parallel_balance(
+        d1 in 0.04f64..0.15,
+        d2 in 0.04f64..0.15,
+        l_run in 2.0f64..30.0,
+        q_total in 0.001f64..0.05
+    ) {
+        let fluid = FluidProperties::from_preset(FluidPreset::Water20C);
+        let run = solve_pipe_run(&PipeRunSpec {
+            name: "prop_run".into(),
+            fluid: fluid.clone(),
+            flow_rate_m3_s: q_total,
+            inner_diameter_m: d1,
+            wall_thickness_m: 0.005,
+            roughness_m: PipeMaterial::CommercialSteel.roughness_m(),
+            waypoints: vec![
+                Vec3(0.0, 0.0, 0.0),
+                Vec3(l_run, 0.0, 0.0),
+                Vec3(l_run, l_run * 0.5, 0.0),
+            ],
+            fittings: vec![],
+            auto_detect_elbows: true,
+            bend_radius_ratio: 1.5,
+            pump_efficiency: 0.75,
+            gravity_m_s2: STANDARD_GRAVITY_M_S2,
+            circular_segments: 12,
+            elbow_arc_segments: 4,
+            hollow_mesh: true,
+        }).unwrap();
+        prop_assert!(run.report.mesh_watertight);
+        prop_assert_eq!(run.report.mesh_euler, 0);
+        prop_assert!(run.report.pressure_drop_friction_pa > 0.0);
+
+        let net = solve_pipe_network(&PipeNetworkSpec {
+            name: "prop_par".into(),
+            topology: PipeNetworkTopology::Parallel,
+            fluid,
+            total_flow_rate_m3_s: q_total,
+            branches: vec![
+                PipeBranchSpec {
+                    id: "b1".into(),
+                    inner_diameter_m: d1,
+                    wall_thickness_m: 0.005,
+                    roughness_m: 4.5e-5,
+                    waypoints: vec![Vec3(0.0, 0.0, 0.0), Vec3(l_run, 0.0, 0.0)],
+                    fittings: vec![],
+                    auto_detect_elbows: false,
+                    bend_radius_ratio: 1.5,
+                },
+                PipeBranchSpec {
+                    id: "b2".into(),
+                    inner_diameter_m: d2,
+                    wall_thickness_m: 0.005,
+                    roughness_m: 4.5e-5,
+                    waypoints: vec![Vec3(0.0, 1.0, 0.0), Vec3(l_run, 1.0, 0.0)],
+                    fittings: vec![],
+                    auto_detect_elbows: false,
+                    bend_radius_ratio: 1.5,
+                },
+            ],
+            pump_efficiency: 0.75,
+            gravity_m_s2: STANDARD_GRAVITY_M_S2,
+            circular_segments: 10,
+            elbow_arc_segments: 4,
+            hollow_mesh: true,
+        }).unwrap();
+        prop_assert!(net.report.flow_balance_error_m3_s < 1e-9);
+        prop_assert!(net.report.max_parallel_head_mismatch_m < 1e-6 * net.report.network_head_loss_m.max(1.0));
+        prop_assert!(net.report.combined_mesh_watertight);
+    }
+
+    #[test]
+    fn prop_nest_zero_overlaps_bounds_and_kerf_clearance(
+        kerf in 0.0f64..8.0,
+        margin in 0.0f64..20.0,
+        w1 in 80.0f64..350.0,
+        h1 in 60.0f64..300.0,
+        w2 in 70.0f64..320.0,
+        h2 in 50.0f64..280.0,
+        q1 in 2usize..7,
+        q2 in 2usize..7
+    ) {
+        let rep = nest_parts(&NestJobSpec {
+            name: "prop_nest".into(),
+            sheet: StockSheetSpec::from_preset(StockSheetPreset::Metric1000x2000, margin),
+            kerf_mm: kerf,
+            heuristic: NestHeuristic::MaxRectsBssf,
+            allow_multi_sheet: true,
+            parts: vec![
+                NestPartSpec::rectangle("P1", w1, h1, q1, RotationPolicy::OrthoAll),
+                NestPartSpec::rectangle("P2", w2, h2, q2, RotationPolicy::OrthoAll),
+            ],
+        }).unwrap();
+
+        prop_assert!(rep.zero_overlaps);
+        prop_assert!(rep.all_within_bounds);
+        prop_assert_eq!(rep.total_parts_placed, q1 + q2);
+        if let Some(gap) = rep.min_clearance_mm {
+            prop_assert!(gap >= kerf - 1e-5, "gap={gap} < kerf={kerf}");
+        }
+        let expected_area = (q1 as f64) * w1 * h1 + (q2 as f64) * w2 * h2;
+        prop_assert!((rep.total_part_area_mm2 - expected_area).abs() <= 1e-6 * expected_area);
+        prop_assert!(rep.utilization_pct > 0.0 && rep.utilization_pct <= 100.0001);
+    }
+
+    #[test]
+    fn prop_nest_dxf_svg_export_always_valid(
+        w in 100.0f64..400.0,
+        h in 100.0f64..400.0,
+        qty in 1usize..6
+    ) {
+        let rep = nest_parts(&NestJobSpec {
+            name: "prop_export".into(),
+            sheet: StockSheetSpec::from_preset(StockSheetPreset::Metric1000x2000, 5.0),
+            kerf_mm: 2.0,
+            heuristic: NestHeuristic::BottomLeft,
+            allow_multi_sheet: true,
+            parts: vec![NestPartSpec::rectangle("PART", w, h, qty, RotationPolicy::Ortho90)],
+        }).unwrap();
+        let dxf = export_nest_dxf(&rep, 0).unwrap();
+        let dxf_check = validate_dxf_r12(&dxf).unwrap();
+        prop_assert!(dxf_check.valid);
+        let svg = export_nest_svg(&rep, 0).unwrap();
+        prop_assert!(svg.starts_with("<?xml") && svg.contains("</svg>"));
+    }
+}
+
+#[test]
+fn pass9_unit_modal_piping_nest_smoke() {
+    // Modal: clamped-clamped beam analytical check
+    let bm = solve_beam_modal(&BeamModalSpec {
+        name: "unit_beam".into(),
+        boundary: BeamModalBoundary::FixedFixed,
+        length_m: 1.0,
+        youngs_modulus_pa: 200e9,
+        moment_of_inertia_m4: 1e-7,
+        density_kg_m3: 7850.0,
+        area_m2: 1e-3,
+        num_elements: 16,
+        mass_formulation: BeamMassFormulation::Consistent,
+        lumped_masses: vec![],
+        max_modes: Some(3),
+    })
+    .unwrap();
+    assert!(bm.max_analytical_rel_error.unwrap() < 3e-3);
+
+    // Piping: zero flow yields zero head loss and still builds watertight mesh
+    let p0 = solve_pipe_run(&PipeRunSpec {
+        name: "zero_flow".into(),
+        fluid: FluidProperties::from_preset(FluidPreset::Water20C),
+        flow_rate_m3_s: 0.0,
+        inner_diameter_m: 0.05,
+        wall_thickness_m: 0.004,
+        roughness_m: 4.5e-5,
+        waypoints: vec![Vec3(0.0, 0.0, 0.0), Vec3(2.0, 0.0, 0.0)],
+        fittings: vec![],
+        auto_detect_elbows: false,
+        bend_radius_ratio: 1.5,
+        pump_efficiency: 0.75,
+        gravity_m_s2: STANDARD_GRAVITY_M_S2,
+        circular_segments: 16,
+        elbow_arc_segments: 6,
+        hollow_mesh: true,
+    })
+    .unwrap();
+    assert_eq!(p0.report.friction_factor, 0.0);
+    assert_eq!(p0.report.total_head_loss_m, 0.0);
+    assert!(p0.report.mesh_watertight);
+
+    // Nest: single exact-fit sheet with margin & kerf
+    let n1 = nest_parts(&NestJobSpec {
+        name: "exact_single".into(),
+        sheet: StockSheetSpec {
+            width_mm: 500.0,
+            height_mm: 500.0,
+            margin_mm: 10.0,
+        },
+        kerf_mm: 5.0,
+        heuristic: NestHeuristic::AutoBest,
+        allow_multi_sheet: false,
+        parts: vec![NestPartSpec::rectangle(
+            "EXACT",
+            480.0,
+            480.0,
+            1,
+            RotationPolicy::Fixed,
+        )],
+    })
+    .unwrap();
+    assert_eq!(n1.sheets_used, 1);
+    assert!(n1.zero_overlaps && n1.all_within_bounds);
 }

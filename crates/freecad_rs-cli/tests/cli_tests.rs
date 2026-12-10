@@ -998,3 +998,141 @@ fn cli_build_inspect_and_diff_pipeline() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_modal_piping_nest_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_freecad-rs");
+    let dir = std::env::temp_dir().join(format!("freecad_rs_cli_pass9_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. Modal CLI (cantilever beam)
+    let modal_spec = dir.join("modal_cantilever.json");
+    let modal_out = dir.join("modal_report.json");
+    fs::write(
+        &modal_spec,
+        r#"{
+          "mode": "beam",
+          "spec": {
+            "name": "cli_cantilever",
+            "boundary": "cantilever",
+            "length_m": 1.0,
+            "youngs_modulus_pa": 210e9,
+            "moment_of_inertia_m4": 2.6666666667e-8,
+            "density_kg_m3": 7850.0,
+            "area_m2": 8.0e-4,
+            "num_elements": 12,
+            "max_modes": 3
+          }
+        }"#,
+    )
+    .unwrap();
+    let out_m = Command::new(bin)
+        .args([
+            "modal",
+            modal_spec.to_str().unwrap(),
+            "-o",
+            modal_out.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_m.status.success(),
+        "modal CLI failed: {}",
+        String::from_utf8_lossy(&out_m.stderr)
+    );
+    let m_stdout = String::from_utf8_lossy(&out_m.stdout);
+    assert!(m_stdout.contains("\"frequency_hz\""));
+    assert!(modal_out.exists());
+
+    // 2. Piping CLI (3D run + GLB mesh export)
+    let pipe_spec = dir.join("pipe_run.json");
+    let pipe_glb = dir.join("pipe.glb");
+    fs::write(
+        &pipe_spec,
+        r#"{
+          "name": "cli_water_pipe",
+          "fluid": {
+            "name": "Water_20C",
+            "density_kg_m3": 998.2,
+            "dynamic_viscosity_pa_s": 0.001002
+          },
+          "flow_rate_m3_s": 0.012,
+          "inner_diameter_m": 0.08,
+          "wall_thickness_m": 0.005,
+          "roughness_m": 0.000045,
+          "waypoints": [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 3.0, 2.0]]
+        }"#,
+    )
+    .unwrap();
+    let out_p = Command::new(bin)
+        .args([
+            "piping",
+            pipe_spec.to_str().unwrap(),
+            "--mesh",
+            pipe_glb.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_p.status.success(),
+        "piping CLI failed: {}",
+        String::from_utf8_lossy(&out_p.stderr)
+    );
+    let p_stdout = String::from_utf8_lossy(&out_p.stdout);
+    assert!(p_stdout.contains("\"mesh_watertight\": true"));
+    assert!(pipe_glb.exists());
+
+    // 3. Nest CLI (SVG + DXF R12 export)
+    let nest_spec = dir.join("nest_job.json");
+    let nest_svg = dir.join("nested.svg");
+    let nest_dxf = dir.join("nested.dxf");
+    fs::write(
+        &nest_spec,
+        r#"{
+          "name": "cli_laser_nest",
+          "sheet": {"width_mm": 1000.0, "height_mm": 2000.0, "margin_mm": 10.0},
+          "kerf_mm": 2.0,
+          "parts": [
+            {
+              "id": "BRACKET_A",
+              "polygon": [[0.0,0.0],[250.0,0.0],[250.0,150.0],[0.0,150.0]],
+              "quantity": 6
+            },
+            {
+              "id": "PLATE_B",
+              "polygon": [[0.0,0.0],[300.0,0.0],[300.0,200.0],[0.0,200.0]],
+              "quantity": 4
+            }
+          ]
+        }"#,
+    )
+    .unwrap();
+    let out_n = Command::new(bin)
+        .args([
+            "nest",
+            nest_spec.to_str().unwrap(),
+            "--svg",
+            nest_svg.to_str().unwrap(),
+            "--dxf",
+            nest_dxf.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_n.status.success(),
+        "nest CLI failed: {}",
+        String::from_utf8_lossy(&out_n.stderr)
+    );
+    let n_stdout = String::from_utf8_lossy(&out_n.stdout);
+    assert!(n_stdout.contains("\"zero_overlaps\": true"));
+    assert!(n_stdout.contains("\"all_within_bounds\": true"));
+    assert!(nest_svg.exists() && nest_dxf.exists());
+    let dxf_text = fs::read_to_string(&nest_dxf).unwrap();
+    assert!(freecad_rs_core::validate_dxf_r12(&dxf_text).unwrap().valid);
+
+    let _ = fs::remove_dir_all(&dir);
+}

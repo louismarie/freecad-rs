@@ -914,6 +914,186 @@
       "category": "benchmark",
       "description": "Full Pass-8 engineering benchmark: Pratt bridge FEA + 3D tripod FEA + 2D 21x21 Laplace thermal + full BIM house (GLB/SVG/DXF/BOM) + IGES 5-type round-trip",
       "fixture": "fixtures/152_bench_pass8_fea_thermal_arch_iges_pipeline.json"
+    },
+    {
+      "id": "153_modal_sdof_and_2dof_spring_mass_exact",
+      "category": "modal_vibration",
+      "description": "1-DOF and 2-DOF symmetric spring-mass chains verified against exact closed-form omega^2 = {k/m, 3k/m}, mode shapes, and Phi^T M Phi = I",
+      "fixture": "fixtures/153_modal_sdof_and_2dof_spring_mass_exact.json"
+    },
+    {
+      "id": "154_modal_5dof_spring_mass_chain_orthogonality",
+      "category": "modal_vibration",
+      "description": "5-DOF non-uniform spring-mass chain verifying eigen residuals < 1e-12, M/K-orthogonality, and effective modal mass sum conservation",
+      "fixture": "fixtures/154_modal_5dof_spring_mass_chain_orthogonality.json"
+    },
+    {
+      "id": "155_modal_cantilever_beam_analytical_match",
+      "category": "modal_vibration",
+      "description": "Steel Euler-Bernoulli cantilever beam (consistent mass, 16 elements) verified against closed-form f_1 = (1.875^2 / 2pi L^2) * sqrt(EI / rho A) and modes 2-3",
+      "fixture": "fixtures/155_modal_cantilever_beam_analytical_match.json"
+    },
+    {
+      "id": "156_modal_simply_supported_beam_harmonics",
+      "category": "modal_vibration",
+      "description": "Aluminum simply-supported Euler-Bernoulli beam verifying exact 1 : 4 : 9 harmonic frequency ratios against analytical closed-form roots",
+      "fixture": "fixtures/156_modal_simply_supported_beam_harmonics.json"
+    },
+    {
+      "id": "157_modal_fixed_fixed_and_fixed_pinned_beams",
+      "category": "modal_vibration",
+      "description": "Clamped-clamped (beta_1 = 4.730) and fixed-pinned (beta_1 = 3.927) beams verified against closed-form roots and boundary stiffness frequency ordering",
+      "fixture": "fixtures/157_modal_fixed_fixed_and_fixed_pinned_beams.json"
+    },
+    {
+      "id": "158_modal_free_free_beam_rigid_body_modes",
+      "category": "modal_vibration",
+      "description": "Unconstrained free-free Euler-Bernoulli beam extracting 2 zero-frequency rigid-body modes followed by exact flexible bending harmonics",
+      "fixture": "fixtures/158_modal_free_free_beam_rigid_body_modes.json"
+    },
+    {
+      "id": "159_modal_cantilever_tip_mass_rayleigh_shift",
+      "category": "modal_vibration",
+      "description": "Cantilever beam with heavy tip lumped mass verified against Rayleigh-Dunkerley natural frequency shift formula",
+      "fixture": "fixtures/159_modal_cantilever_tip_mass_rayleigh_shift.json"
+    },
+    {
+      "id": "160_modal_2d_frame_and_3d_truss_fea_eigen",
+      "category": "modal_vibration",
+      "description": "Direct FEA modal eigen-analysis (solve_fea_modal) on 2D steel portal frame (mm/MPa scaled to SI) and 3D tripod truss with lumped masses",
+      "fixture": "fixtures/160_modal_2d_frame_and_3d_truss_fea_eigen.json"
+    },
+    {
+      "id": "161_piping_laminar_hagen_poiseuille_exact",
+      "category": "fluid_piping",
+      "description": "Laminar SAE 30 oil pipe flow (Re < 2300) matching exact f = 64/Re, Hagen-Poiseuille pressure drop 128*mu*L*Q/(pi*D^4), and watertight hollow 3D mesh",
+      "fixture": "fixtures/161_piping_laminar_hagen_poiseuille_exact.json"
+    },
+    {
+      "id": "162_piping_turbulent_colebrook_white_moody",
+      "category": "fluid_piping",
+      "description": "Turbulent Water 20C steel pipe matching implicit Colebrook-White Darcy friction factor to < 1e-13 residual and Moody benchmark",
+      "fixture": "fixtures/162_piping_turbulent_colebrook_white_moody.json"
+    },
+    {
+      "id": "163_piping_roughness_sweep_smooth_to_concrete",
+      "category": "fluid_piping",
+      "description": "Monotonic Darcy-Weisbach friction & pressure-drop sweep across DrawnTubing, CommercialSteel, CastIron, and Concrete pipe roughness",
+      "fixture": "fixtures/163_piping_roughness_sweep_smooth_to_concrete.json"
+    },
+    {
+      "id": "164_piping_3d_elbows_valves_minor_losses",
+      "category": "fluid_piping",
+      "description": "3D multi-bend piping manifold with auto-detected 90/45 deg elbows, tees, gate/globe/check valves, entrance/exit minor losses, and watertight swept mesh",
+      "fixture": "fixtures/164_piping_3d_elbows_valves_minor_losses.json"
+    },
+    {
+      "id": "165_piping_elevation_lift_and_pump_power",
+      "category": "fluid_piping",
+      "description": "3D riser (+25 m) vs gravity-fed (-25 m) pipe runs verifying exact hydrostatic rho*g*dZ, hydraulic power Q*dP, and shaft power P/eta",
+      "fixture": "fixtures/165_piping_elevation_lift_and_pump_power.json"
+    },
+    {
+      "id": "166_piping_parallel_two_branch_flow_split",
+      "category": "fluid_piping",
+      "description": "Parallel 2-branch water piping network solving exact flow split Q_1 + Q_2 = Q_total with equal branch head loss h_L1 = h_L2 and watertight 3D mesh",
+      "fixture": "fixtures/166_piping_parallel_two_branch_flow_split.json"
+    },
+    {
+      "id": "167_piping_series_reducer_multi_diameter",
+      "category": "fluid_piping",
+      "description": "3-segment series DN100 -> DN65 -> DN50 piping reducer verifying 1/D^2 velocity scaling, additive head losses, and combined watertight mesh",
+      "fixture": "fixtures/167_piping_series_reducer_multi_diameter.json"
+    },
+    {
+      "id": "168_piping_3d_mesh_volume_and_glb_step_export",
+      "category": "fluid_piping",
+      "description": "Swept 3D hollow (Euler=0) and solid (Euler=2) multi-elbow pipe meshes verified against analytical annular/solid volume + GLB & STEP AP242 export",
+      "fixture": "fixtures/168_piping_3d_mesh_volume_and_glb_step_export.json"
+    },
+    {
+      "id": "169_nest_exact_tiling_100pct_utilization",
+      "category": "sheet_nesting",
+      "description": "Exact zero-kerf 20-tile rectangular packing onto 1000x2000 mm stock achieving 100.0% material utilization, zero overlaps, and 100% bounds",
+      "fixture": "fixtures/169_nest_exact_tiling_100pct_utilization.json"
+    },
+    {
+      "id": "170_nest_kerf_clearance_and_sheet_margin",
+      "category": "sheet_nesting",
+      "description": "Laser kerf (3.0 mm) + border trim margin (10.0 mm) nesting on 1220x2440 mm stock verifying min clearance >= 3.0 mm and strict bounds",
+      "fixture": "fixtures/170_nest_kerf_clearance_and_sheet_margin.json"
+    },
+    {
+      "id": "171_nest_rotation_unlocks_tight_fit",
+      "category": "sheet_nesting",
+      "description": "Long 1800x200 mm strips rejected under Fixed 0 deg orientation and cleanly packed via 90 deg Ortho90 rotation onto 1000x2000 mm stock",
+      "fixture": "fixtures/171_nest_rotation_unlocks_tight_fit.json"
+    },
+    {
+      "id": "172_nest_multi_sheet_batch_production",
+      "category": "sheet_nesting",
+      "description": "Multi-sheet batch nesting of 45 mixed mechanical plates across 1000x2000 mm stock with zero overlaps and exact polygon area conservation",
+      "fixture": "fixtures/172_nest_multi_sheet_batch_production.json"
+    },
+    {
+      "id": "173_nest_non_rectangular_l_and_u_polygons",
+      "category": "sheet_nesting",
+      "description": "Non-rectangular L-bracket and T-plate 2D polygons packed with AutoBest verifying true polygon utilization, zero polygon overlaps, and 100% bounds",
+      "fixture": "fixtures/173_nest_non_rectangular_l_and_u_polygons.json"
+    },
+    {
+      "id": "174_nest_svg_and_dxf_r12_roundtrip_export",
+      "category": "sheet_nesting",
+      "description": "Ready-to-cut nested sheet exported to standalone SVG and layered AutoCAD DXF R12 (AC1009), validated via validate_dxf_r12 and re-imported via import_dxf_2d",
+      "fixture": "fixtures/174_nest_svg_and_dxf_r12_roundtrip_export.json"
+    },
+    {
+      "id": "175_nest_from_dxf_import_and_heuristics",
+      "category": "sheet_nesting",
+      "description": "External DXF flat pattern imported via NestPartSpec::from_dxf and packed deterministically across BSSF, BAF, BottomLeft, and AutoBest heuristics",
+      "fixture": "fixtures/175_nest_from_dxf_import_and_heuristics.json"
+    },
+    {
+      "id": "176_modal_security_indefinite_nonspd_and_bounds",
+      "category": "security_hardening",
+      "description": "Adversarial modal rejection: non-SPD mass matrix, asymmetric K, indefinite negative K, zero mass, NaN parameters, and element count overflow",
+      "fixture": "fixtures/176_modal_security_indefinite_nonspd_and_bounds.json"
+    },
+    {
+      "id": "177_piping_security_zero_diam_reversal_nan",
+      "category": "security_hardening",
+      "description": "Adversarial piping rejection: zero diameter, negative flow, 180 deg hairpin bend reversal, zero-length segment, efficiency > 1, and NaN waypoint",
+      "fixture": "fixtures/177_piping_security_zero_diam_reversal_nan.json"
+    },
+    {
+      "id": "178_nest_security_oversized_zero_area_overflow",
+      "category": "security_hardening",
+      "description": "Adversarial nesting rejection: oversized part, zero-area collinear polygon, negative kerf, margin >= width/2, single-sheet overflow, instance cap",
+      "fixture": "fixtures/178_nest_security_oversized_zero_area_overflow.json"
+    },
+    {
+      "id": "179_e2e_sheetmetal_unfold_to_nest_dxf_svg",
+      "category": "multidiscipline_e2e",
+      "description": "Unified Sheet-Metal -> Unfold -> Laser-Cut Nesting -> DXF/SVG pipeline: 3 folded brackets (L/U/Z) unfolded with K-factor & 40 bend lines nested onto 1220x2440 sheet",
+      "fixture": "fixtures/179_e2e_sheetmetal_unfold_to_nest_dxf_svg.json"
+    },
+    {
+      "id": "180_e2e_frame_fea_modal_vibration_step_bom",
+      "category": "multidiscipline_e2e",
+      "description": "Unified Mechanical Pipeline: steel gantry portal frame -> Static 2D FEA -> Modal Vibration Eigen-Analysis -> 3D CAD Assembly BOM + STEP AP242 export",
+      "fixture": "fixtures/180_e2e_frame_fea_modal_vibration_step_bom.json"
+    },
+    {
+      "id": "181_e2e_piping_hydraulics_thermal_and_3d_glb",
+      "category": "multidiscipline_e2e",
+      "description": "Unified Thermo-Fluid Pipeline: 3D hot-water piping hydraulics (Colebrook-White + pump power) + radial insulated pipe heat loss + watertight GLB export",
+      "fixture": "fixtures/181_e2e_piping_hydraulics_thermal_and_3d_glb.json"
+    },
+    {
+      "id": "182_bench_pass9_modal_piping_nest_pipeline",
+      "category": "benchmark",
+      "description": "Full Pass-9 Multi-Discipline Benchmark: 16-element cantilever modal eigen-solver + parallel 2-branch piping network + 24-part sheet-metal unfold-to-nest DXF/SVG",
+      "fixture": "fixtures/182_bench_pass9_modal_piping_nest_pipeline.json"
     }
   ]
 }
