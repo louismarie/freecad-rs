@@ -1652,3 +1652,201 @@ fn cli_pass12_disk_cam_tolerance_mc_and_mesh_repair_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_laminate_surface_cam_and_drives_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_freecad-rs");
+    let dir = std::env::temp_dir().join(format!("freecad_rs_cli_pass13_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. Composite CLT `laminate --layup "[0/45/-45/90]s"` + 3D plate STEP export
+    let lam_out = dir.join("laminate_report.json");
+    let lam_step = dir.join("laminate_plate.step");
+    let out_lam = Command::new(bin)
+        .args([
+            "laminate",
+            "--layup",
+            "[0/45/-45/90]s",
+            "--preset",
+            "t300",
+            "--ply-thickness",
+            "0.125",
+            "--nx",
+            "150.0",
+            "--mesh",
+            lam_step.to_str().unwrap(),
+            "-o",
+            lam_out.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_lam.status.success(),
+        "laminate CLI failed: {}",
+        String::from_utf8_lossy(&out_lam.stderr)
+    );
+    let lam_stdout = String::from_utf8_lossy(&out_lam.stdout);
+    assert!(lam_stdout.contains("\"is_symmetric_matrix\": true"));
+    assert!(lam_stdout.contains("\"is_quasi_isotropic_in_plane\": true"));
+    assert!(lam_stdout.contains("\"fpf_tsai_wu_rf\""));
+    assert!(lam_out.exists() && lam_step.exists());
+    assert!(
+        freecad_rs_core::parse_and_validate_step(&fs::read_to_string(&lam_step).unwrap())
+            .unwrap()
+            .valid
+    );
+
+    // 2. 3-Axis Ball-End Surface Finishing CAM (`surface-cam`) -> GRBL G-code + SVG + surface STL
+    let scam_spec = dir.join("dome_cam.json");
+    let scam_nc = dir.join("dome_finish.nc");
+    let scam_svg = dir.join("dome_finish.svg");
+    let scam_stl = dir.join("dome_surface.stl");
+    fs::write(
+        &scam_spec,
+        r#"{
+          "name": "cli_dome_finish",
+          "target": {
+            "type": "spherical_dome",
+            "sphere_radius_mm": 25.0,
+            "dome_height_mm": 10.0,
+            "base_z_mm": 0.0,
+            "margin_mm": 2.0
+          },
+          "tool": {
+            "ball_radius_mm": 4.0,
+            "feed_rate_mm_min": 1200.0,
+            "plunge_rate_mm_min": 300.0,
+            "spindle_rpm": 12000.0
+          },
+          "strategy": {
+            "type": "raster_parallel",
+            "stepover_mm": 2.5,
+            "zigzag": true,
+            "sample_step_mm": 2.0
+          },
+          "dialect": "grbl"
+        }"#,
+    )
+    .unwrap();
+    let out_scam = Command::new(bin)
+        .args([
+            "surface-cam",
+            scam_spec.to_str().unwrap(),
+            "-o",
+            scam_nc.to_str().unwrap(),
+            "--svg",
+            scam_svg.to_str().unwrap(),
+            "--surface-mesh",
+            scam_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_scam.status.success(),
+        "surface-cam CLI failed: {}",
+        String::from_utf8_lossy(&out_scam.stderr)
+    );
+    let scam_stdout = String::from_utf8_lossy(&out_scam.stdout);
+    assert!(scam_stdout.contains("\"gouge_free\": true"));
+    assert!(scam_stdout.contains("\"gouge_count\": 0"));
+    assert!(scam_nc.exists() && scam_svg.exists() && scam_stl.exists());
+    let gcode = fs::read_to_string(&scam_nc).unwrap();
+    assert!(gcode.contains("G0 ") && gcode.contains("G1 ") && gcode.contains("M30"));
+
+    // 3. Planetary Gearbox & Belt Drive (`drive`) -> watertight STL & STEP AP242 assemblies
+    let planet_spec = dir.join("planetary.json");
+    let planet_step = dir.join("planetary.step");
+    fs::write(
+        &planet_spec,
+        r#"{
+          "name": "cli_planetary_4to1",
+          "module_mm": 2.0,
+          "sun_teeth": 18,
+          "planet_teeth": 18,
+          "ring_teeth": 54,
+          "planet_count": 3,
+          "face_width_mm": 12.0,
+          "mode": "ring_fixed_sun_input",
+          "input_rpm": 1200.0,
+          "input_torque_nm": 15.0
+        }"#,
+    )
+    .unwrap();
+    let out_pl = Command::new(bin)
+        .args([
+            "drive",
+            planet_spec.to_str().unwrap(),
+            "--mesh",
+            planet_step.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_pl.status.success(),
+        "planetary drive CLI failed: {}",
+        String::from_utf8_lossy(&out_pl.stderr)
+    );
+    let pl_stdout = String::from_utf8_lossy(&out_pl.stdout);
+    assert!(pl_stdout.contains("\"all_valid\": true"));
+    assert!(pl_stdout.contains("\"assembly_watertight\": true"));
+    assert!(pl_stdout.contains("\"collision_free\": true"));
+    assert!(planet_step.exists());
+    assert!(
+        freecad_rs_core::parse_and_validate_step(&fs::read_to_string(&planet_step).unwrap())
+            .unwrap()
+            .valid
+    );
+
+    let belt_spec = dir.join("vbelt.json");
+    let belt_stl = dir.join("vbelt.stl");
+    fs::write(
+        &belt_spec,
+        r#"{
+          "name": "cli_vbelt_drive",
+          "belt": {
+            "type": "v_belt",
+            "groove_angle_deg": 38.0,
+            "friction_coeff": 0.30,
+            "belt_mass_per_m_kg": 0.115,
+            "max_tension_n": 550.0,
+            "belt_width_mm": 13.0,
+            "belt_height_mm": 8.0
+          },
+          "driver_pitch_diameter_mm": 100.0,
+          "driven_pitch_diameter_mm": 220.0,
+          "geometry": { "mode": "center_distance", "center_distance_mm": 380.0 },
+          "belt_count": 1,
+          "driver_rpm": 1450.0,
+          "transmitted_power_w": 1800.0,
+          "driver_bore_diameter_mm": 24.0,
+          "driven_bore_diameter_mm": 32.0
+        }"#,
+    )
+    .unwrap();
+    let out_belt = Command::new(bin)
+        .args([
+            "drive",
+            belt_spec.to_str().unwrap(),
+            "--mesh",
+            belt_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_belt.status.success(),
+        "belt drive CLI failed: {}",
+        String::from_utf8_lossy(&out_belt.stderr)
+    );
+    let belt_stdout = String::from_utf8_lossy(&out_belt.stdout);
+    assert!(belt_stdout.contains("\"assembly_watertight\": true"));
+    assert!(belt_stl.exists());
+    let belt_mesh = freecad_rs_core::read_stl_auto(&fs::read(&belt_stl).unwrap()).unwrap();
+    assert!(freecad_rs_core::analyze_mesh(&belt_mesh).watertight);
+
+    let _ = fs::remove_dir_all(&dir);
+}

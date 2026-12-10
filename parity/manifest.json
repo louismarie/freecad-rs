@@ -1682,6 +1682,216 @@
       "category": "benchmark",
       "description": "Full Pass-12 Multi-Discipline Benchmark: C3 4-5-6-7 disk cam 3D/DXF + 100,000-sample Xoshiro256** tolerance stack-up + 32-edge open-cap noisy cylinder mesh healing",
       "fixture": "fixtures/280_bench_pass12_cam_tolerance_100k_mesh_repair.json"
+    },
+    {
+      "id": "281_clt_orthotropic_q_and_rotated_qbar_invariants",
+      "category": "composite_laminate",
+      "description": "Exact orthotropic reduced stiffness [Q], rotated [Q_bar(theta)] Tsai-Pagano rotational invariants across -45..90 deg, and isotropic plate limit D = E*h^3/(12*(1-nu^2))",
+      "fixture": "fixtures/281_clt_orthotropic_q_and_rotated_qbar_invariants.json"
+    },
+    {
+      "id": "282_clt_quasi_isotropic_symmetric_abd_b_zero",
+      "category": "composite_laminate",
+      "description": "Aerospace symmetric quasi-isotropic [0/45/-45/90]s and [0/60/-60]s laminates verifying [B]==0, balanced A16=A26=0, in-plane isotropy Ex=Ey & Gxy=Ex/(2*(1+nu)), anisotropic [D], and [ABD]*[abd]==I6",
+      "fixture": "fixtures/282_clt_quasi_isotropic_symmetric_abd_b_zero.json"
+    },
+    {
+      "id": "283_clt_unsymmetric_crossply_b_coupling_warping",
+      "category": "composite_laminate",
+      "description": "Unsymmetric cross-ply [0/90] verifying exact closed-form B11 = -B22 = -t^2/2*(Q11-Q22) coupling matrix and saddle curvature warping under pure uniaxial membrane tension Nx",
+      "fixture": "fixtures/283_clt_unsymmetric_crossply_b_coupling_warping.json"
+    },
+    {
+      "id": "284_clt_angle_ply_balanced_vs_unbalanced_shear_coupling",
+      "category": "composite_laminate",
+      "description": "Balanced symmetric [+30/-30]s (zero membrane shear-extension coupling A16=0, non-zero bend-twist D16!=0) vs unbalanced [+30/+30]s strong extension-shear coupling",
+      "fixture": "fixtures/284_clt_angle_ply_balanced_vs_unbalanced_shear_coupling.json"
+    },
+    {
+      "id": "285_clt_pure_bending_stress_profile_and_clapeyron",
+      "category": "composite_laminate",
+      "description": "Symmetric [0/90]s under pure bending Mx: zero midplane strain, discontinuous ply-interface stress jump, exact through-thickness [N, M] integration, and Clapeyron strain energy balance",
+      "fixture": "fixtures/285_clt_pure_bending_stress_profile_and_clapeyron.json"
+    },
+    {
+      "id": "286_clt_uniaxial_fpf_exact_tsai_wu_hill_maxstress",
+      "category": "composite_laminate",
+      "description": "Unidirectional AS4/3501-6 elementary tension, compression, transverse, and shear tests verifying exact Tsai-Wu, Tsai-Hill, and Maximum-Stress reserve factors and failure modes",
+      "fixture": "fixtures/286_clt_uniaxial_fpf_exact_tsai_wu_hill_maxstress.json"
+    },
+    {
+      "id": "287_clt_off_axis_combined_biaxial_shear_fpf",
+      "category": "composite_laminate",
+      "description": "Aerospace [0/45/-45/90]s combined 6-DOF load and [45]_4 tension vs compression asymmetry verifying exact FI(RF * load) == 1.0 homogeneity for Tsai-Wu and Tsai-Hill",
+      "fixture": "fixtures/287_clt_off_axis_combined_biaxial_shear_fpf.json"
+    },
+    {
+      "id": "288_clt_isotropic_von_mises_equivalence",
+      "category": "composite_laminate",
+      "description": "Isotropic Al 6061-T6 laminate under combined biaxial, shear, and bending proving exact reduction of Tsai-Hill and Tsai-Wu (F12*=-0.5) reserve factors to von Mises yield",
+      "fixture": "fixtures/288_clt_isotropic_von_mises_equivalence.json"
+    },
+    {
+      "id": "289_clt_layup_shorthand_parser_and_material_presets",
+      "category": "composite_laminate",
+      "description": "Aerospace layup shorthand parser ([0/45/-45/90]s, [0/\u00b145/90]s, [0/90]2s, [0_2/90_bar]s), all 6 built-in composite presets, and watertight 3D laminate plate mesh (Euler=2)",
+      "fixture": "fixtures/289_clt_layup_shorthand_parser_and_material_presets.json"
+    },
+    {
+      "id": "290_clt_thermal_residual_warping_unsymmetric",
+      "category": "composite_laminate",
+      "description": "Autoclave cure cool-down (-150 degC) thermal residual stresses: symmetric [0/90]s remains flat with self-equilibrating matrix tension while unsymmetric [0/90] warps into exact saddle",
+      "fixture": "fixtures/290_clt_thermal_residual_warping_unsymmetric.json"
+    },
+    {
+      "id": "291_scam_scallop_height_exact_and_stepover_inverse",
+      "category": "surface_cam_3axis",
+      "description": "Exact ball-end scallop/cusp height h = R - sqrt(R^2 - (s/2)^2) and inverse stepover s = 2*sqrt(2*R*h - h^2) verified across radii R = 1..15 mm",
+      "fixture": "fixtures/291_scam_scallop_height_exact_and_stepover_inverse.json"
+    },
+    {
+      "id": "292_scam_spherical_dome_raster_zero_gouge_gcode",
+      "category": "surface_cam_3axis",
+      "description": "3-axis ball-end raster parallel finishing over spherical dome verifying exact concentric R_dome+R_ball CL envelope, exact scallop height, 0 gouges, and clean GRBL G0/G1 G-code",
+      "fixture": "fixtures/292_scam_spherical_dome_raster_zero_gouge_gcode.json"
+    },
+    {
+      "id": "293_scam_spherical_dome_waterline_constant_z",
+      "category": "surface_cam_3axis",
+      "description": "3-axis ball-end constant-Z waterline finishing over spherical dome verifying strict constant-Z closed circular contours, 0 gouges, and Fanuc G0/G1 G-code",
+      "fixture": "fixtures/293_scam_spherical_dome_waterline_constant_z.json"
+    },
+    {
+      "id": "294_scam_cylindrical_concave_fillet_zero_gouge",
+      "category": "surface_cam_3axis",
+      "description": "Concave cylindrical fillet machined with both fitting ball (R < R_fillet) and oversized ball (R > R_fillet) verifying exact concentric offset & automatic gouge-free rim bridging (0 gouges)",
+      "fixture": "fixtures/294_scam_cylindrical_concave_fillet_zero_gouge.json"
+    },
+    {
+      "id": "295_scam_saddle_hyperbolic_paraboloid_raster_waterline",
+      "category": "surface_cam_3axis",
+      "description": "Hyperbolic paraboloid saddle (simultaneous concave X + convex Y curvature) finished with 45-deg raster parallel and constant-Z waterline verifying 0 gouges",
+      "fixture": "fixtures/295_scam_saddle_hyperbolic_paraboloid_raster_waterline.json"
+    },
+    {
+      "id": "296_scam_naca_2412_airfoil_wing_surface_finishing",
+      "category": "surface_cam_3axis",
+      "description": "Cambered NACA 2412 tapered wing surface verifying exact 2% camber / 12% thickness, auto-computed stepover from target scallop, 0 gouges, GRBL G-code, and watertight 3D wing solid",
+      "fixture": "fixtures/296_scam_naca_2412_airfoil_wing_surface_finishing.json"
+    },
+    {
+      "id": "297_scam_bspline_nurbs_freeform_surface_finishing",
+      "category": "surface_cam_3axis",
+      "description": "Freeform bicubic B-Spline / NURBS sculpted mold surface machined with both raster parallel and constant-Z waterline verifying 0 gouges and deterministic SVG preview",
+      "fixture": "fixtures/297_scam_bspline_nurbs_freeform_surface_finishing.json"
+    },
+    {
+      "id": "298_scam_gouge_verifier_detects_intentional_gouges",
+      "category": "surface_cam_3axis",
+      "description": "Adversarial independent gouge verifier proof: intentionally lowering CL toolpath by -0.50 mm and -0.05 mm is immediately caught with accurate max_gouge_depth_mm",
+      "fixture": "fixtures/298_scam_gouge_verifier_detects_intentional_gouges.json"
+    },
+    {
+      "id": "299_scam_zigzag_vs_oneway_cycle_time_and_fanuc_gcode",
+      "category": "surface_cam_3axis",
+      "description": "ZigZag vs OneWay raster parallel comparison verifying identical scallop & 0 gouges, reduced rapid travel & faster cycle time for ZigZag, and valid GRBL + Fanuc G-code dialects",
+      "fixture": "fixtures/299_scam_zigzag_vs_oneway_cycle_time_and_fanuc_gcode.json"
+    },
+    {
+      "id": "300_scam_stepover_refinement_scallop_convergence",
+      "category": "surface_cam_3axis",
+      "description": "Stepover halving (4 -> 2 -> 1 mm) verifying ~4x quadratic scallop height convergence h ~ s^2/(8R) and proportional cutting path scaling with 0 gouges",
+      "fixture": "fixtures/300_scam_stepover_refinement_scallop_convergence.json"
+    },
+    {
+      "id": "301_drive_planetary_fixed_ring_ratio_phasing_3d",
+      "category": "power_drives",
+      "description": "Fixed-ring 4:1 planetary gearbox (Zs=18, Zp=18, Zr=54, Np=3) verifying coaxial/phasing/clearance, exact Willis ratio & torque, Lewis bending SF, watertight 3D assembly & 0 gear collisions",
+      "fixture": "fixtures/301_drive_planetary_fixed_ring_ratio_phasing_3d.json"
+    },
+    {
+      "id": "302_drive_planetary_all_six_modes_willis_exact",
+      "category": "power_drives",
+      "description": "All 6 epicyclic planetary fixed-member modes (fixed ring, fixed carrier, fixed sun) verifying exact Willis ratios, direction reversal, reciprocal pairs, and member RPMs",
+      "fixture": "fixtures/302_drive_planetary_all_six_modes_willis_exact.json"
+    },
+    {
+      "id": "303_drive_planetary_phasing_and_clearance_enforcement",
+      "category": "power_drives",
+      "description": "Strict enforcement of coaxiality Zr=Zs+2Zp, assembly phasing (Zs+Zr)%Np==0, and adjacent planet tip clearance (Zp+2) < (Zs+Zp)*sin(pi/Np)",
+      "fixture": "fixtures/303_drive_planetary_phasing_and_clearance_enforcement.json"
+    },
+    {
+      "id": "304_drive_planetary_4_and_5_planet_load_sharing",
+      "category": "power_drives",
+      "description": "3-planet vs 5-planet heavy epicyclic reducer verifying proportional per-planet tangential load & Lewis bending stress reduction plus watertight collision-free 5-planet 3D assembly",
+      "fixture": "fixtures/304_drive_planetary_4_and_5_planet_load_sharing.json"
+    },
+    {
+      "id": "305_drive_vbelt_center_length_wrap_tensions_exact",
+      "category": "power_drives",
+      "description": "A-section V-belt drive verifying exact trigonometric pitch length, theta1+theta2=360 deg, wedge friction mu/sin(19 deg), centrifugal tension Fc, Euler-Eytelwein (T1, T2) & rated power",
+      "fixture": "fixtures/305_drive_vbelt_center_length_wrap_tensions_exact.json"
+    },
+    {
+      "id": "306_drive_vbelt_given_pitch_length_center_distance_inverse",
+      "category": "power_drives",
+      "description": "Inverse open-belt synthesis from standard belt pitch length L solving exact center distance C via Newton-Raphson (residual < 1e-10 mm) with forward/inverse round-trip",
+      "fixture": "fixtures/306_drive_vbelt_given_pitch_length_center_distance_inverse.json"
+    },
+    {
+      "id": "307_drive_timing_belt_synchronous_teeth_in_mesh",
+      "category": "power_drives",
+      "description": "Synchronous HTD 5M timing belt (Z=24/60, L=900 mm / 180 teeth) verifying exact zero-slip 2.5:1 ratio, teeth-in-mesh >= 6, tensions (T1, T2), and watertight 3D toothed assembly",
+      "fixture": "fixtures/307_drive_timing_belt_synchronous_teeth_in_mesh.json"
+    },
+    {
+      "id": "308_drive_vbelt_vs_flat_belt_wedge_capacity",
+      "category": "power_drives",
+      "description": "V-belt (38 deg wedge groove) vs identical flat belt proving wedge friction amplification delivers higher rated power, lower slack tension T2, and lower shaft radial bearing load",
+      "fixture": "fixtures/308_drive_vbelt_vs_flat_belt_wedge_capacity.json"
+    },
+    {
+      "id": "309_drive_vbelt_high_speed_centrifugal_optimum",
+      "category": "power_drives",
+      "description": "High-speed belt centrifugal power curve verifying exact maximum transmissible power peak at v_opt = sqrt(T_max / (3*m')) where Fc = T_max / 3",
+      "fixture": "fixtures/309_drive_vbelt_high_speed_centrifugal_optimum.json"
+    },
+    {
+      "id": "310_drive_belt_and_planetary_3d_stl_step_roundtrip",
+      "category": "power_drives",
+      "description": "Watertight 3D dual V-belt pulley+belt assembly and 3-planet epicyclic gearbox verified through binary STL & STEP AP242 round-trip with exact Euler characteristics",
+      "fixture": "fixtures/310_drive_belt_and_planetary_3d_stl_step_roundtrip.json"
+    },
+    {
+      "id": "311_laminate_security_edges",
+      "category": "security_hardening",
+      "description": "Adversarial composite CLT rejection: empty plies, >512 ply DoS, thermodynamically impossible nu12, |F12*|>=1, negative/NaN thickness/load, malformed layup codes, and missing material",
+      "fixture": "fixtures/311_laminate_security_edges.json"
+    },
+    {
+      "id": "312_surface_cam_security_edges",
+      "category": "security_hardening",
+      "description": "Adversarial 3-axis surface CAM rejection: non-positive ball radius, stepover >= 2*R, target_scallop > R, invalid NACA codes, dome_height > radius, and pass-count DoS cap",
+      "fixture": "fixtures/312_surface_cam_security_edges.json"
+    },
+    {
+      "id": "313_drives_security_edges",
+      "category": "security_hardening",
+      "description": "Adversarial planetary & belt drive rejection: <8 teeth, 0 planets, C <= (D1+D2)/2, impossible short belt length, belt centrifugal overspeed Fc >= T_max, and invalid groove angle",
+      "fixture": "fixtures/313_drives_security_edges.json"
+    },
+    {
+      "id": "314_e2e_aerospace_wing_clt_surface_cam_and_actuator_drive",
+      "category": "multidiscipline_e2e",
+      "description": "Full Aerospace Wing & Flap Actuator Pipeline: IM7/8552 [0/\u00b145/90]2s CLT Tsai-Wu verification -> 3-axis NACA 2412 mold CAM (0 gouges, GRBL) -> 8:1 HTD-5M belt + 3-planet watertight STEP AP242 actuator",
+      "fixture": "fixtures/314_e2e_aerospace_wing_clt_surface_cam_and_actuator_drive.json"
+    },
+    {
+      "id": "315_bench_pass13_clt_surface_cam_planetary_belt",
+      "category": "benchmark",
+      "description": "Full Pass-13 Multi-Discipline Benchmark: 8-ply CLT [A][B][D] + Tsai-Wu/Tsai-Hill + 3-axis ball-end spherical dome CAM & gouge verifier + 3-planet watertight gearbox & V-belt 3D assemblies",
+      "fixture": "fixtures/315_bench_pass13_clt_surface_cam_planetary_belt.json"
     }
   ]
 }

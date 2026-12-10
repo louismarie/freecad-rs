@@ -3,39 +3,43 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
     analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
-    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_arch_building, build_sheet_metal,
-    build_sheet_metal_enclosure, calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties,
-    decimate_mesh_clustering, decimate_mesh_qem, design_bolted_flange, design_compression_spring,
-    design_torsion_spring, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
-    export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
-    export_bom_markdown, export_cam_svg, export_disk_cam_dxf, export_disk_cam_svg,
-    export_drawing_dxf, export_drawing_svg, export_exploded_glb, export_exploded_svg,
-    export_flat_pattern_dxf, export_flat_pattern_svg, export_nest_dxf, export_nest_svg,
-    export_plane_fea_svg, export_section_svg, export_step, export_step_ap242_with_pmi,
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_arch_building,
+    build_laminate_plate_mesh, build_sheet_metal, build_sheet_metal_enclosure,
+    calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
+    decimate_mesh_qem, design_bolted_flange, design_compression_spring, design_torsion_spring,
+    diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve, export_arch_floorplan_dxf,
+    export_arch_floorplan_svg, export_bom_csv, export_bom_json, export_bom_markdown,
+    export_cam_svg, export_disk_cam_dxf, export_disk_cam_svg, export_drawing_dxf,
+    export_drawing_svg, export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf,
+    export_flat_pattern_svg, export_nest_dxf, export_nest_svg, export_plane_fea_svg,
+    export_section_svg, export_step, export_step_ap242_with_pmi, export_surface_cam_svg,
     extract_step_pmi, generate_cam_toolpaths, generate_gcode, generate_notched_plate_mesh,
     generate_plate_with_hole_mesh, generate_quarter_plate_with_hole_mesh, generate_rect_plate_mesh,
-    heal_mesh, iges_to_pad, import_dxf_2d, import_step_mesh, import_step_mesh_with_options,
-    make_din625_ball_bearing, make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer,
-    material_by_name, nest_parts, parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes,
-    read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal,
-    solve_composite_wall, solve_cylindrical_pipe, solve_fea_modal, solve_fea_model,
-    solve_fin_heatsink, solve_frame_fea, solve_gear_train, solve_modal_matrices,
-    solve_pipe_network, solve_pipe_run, solve_plane_fea, solve_planetary_gearbox,
-    solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid, subdivide_loop,
-    synthesize_compound_gear_train, synthesize_disk_cam, validate_dxf_r12, validate_svg_drawing,
-    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
-    write_stl_binary, ArchBuildingSpec, Assembly, BeamLoadSpec, BeamModalSpec, BeamSupportCase,
-    BendingAxis, BoltedFlangeSpec, CamJobSpec, CamToolParams, CompositeWallSpec,
-    CompoundGearTrainSpec, CompressionSpringSpec, CylindricalPipeSpec, DiagonalPattern,
-    Din625BearingSpec, DiskCamSpec, Document, DrawingOptions, DxfImportOptions, FeaModalSpec,
-    FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec, HoldingTabs,
-    HoleFillStrategy, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec,
-    Iso7089WasherSpec, KinematicChain, MeshHealOptions, MonteCarloPrng, NestJobSpec,
+    generate_surface_cam_toolpath, heal_mesh, iges_to_pad, import_dxf_2d, import_step_mesh,
+    import_step_mesh_with_options, make_din625_ball_bearing, make_iso4017_hex_bolt,
+    make_iso4032_hex_nut, make_iso7089_washer, material_by_name, nest_parts, parse_iges,
+    project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj,
+    read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal, solve_composite_wall,
+    solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_frame_fea,
+    solve_gear_train, solve_laminate, solve_modal_matrices, solve_pipe_network, solve_pipe_run,
+    solve_plane_fea, solve_planetary_gearbox, solve_spring_mass_modal, solve_thermal_2d_grid,
+    solve_thermal_3d_grid, subdivide_loop, surface_target_to_mesh, synthesize_belt_drive,
+    synthesize_compound_gear_train, synthesize_disk_cam, synthesize_planetary_drive,
+    validate_dxf_r12, validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes, write_glb,
+    write_gltf, write_obj, write_stl_ascii, write_stl_binary, ArchBuildingSpec, Assembly,
+    BeamLoadSpec, BeamModalSpec, BeamSupportCase, BeltDriveSpec, BendingAxis, BoltedFlangeSpec,
+    CamJobSpec, CamToolParams, CompositeMaterialPreset, CompositeWallSpec, CompoundGearTrainSpec,
+    CompressionSpringSpec, CylindricalPipeSpec, DiagonalPattern, Din625BearingSpec, DiskCamSpec,
+    Document, DrawingOptions, DxfImportOptions, FeaModalSpec, FeaModelSpec, FinHeatSinkSpec,
+    FourBarLinkage, FrameFeaModelSpec, GCodeDialect, GearTrainSpec, HoldingTabs, HoleFillStrategy,
+    IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec,
+    KinematicChain, LaminateLoads, LaminateSpec, MeshHealOptions, MonteCarloPrng, NestJobSpec,
     PipeNetworkSpec, PipeRunSpec, PlaneAnalysisMode, PlaneFeaModelSpec, PlaneMesh2D, PlaneSupport,
-    PlaneSvgOptions, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis,
-    SectionPlane, SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions, SliderCrankMechanism,
-    SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema, ThermalGrid2DSpec,
-    ThermalGrid3DSpec, ToleranceChainSpec, TorsionSpringSpec, Transform3D, TriangleMesh, Vec3,
+    PlaneSvgOptions, PlanetaryDriveSpec, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView,
+    RevolveAxis, SectionPlane, SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions,
+    SliderCrankMechanism, SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema,
+    SurfaceCamJobSpec, ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, TorsionSpringSpec,
+    Transform3D, TriangleMesh, Vec3,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,6 +118,44 @@ enum CliTolerancePrng {
     Xoshiro256ss,
     Pcg64,
     Splitmix64,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliGCodeDialect {
+    Grbl,
+    Fanuc,
+}
+
+impl From<CliGCodeDialect> for GCodeDialect {
+    fn from(v: CliGCodeDialect) -> Self {
+        match v {
+            CliGCodeDialect::Grbl => GCodeDialect::Grbl,
+            CliGCodeDialect::Fanuc => GCodeDialect::Fanuc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliCompositePreset {
+    T300,
+    As4,
+    Im7,
+    Eglass,
+    Kevlar,
+    Al6061,
+}
+
+impl From<CliCompositePreset> for CompositeMaterialPreset {
+    fn from(v: CliCompositePreset) -> Self {
+        match v {
+            CliCompositePreset::T300 => CompositeMaterialPreset::CarbonEpoxyT3005208,
+            CliCompositePreset::As4 => CompositeMaterialPreset::CarbonEpoxyAs435016,
+            CliCompositePreset::Im7 => CompositeMaterialPreset::CarbonEpoxyIm78552,
+            CliCompositePreset::Eglass => CompositeMaterialPreset::EGlassEpoxy,
+            CliCompositePreset::Kevlar => CompositeMaterialPreset::Kevlar49Epoxy,
+            CliCompositePreset::Al6061 => CompositeMaterialPreset::IsotropicAl6061,
+        }
+    }
 }
 
 impl From<CliTolerancePrng> for MonteCarloPrng {
@@ -1020,6 +1062,124 @@ enum Command {
         output: Option<PathBuf>,
 
         /// Emit machine-readable JSON flange report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Composite Classical Lamination Theory (CLT) [A][B][D] stiffness + Tsai-Wu / Tsai-Hill / Maximum-Stress First-Ply Failure (FPF) solver
+    Laminate {
+        /// Optional path to LaminateSpec JSON file (omit when using --layup)
+        spec: Option<PathBuf>,
+
+        /// Standard aerospace layup code shorthand (e.g. "[0/45/-45/90]s", "[0/90]2s")
+        #[arg(long)]
+        layup: Option<String>,
+
+        /// Built-in composite material preset used with --layup (default t300)
+        #[arg(long, value_enum, default_value_t = CliCompositePreset::T300)]
+        preset: CliCompositePreset,
+
+        /// Uniform ply thickness in mm when using --layup (default 0.125)
+        #[arg(long, default_value_t = 0.125)]
+        ply_thickness: f64,
+
+        /// Optional in-plane force resultant Nx (N/mm) override
+        #[arg(long)]
+        nx: Option<f64>,
+
+        /// Optional in-plane force resultant Ny (N/mm) override
+        #[arg(long)]
+        ny: Option<f64>,
+
+        /// Optional in-plane shear resultant Nxy (N/mm) override
+        #[arg(long)]
+        nxy: Option<f64>,
+
+        /// Optional bending moment resultant Mx (N*mm/mm) override
+        #[arg(long)]
+        mx: Option<f64>,
+
+        /// Optional bending moment resultant My (N*mm/mm) override
+        #[arg(long)]
+        my: Option<f64>,
+
+        /// Optional twisting moment resultant Mxy (N*mm/mm) override
+        #[arg(long)]
+        mxy: Option<f64>,
+
+        /// Optional uniform cure/operating temperature delta_T (degC) override
+        #[arg(long)]
+        delta_t: Option<f64>,
+
+        /// Optional output watertight 3D laminate plate coupon mesh (.stl, .obj, .glb, .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON CLT report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON CLT report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 3-Axis Ball-End Surface Finishing CAM (Raster Parallel & Constant-Z Waterline) + Scallop/Gouge Verifier & GRBL/Fanuc G-Code
+    SurfaceCam {
+        /// Path to SurfaceCamJobSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output path for 3-axis GRBL/Fanuc G0/G1 G-code (.nc / .gcode)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Optional G-code dialect override (grbl or fanuc)
+        #[arg(long, value_enum)]
+        dialect: Option<CliGCodeDialect>,
+
+        /// Optional top-down XY SVG toolpath preview output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Optional watertight 3D machined surface solid export (.stl, .obj, .glb, .step/.stp)
+        #[arg(long)]
+        surface_mesh: Option<PathBuf>,
+
+        /// Optional JSON report file output path
+        #[arg(long)]
+        report: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON CAM & gouge verification report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Epicyclic Planetary Gearbox & V-Belt / Flat-Belt / Timing-Belt Drive Synthesizer + Watertight 3D STL/STEP Assembly
+    Drive {
+        /// Path to PlanetaryDriveSpec or BeltDriveSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output watertight 3D drive assembly mesh (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON drive engineering report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON drive report on stdout
         #[arg(long)]
         json: bool,
     },
@@ -4261,6 +4421,273 @@ fn run_flange(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_laminate(
+    spec_path: Option<&Path>,
+    layup: Option<&str>,
+    preset: CliCompositePreset,
+    ply_thickness: f64,
+    nx: Option<f64>,
+    ny: Option<f64>,
+    nxy: Option<f64>,
+    mx: Option<f64>,
+    my: Option<f64>,
+    mxy: Option<f64>,
+    delta_t: Option<f64>,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let mut spec = if let Some(path) = spec_path {
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
+        serde_json::from_str::<LaminateSpec>(&raw)
+            .map_err(|e| format!("invalid LaminateSpec JSON: {e}"))?
+    } else if let Some(code) = layup {
+        let mat = CompositeMaterialPreset::from(preset).properties();
+        LaminateSpec::from_layup_code(
+            format!("cli_{code}"),
+            mat,
+            code,
+            ply_thickness,
+            LaminateLoads::default(),
+        )
+        .map_err(|e| format!("invalid layup `{code}`: {e}"))?
+    } else {
+        return Err(
+            "provide either a LaminateSpec JSON file or --layup \"[0/45/-45/90]s\"".to_string(),
+        );
+    };
+
+    if let Some(v) = nx {
+        spec.loads.n_n_per_mm[0] = v;
+    }
+    if let Some(v) = ny {
+        spec.loads.n_n_per_mm[1] = v;
+    }
+    if let Some(v) = nxy {
+        spec.loads.n_n_per_mm[2] = v;
+    }
+    if let Some(v) = mx {
+        spec.loads.m_n_mm_per_mm[0] = v;
+    }
+    if let Some(v) = my {
+        spec.loads.m_n_mm_per_mm[1] = v;
+    }
+    if let Some(v) = mxy {
+        spec.loads.m_n_mm_per_mm[2] = v;
+    }
+    if let Some(v) = delta_t {
+        spec.loads.delta_t_c = v;
+    }
+
+    let report = solve_laminate(&spec).map_err(|e| format!("laminate CLT solve failed: {e}"))?;
+
+    if let Some(mp) = mesh_path {
+        let plate = build_laminate_plate_mesh(&spec, 100.0, 50.0)
+            .map_err(|e| format!("failed to build laminate 3D plate: {e}"))?;
+        write_mesh_output(&plate, &spec.name, mp, false, schema.into())?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Composite CLT `{}`: {} plies (H={:.3}mm) | sym(B==0)={} balanced={} quasi_iso={} | Ex={:.0} Ey={:.0} Gxy={:.0} MPa | FPF RF: Tsai-Wu={:?} (ply {:?}), Tsai-Hill={:?}, MaxStress={:?} ({:?})",
+            report.name,
+            report.ply_count,
+            report.total_thickness_mm,
+            report.is_symmetric_matrix,
+            report.is_balanced,
+            report.is_quasi_isotropic_in_plane,
+            report.ex_eff_mpa,
+            report.ey_eff_mpa,
+            report.gxy_eff_mpa,
+            report.fpf_tsai_wu_rf,
+            report.fpf_tsai_wu_ply,
+            report.fpf_tsai_hill_rf,
+            report.fpf_max_stress_rf,
+            report.fpf_max_stress_mode
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_surface_cam(
+    spec_path: &Path,
+    output: Option<&Path>,
+    dialect_override: Option<CliGCodeDialect>,
+    svg_path: Option<&Path>,
+    surface_mesh_path: Option<&Path>,
+    report_path: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let mut spec: SurfaceCamJobSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid SurfaceCamJobSpec JSON: {e}"))?;
+    if let Some(d) = dialect_override {
+        spec.dialect = d.into();
+    }
+
+    let res = generate_surface_cam_toolpath(&spec)
+        .map_err(|e| format!("3-axis surface CAM failed: {e}"))?;
+
+    if let Some(op) = output {
+        if let Some(parent) = op.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed to create dir `{}`: {e}", parent.display()))?;
+            }
+        }
+        fs::write(op, &res.gcode)
+            .map_err(|e| format!("failed to write G-code `{}`: {e}", op.display()))?;
+    }
+    if let Some(sp) = svg_path {
+        let svg = export_surface_cam_svg(&res);
+        fs::write(sp, svg).map_err(|e| format!("failed to write SVG `{}`: {e}", sp.display()))?;
+    }
+    if let Some(mp) = surface_mesh_path {
+        let mesh = surface_target_to_mesh(&spec.target, 48, 5.0)
+            .map_err(|e| format!("surface mesh tessellation failed: {e}"))?;
+        write_mesh_output(&mesh, &spec.name, mp, false, schema.into())?;
+    }
+    if let Some(rp) = report_path {
+        let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+        fs::write(rp, txt)
+            .map_err(|e| format!("failed to write report `{}`: {e}", rp.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "3-Axis Surface CAM `{}` [{}]: R={:.2}mm step={:.3}mm scallop={:.5}mm | passes={} CL_pts={} | gouges={} (free={}) | cut={:.1}mm time={:.2}min | G-code={} lines",
+            res.report.name,
+            res.report.strategy_name,
+            res.report.ball_radius_mm,
+            res.report.effective_step_mm,
+            res.report.theoretical_scallop_height_mm,
+            res.report.pass_count,
+            res.report.cl_point_count,
+            res.report.gouge_report.gouge_count,
+            res.report.gouge_report.gouge_free,
+            res.report.cutting_distance_mm,
+            res.report.estimated_cycle_time_min,
+            res.report.gcode_line_count
+        );
+    }
+    Ok(())
+}
+
+fn run_drive(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid drive JSON: {e}"))?;
+
+    if val.get("sun_teeth").is_some() {
+        let spec: PlanetaryDriveSpec =
+            serde_json::from_value(val).map_err(|e| format!("invalid PlanetaryDriveSpec: {e}"))?;
+        let res = synthesize_planetary_drive(&spec)
+            .map_err(|e| format!("planetary drive synthesis failed: {e}"))?;
+        if let Some(mp) = mesh_path {
+            let mesh = res
+                .combined_mesh
+                .as_ref()
+                .ok_or_else(|| "build_3d_assembly was false; no 3D mesh generated".to_string())?;
+            write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+        }
+        if let Some(op) = output {
+            let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+            fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Planetary Gearbox `{}` [{:?}]: Zs/Zp/Zr={}/{}/{} Np={} | i={:.4} out_rpm={:.1} out_T={:.2}Nm | phasing_ok={} clearance={:.2}mm | Lewis_SF={:.2} | wt={} collision_free={}",
+                res.report.name,
+                res.report.mode,
+                res.report.constraints.sun_teeth,
+                res.report.constraints.planet_teeth,
+                res.report.constraints.ring_teeth,
+                res.report.constraints.planet_count,
+                res.report.gear_ratio,
+                res.report.output_rpm,
+                res.report.output_torque_nm,
+                res.report.constraints.phasing_ok,
+                res.report.planet_tip_clearance_mm,
+                res.report.min_bending_safety_factor,
+                res.report.assembly_watertight,
+                res.report.collision_free
+            );
+        }
+    } else {
+        let spec: BeltDriveSpec =
+            serde_json::from_value(val).map_err(|e| format!("invalid BeltDriveSpec: {e}"))?;
+        let res = synthesize_belt_drive(&spec)
+            .map_err(|e| format!("belt drive synthesis failed: {e}"))?;
+        if let Some(mp) = mesh_path {
+            let mesh = res
+                .combined_mesh
+                .as_ref()
+                .ok_or_else(|| "build_3d_assembly was false; no 3D mesh generated".to_string())?;
+            write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+        }
+        if let Some(op) = output {
+            let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+            fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Belt Drive `{}` [{} x{}]: D1={:.1} D2={:.1} C={:.2} L={:.2}mm | wrap={:.1}/{:.1}deg | T1={:.1}N T2={:.1}N Fc={:.1}N | P_rated={:.0}W (SF={:.2}) | wt={}",
+                res.report.name,
+                res.report.belt_kind_name,
+                res.report.belt_count,
+                res.report.driver_pitch_diameter_mm,
+                res.report.driven_pitch_diameter_mm,
+                res.report.center_distance_mm,
+                res.report.pitch_length_mm,
+                res.report.driver_wrap_angle_deg,
+                res.report.driven_wrap_angle_deg,
+                res.report.tight_side_tension_t1_n,
+                res.report.slack_side_tension_t2_n,
+                res.report.centrifugal_tension_n,
+                res.report.total_rated_power_w,
+                res.report.power_safety_factor,
+                res.report.assembly_watertight
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -4846,9 +5273,86 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Laminate {
+            spec,
+            layup,
+            preset,
+            ply_thickness,
+            nx,
+            ny,
+            nxy,
+            mx,
+            my,
+            mxy,
+            delta_t,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_laminate(
+            spec.as_deref(),
+            layup.as_deref(),
+            preset,
+            ply_thickness,
+            nx,
+            ny,
+            nxy,
+            mx,
+            my,
+            mxy,
+            delta_t,
+            mesh.as_deref(),
+            schema,
+            output.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::SurfaceCam {
+            spec,
+            output,
+            dialect,
+            svg,
+            surface_mesh,
+            report,
+            schema,
+            json,
+        }) => match run_surface_cam(
+            &spec,
+            output.as_deref(),
+            dialect,
+            svg.as_deref(),
+            surface_mesh.as_deref(),
+            report.as_deref(),
+            schema,
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Drive {
+            spec,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_drive(&spec, mesh.as_deref(), schema, output.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/plane-fea/spring/flange/frame-fea/enclosure/geartrain/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/laminate/surface-cam/drive/plane-fea/spring/flange/frame-fea/enclosure/geartrain/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

@@ -5759,3 +5759,415 @@ proptest! {
         prop_assert_eq!(m.euler_characteristic, 2);
     }
 }
+
+// =============================================================================
+// 13. Pass 13 Unit & Property Tests: Composite CLT, 3-Axis Surface CAM, Drives
+// =============================================================================
+
+#[test]
+fn clt_symmetric_quasi_isotropic_b_zero_and_fpf_exact() {
+    let mat = CompositeMaterialPreset::CarbonEpoxyT3005208.properties();
+    let spec = LaminateSpec::from_layup_code(
+        "aero_quasi_iso",
+        mat,
+        "[0/45/-45/90]s",
+        0.125,
+        LaminateLoads {
+            n_n_per_mm: [200.0, 0.0, 0.0],
+            m_n_mm_per_mm: [0.0, 0.0, 0.0],
+            delta_t_c: 0.0,
+        },
+    )
+    .unwrap();
+    let rep = solve_laminate(&spec).unwrap();
+    assert_eq!(rep.ply_count, 8);
+    assert!((rep.total_thickness_mm - 1.0).abs() < 1e-12);
+    assert!(rep.is_layup_symmetric);
+    assert!(rep.is_symmetric_matrix);
+    assert!(rep.b_max_abs < 1e-10);
+    assert!(rep.is_balanced);
+    assert!(rep.is_quasi_isotropic_in_plane);
+    assert!((rep.ex_eff_mpa - rep.ey_eff_mpa).abs() < 1e-6);
+    let g_iso = rep.ex_eff_mpa / (2.0 * (1.0 + rep.nu_xy_eff));
+    assert!((rep.gxy_eff_mpa - g_iso).abs() / g_iso < 1e-9);
+    assert!(rep.equilibrium_residual < 1e-9);
+
+    // Scaling by Tsai-Wu RF must hit FI == 1.0 exactly
+    let rf_tw = rep.fpf_tsai_wu_rf.unwrap();
+    let mut scaled = spec.clone();
+    scaled.loads.n_n_per_mm[0] *= rf_tw;
+    let rep_fpf = solve_laminate(&scaled).unwrap();
+    assert!((rep_fpf.fpf_tsai_wu_max_fi - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn surface_cam_dome_fillet_naca_zero_gouge_and_adversarial_detection() {
+    let dome_spec = SurfaceCamJobSpec {
+        name: "unit_dome".to_string(),
+        target: SurfaceCamTarget::SphericalDome {
+            sphere_radius_mm: 25.0,
+            dome_height_mm: 12.0,
+            base_z_mm: 0.0,
+            margin_mm: 2.0,
+        },
+        tool: BallEndToolSpec {
+            ball_radius_mm: 4.0,
+            feed_rate_mm_min: 1200.0,
+            plunge_rate_mm_min: 300.0,
+            rapid_rate_mm_min: 3000.0,
+            spindle_rpm: 12000.0,
+            safe_z_clearance_mm: 10.0,
+        },
+        strategy: SurfaceCamStrategy::RasterParallel {
+            stepover_mm: Some(2.5),
+            target_scallop_mm: None,
+            raster_angle_deg: 0.0,
+            zigzag: true,
+            sample_step_mm: 2.0,
+        },
+        dialect: GCodeDialect::Grbl,
+        chord_tolerance_mm: 0.0005,
+        gouge_tolerance_mm: 0.001,
+        verify_grid_resolution: 48,
+    };
+    let res = generate_surface_cam_toolpath(&dome_spec).unwrap();
+    assert!(res.report.gouge_report.gouge_free);
+    assert_eq!(res.report.gouge_report.gouge_count, 0);
+    let exp_h = 4.0 - (16.0_f64 - 1.25 * 1.25).sqrt();
+    assert!((res.report.theoretical_scallop_height_mm - exp_h).abs() < 1e-12);
+    assert!(res.gcode.contains("G0 ") && res.gcode.contains("G1 "));
+
+    // Intentionally gouge by shifting Z down 0.4 mm -> verifier MUST catch it
+    let mut bad_passes = res.passes.clone();
+    for p in &mut bad_passes {
+        for pt in &mut p.points {
+            pt.ball_center.2 -= 0.4;
+            pt.tool_tip.2 -= 0.4;
+        }
+    }
+    let bad_rep =
+        verify_surface_toolpath_gouges(&dome_spec.target, 4.0, &bad_passes, 0.001, 48).unwrap();
+    assert!(!bad_rep.gouge_free);
+    assert!(bad_rep.gouge_count > 0);
+    assert!((bad_rep.max_gouge_depth_mm - 0.4).abs() < 0.02);
+}
+
+#[test]
+fn drives_planetary_and_belt_watertight_stl_step() {
+    let pspec = PlanetaryDriveSpec {
+        name: "unit_planet".to_string(),
+        module_mm: 2.0,
+        sun_teeth: 18,
+        planet_teeth: 18,
+        ring_teeth: 54,
+        planet_count: 3,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 12.0,
+        ring_wall_thickness_mm: Some(6.0),
+        sun_bore_diameter_mm: 10.0,
+        planet_bore_diameter_mm: 8.0,
+        backlash_module_fraction: 0.04,
+        mode: PlanetaryDriveMode::RingFixedSunInput,
+        input_rpm: 1200.0,
+        input_torque_nm: 15.0,
+        efficiency: Some(0.97),
+        load_sharing_factor: None,
+        allowable_bending_stress_mpa: 250.0,
+        strict_assembly_constraints: true,
+        build_3d_assembly: true,
+    };
+    let pres = synthesize_planetary_drive(&pspec).unwrap();
+    assert!((pres.report.gear_ratio - 4.0).abs() < 1e-12);
+    assert!(pres.report.constraints.all_valid);
+    assert!(pres.report.all_parts_watertight);
+    assert!(pres.report.assembly_watertight);
+    assert!(pres.report.collision_free);
+
+    // Belt drive watertight 3D + exact Euler-Eytelwein tensions
+    let bspec = BeltDriveSpec {
+        name: "unit_vbelt".to_string(),
+        belt: BeltKind::vbelt_a(),
+        driver_pitch_diameter_mm: 100.0,
+        driven_pitch_diameter_mm: 200.0,
+        driver_teeth: None,
+        driven_teeth: None,
+        geometry: BeltLengthSpec::CenterDistance {
+            center_distance_mm: 350.0,
+        },
+        belt_count: 1,
+        driver_rpm: 1500.0,
+        transmitted_power_w: 1500.0,
+        service_factor: 1.2,
+        initial_tension_n: None,
+        driver_bore_diameter_mm: 24.0,
+        driven_bore_diameter_mm: 32.0,
+        build_3d_assembly: true,
+    };
+    let bres = synthesize_belt_drive(&bspec).unwrap();
+    assert!(bres.report.all_parts_watertight);
+    assert!(bres.report.assembly_watertight);
+    assert!(
+        (bres.report.driver_wrap_angle_deg + bres.report.driven_wrap_angle_deg - 360.0).abs()
+            < 1e-9
+    );
+    let c_inv = solve_open_belt_center_distance(100.0, 200.0, bres.report.pitch_length_mm).unwrap();
+    assert!((c_inv - 350.0).abs() < 1e-9);
+}
+
+proptest! {
+    #[test]
+    fn prop_clt_symmetric_unsymmetric_abd_and_fpf_invariants(
+        a0 in -90.0f64..90.0,
+        a1 in -90.0f64..90.0,
+        a2 in -90.0f64..90.0,
+        a3 in -90.0f64..90.0,
+        ply_t in 0.08f64..0.5,
+        preset_idx in 0usize..6,
+        nx in -300.0f64..300.0,
+        ny in -300.0f64..300.0,
+        nxy in -150.0f64..150.0,
+        mx in -80.0f64..80.0,
+        my in -80.0f64..80.0,
+        mxy in -40.0f64..40.0
+    ) {
+        let preset = match preset_idx {
+            0 => CompositeMaterialPreset::CarbonEpoxyT3005208,
+            1 => CompositeMaterialPreset::CarbonEpoxyAs435016,
+            2 => CompositeMaterialPreset::CarbonEpoxyIm78552,
+            3 => CompositeMaterialPreset::EGlassEpoxy,
+            4 => CompositeMaterialPreset::Kevlar49Epoxy,
+            _ => CompositeMaterialPreset::IsotropicAl6061,
+        };
+        let mat = preset.properties();
+        let loads = LaminateLoads {
+            n_n_per_mm: [nx, ny, nxy],
+            m_n_mm_per_mm: [mx, my, mxy],
+            delta_t_c: 0.0,
+        };
+        let load_norm = nx.abs().max(ny.abs()).max(nxy.abs()).max(mx.abs()).max(my.abs()).max(mxy.abs());
+        prop_assume!(load_norm > 1.0);
+
+        // 1. Symmetric layup: [B] == 0, exact equilibrium, stress integration & Tsai-Wu / Tsai-Hill RF homogeneity
+        let sym_spec = LaminateSpec::symmetric("prop_sym", mat.clone(), &[a0, a1, a2, a3], ply_t, loads);
+        let sym = solve_laminate(&sym_spec).unwrap();
+        prop_assert!(sym.is_layup_symmetric);
+        prop_assert!(sym.is_symmetric_matrix);
+        prop_assert!(sym.b_relative_norm < 1e-10);
+        prop_assert!(sym.equilibrium_residual < 1e-6 * load_norm.max(1.0));
+        for i in 0..3 {
+            prop_assert!((sym.integrated_n[i] - loads.n_n_per_mm[i]).abs() < 1e-6 * load_norm.max(1.0));
+            prop_assert!((sym.integrated_m[i] - loads.m_n_mm_per_mm[i]).abs() < 1e-6 * load_norm.max(1.0));
+        }
+        // Clapeyron identity: U = 0.5 * (N . eps0 + M . kappa)
+        let ext_work = 0.5
+            * (loads.n_n_per_mm[0] * sym.midplane_strain[0]
+                + loads.n_n_per_mm[1] * sym.midplane_strain[1]
+                + loads.n_n_per_mm[2] * sym.midplane_strain[2]
+                + loads.m_n_mm_per_mm[0] * sym.curvature_per_mm[0]
+                + loads.m_n_mm_per_mm[1] * sym.curvature_per_mm[1]
+                + loads.m_n_mm_per_mm[2] * sym.curvature_per_mm[2]);
+        prop_assert!((sym.strain_energy_per_area - ext_work).abs() <= 1e-7 * ext_work.abs().max(1.0));
+
+        if let Some(rf_tw) = sym.fpf_tsai_wu_rf {
+            prop_assert!(rf_tw > 0.0 && rf_tw.is_finite());
+            let mut scaled = sym_spec.clone();
+            for i in 0..3 {
+                scaled.loads.n_n_per_mm[i] *= rf_tw;
+                scaled.loads.m_n_mm_per_mm[i] *= rf_tw;
+            }
+            let r_fpf = solve_laminate(&scaled).unwrap();
+            prop_assert!((r_fpf.fpf_tsai_wu_max_fi - 1.0).abs() < 1e-6);
+        }
+        if let Some(rf_th) = sym.fpf_tsai_hill_rf {
+            prop_assert!(rf_th > 0.0 && rf_th.is_finite());
+            let mut scaled = sym_spec;
+            for i in 0..3 {
+                scaled.loads.n_n_per_mm[i] *= rf_th;
+                scaled.loads.m_n_mm_per_mm[i] *= rf_th;
+            }
+            let r_fpf = solve_laminate(&scaled).unwrap();
+            prop_assert!((r_fpf.fpf_tsai_hill_max_fi - 1.0).abs() < 1e-6);
+        }
+
+        // 2. Unsymmetric 2-ply layup: exact [ABD] symmetry, equilibrium & reconstructed [N, M]
+        let unsym_spec = LaminateSpec::from_angles("prop_unsym", mat, &[a0, a1], ply_t, loads);
+        let unsym = solve_laminate(&unsym_spec).unwrap();
+        for r in 0..6 {
+            for c in 0..6 {
+                let denom = unsym.abd_matrix[r][c].abs().max(1.0);
+                prop_assert!((unsym.abd_matrix[r][c] - unsym.abd_matrix[c][r]).abs() <= 1e-10 * denom);
+            }
+        }
+        for i in 0..3 {
+            prop_assert!((unsym.integrated_n[i] - loads.n_n_per_mm[i]).abs() < 1e-6 * load_norm.max(1.0));
+            prop_assert!((unsym.integrated_m[i] - loads.m_n_mm_per_mm[i]).abs() < 1e-6 * load_norm.max(1.0));
+        }
+    }
+
+    #[test]
+    fn prop_surface_cam_scallop_and_zero_gouge_invariants(
+        ball_r in 2.0f64..10.0,
+        step_frac in 0.15f64..0.85,
+        kind_idx in 0usize..3,
+        angle_deg in 0.0f64..90.0
+    ) {
+        let step = 2.0 * ball_r * step_frac;
+        let h = ball_end_scallop_height(ball_r, step).unwrap();
+        let exp_h = ball_r - (ball_r * ball_r - 0.25 * step * step).sqrt();
+        prop_assert!((h - exp_h).abs() < 1e-11);
+        let s_back = stepover_for_scallop(ball_r, h).unwrap();
+        prop_assert!((s_back - step).abs() < 1e-9);
+
+        let target = match kind_idx {
+            0 => SurfaceCamTarget::SphericalDome {
+                sphere_radius_mm: 20.0,
+                dome_height_mm: 8.0,
+                base_z_mm: 0.0,
+                margin_mm: 1.5,
+            },
+            1 => SurfaceCamTarget::CylindricalFillet {
+                fillet_radius_mm: 7.0,
+                arc_half_width_mm: 5.5,
+                width_x_mm: 16.0,
+                length_y_mm: 14.0,
+                base_z_mm: 0.0,
+                concave: true,
+            },
+            _ => SurfaceCamTarget::SaddleParaboloid {
+                width_x_mm: 16.0,
+                length_y_mm: 16.0,
+                coeff_x: 0.02,
+                coeff_y: 0.02,
+                base_z_mm: 5.0,
+            },
+        };
+        let stepover = (step).clamp(3.0, 6.0).min(1.8 * ball_r);
+        let spec = SurfaceCamJobSpec {
+            name: "prop_scam".to_string(),
+            target,
+            tool: BallEndToolSpec {
+                ball_radius_mm: ball_r,
+                feed_rate_mm_min: 1000.0,
+                plunge_rate_mm_min: 300.0,
+                rapid_rate_mm_min: 3000.0,
+                spindle_rpm: 12000.0,
+                safe_z_clearance_mm: 8.0,
+            },
+            strategy: SurfaceCamStrategy::RasterParallel {
+                stepover_mm: Some(stepover),
+                target_scallop_mm: None,
+                raster_angle_deg: angle_deg,
+                zigzag: true,
+                sample_step_mm: 4.0,
+            },
+            dialect: GCodeDialect::Grbl,
+            chord_tolerance_mm: 0.0005,
+            gouge_tolerance_mm: 0.002,
+            verify_grid_resolution: 24,
+        };
+        let res = generate_surface_cam_toolpath(&spec).unwrap();
+        prop_assert!(res.report.gouge_report.gouge_free);
+        prop_assert_eq!(res.report.gouge_report.gouge_count, 0);
+        prop_assert!(res.report.estimated_cycle_time_sec > 0.0);
+        prop_assert!(res.gcode.contains("G0 ") && res.gcode.contains("G1 "));
+    }
+
+    #[test]
+    fn prop_planetary_phasing_and_belt_tension_invariants(
+        np in 2u32..=5,
+        k_sun in 4u32..=10,
+        k_planet in 4u32..=8,
+        mode_idx in 0usize..6,
+        d1 in 60.0f64..160.0,
+        d2 in 80.0f64..320.0,
+        c_extra in 40.0f64..300.0,
+        rpm in 300.0f64..2400.0,
+        power in 200.0f64..4000.0,
+        mu in 0.20f64..0.42
+    ) {
+        // Construct guaranteed-valid phased planetary tooth counts: Zs = np * k_sun, Zp = np * k_planet (both >= 8)
+        let zs = np * k_sun;
+        let zp = np * k_planet;
+        let zr = zs + 2 * zp;
+        let chk = check_planetary_constraints(zs, zp, zr, np).unwrap();
+        prop_assert!(chk.coaxial_ok);
+        prop_assert!(chk.phasing_ok);
+        if chk.planet_clearance_ok {
+            let mode = match mode_idx {
+                0 => PlanetaryDriveMode::RingFixedSunInput,
+                1 => PlanetaryDriveMode::RingFixedCarrierInput,
+                2 => PlanetaryDriveMode::CarrierFixedSunInput,
+                3 => PlanetaryDriveMode::CarrierFixedRingInput,
+                4 => PlanetaryDriveMode::SunFixedRingInput,
+                _ => PlanetaryDriveMode::SunFixedCarrierInput,
+            };
+            let pspec = PlanetaryDriveSpec {
+                name: "prop_planet".to_string(),
+                module_mm: 2.0,
+                sun_teeth: zs,
+                planet_teeth: zp,
+                ring_teeth: zr,
+                planet_count: np,
+                pressure_angle_deg: 20.0,
+                face_width_mm: 12.0,
+                ring_wall_thickness_mm: None,
+                sun_bore_diameter_mm: 0.0,
+                planet_bore_diameter_mm: 0.0,
+                backlash_module_fraction: 0.04,
+                mode,
+                input_rpm: rpm,
+                input_torque_nm: 20.0,
+                efficiency: Some(0.97),
+                load_sharing_factor: None,
+                allowable_bending_stress_mpa: 250.0,
+                strict_assembly_constraints: true,
+                build_3d_assembly: false,
+            };
+            let pr = synthesize_planetary_drive(&pspec).unwrap().report;
+            // Exact Willis equation invariant: (ws - wc) * Zs + (wr - wc) * Zr == 0
+            let willis_res = (pr.sun_rpm - pr.carrier_rpm) * (zs as f64)
+                + (pr.ring_rpm - pr.carrier_rpm) * (zr as f64);
+            prop_assert!(willis_res.abs() < 1e-7 * rpm.max(1.0));
+            prop_assert!((pr.carrier_torque_nm - (pr.sun_torque_nm + pr.ring_torque_nm)).abs() < 1e-9);
+        }
+
+        // V-Belt geometry, inverse Newton center-distance, and Euler-Eytelwein tension invariants
+        let c = 0.5 * (d1 + d2) + c_extra;
+        let bspec = BeltDriveSpec {
+            name: "prop_vbelt".to_string(),
+            belt: BeltKind::VBelt {
+                groove_angle_deg: 38.0,
+                friction_coeff: mu,
+                belt_mass_per_m_kg: 0.12,
+                max_tension_n: 800.0,
+                belt_width_mm: 13.0,
+                belt_height_mm: 8.0,
+            },
+            driver_pitch_diameter_mm: d1,
+            driven_pitch_diameter_mm: d2,
+            driver_teeth: None,
+            driven_teeth: None,
+            geometry: BeltLengthSpec::CenterDistance {
+                center_distance_mm: c,
+            },
+            belt_count: 1,
+            driver_rpm: rpm,
+            transmitted_power_w: power,
+            service_factor: 1.0,
+            initial_tension_n: None,
+            driver_bore_diameter_mm: 0.0,
+            driven_bore_diameter_mm: 0.0,
+            build_3d_assembly: false,
+        };
+        let br = synthesize_belt_drive(&bspec).unwrap().report;
+        prop_assert!((br.driver_wrap_angle_deg + br.driven_wrap_angle_deg - 360.0).abs() < 1e-9);
+        let c_inv = solve_open_belt_center_distance(d1, d2, br.pitch_length_mm).unwrap();
+        prop_assert!((c_inv - c).abs() < 1e-7);
+        let k_belt = br.capstan_ratio.unwrap();
+        let actual_ratio = (br.tight_side_tension_t1_n - br.centrifugal_tension_n)
+            / (br.slack_side_tension_t2_n - br.centrifugal_tension_n);
+        prop_assert!((actual_ratio - k_belt).abs() / k_belt < 1e-8);
+        let exp_dt = power / br.belt_speed_m_s;
+        prop_assert!((br.tight_side_tension_t1_n - br.slack_side_tension_t2_n - exp_dt).abs() < 1e-7 * exp_dt.max(1.0));
+    }
+}

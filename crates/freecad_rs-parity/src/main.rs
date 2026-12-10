@@ -3,6 +3,7 @@
 mod pass10;
 mod pass11;
 mod pass12;
+mod pass13;
 mod pass8;
 mod pass9;
 
@@ -5053,6 +5054,49 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("e2e_cam_to_tolerance_stack") => pass12::eval_e2e_cam_to_tolerance_stack(),
         Some("e2e_cam_repair_to_cnc_gcode") => pass12::eval_e2e_cam_repair_to_cnc_gcode(),
         Some("bench_pass12_pipeline") => pass12::eval_bench_pass12_pipeline(),
+        Some("clt_orthotropic_q_qbar_invariants") => {
+            pass13::eval_clt_orthotropic_q_qbar_invariants()
+        }
+        Some("clt_quasi_iso_symmetric_b_zero") => pass13::eval_clt_quasi_iso_symmetric_b_zero(),
+        Some("clt_unsymmetric_crossply_b_coupling") => {
+            pass13::eval_clt_unsymmetric_crossply_b_coupling()
+        }
+        Some("clt_angle_ply_balanced_vs_unbalanced") => {
+            pass13::eval_clt_angle_ply_balanced_vs_unbalanced()
+        }
+        Some("clt_pure_bending_clapeyron") => pass13::eval_clt_pure_bending_clapeyron(),
+        Some("clt_uniaxial_fpf_exact") => pass13::eval_clt_uniaxial_fpf_exact(),
+        Some("clt_off_axis_combined_fpf") => pass13::eval_clt_off_axis_combined_fpf(),
+        Some("clt_isotropic_von_mises") => pass13::eval_clt_isotropic_von_mises(),
+        Some("clt_layup_parser_presets") => pass13::eval_clt_layup_parser_presets(),
+        Some("clt_thermal_residual_warping") => pass13::eval_clt_thermal_residual_warping(),
+        Some("scam_scallop_exact_inverse") => pass13::eval_scam_scallop_exact_inverse(),
+        Some("scam_dome_raster_gcode") => pass13::eval_scam_dome_raster_gcode(),
+        Some("scam_dome_waterline_const_z") => pass13::eval_scam_dome_waterline_const_z(),
+        Some("scam_concave_fillet_zero_gouge") => pass13::eval_scam_concave_fillet_zero_gouge(),
+        Some("scam_saddle_raster_waterline") => pass13::eval_scam_saddle_raster_waterline(),
+        Some("scam_naca2412_wing_finishing") => pass13::eval_scam_naca2412_wing_finishing(),
+        Some("scam_bspline_nurbs_finishing") => pass13::eval_scam_bspline_nurbs_finishing(),
+        Some("scam_gouge_verifier_detection") => pass13::eval_scam_gouge_verifier_detection(),
+        Some("scam_zigzag_vs_oneway_fanuc") => pass13::eval_scam_zigzag_vs_oneway_fanuc(),
+        Some("scam_stepover_convergence") => pass13::eval_scam_stepover_convergence(),
+        Some("drive_planetary_fixed_ring_3d") => pass13::eval_drive_planetary_fixed_ring_3d(),
+        Some("drive_planetary_all_six_modes") => pass13::eval_drive_planetary_all_six_modes(),
+        Some("drive_planetary_phasing_clearance") => {
+            pass13::eval_drive_planetary_phasing_clearance()
+        }
+        Some("drive_planetary_4_5_planets") => pass13::eval_drive_planetary_4_5_planets(),
+        Some("drive_vbelt_exact_tensions") => pass13::eval_drive_vbelt_exact_tensions(),
+        Some("drive_vbelt_pitch_length_inverse") => pass13::eval_drive_vbelt_pitch_length_inverse(),
+        Some("drive_timing_belt_htd5m") => pass13::eval_drive_timing_belt_htd5m(),
+        Some("drive_vbelt_vs_flat_wedge") => pass13::eval_drive_vbelt_vs_flat_wedge(),
+        Some("drive_vbelt_centrifugal_optimum") => pass13::eval_drive_vbelt_centrifugal_optimum(),
+        Some("drive_3d_stl_step_roundtrip") => pass13::eval_drive_3d_stl_step_roundtrip(),
+        Some("laminate_security_edges") => pass13::eval_laminate_security_edges(),
+        Some("surface_cam_security_edges") => pass13::eval_surface_cam_security_edges(),
+        Some("drives_security_edges") => pass13::eval_drives_security_edges(),
+        Some("e2e_aerospace_wing_clt_cam_drive") => pass13::eval_e2e_aerospace_wing_clt_cam_drive(),
+        Some("bench_pass13_pipeline") => pass13::eval_bench_pass13_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

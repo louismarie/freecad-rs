@@ -6,6 +6,7 @@ pub mod cam;
 pub mod csg;
 pub mod dag;
 pub mod drawing;
+pub mod drives;
 pub mod dxf;
 pub mod enclosure;
 pub mod error;
@@ -19,6 +20,7 @@ pub mod gltf;
 pub mod iges;
 pub mod io;
 pub mod kinematics;
+pub mod laminate;
 pub mod math;
 pub mod mesh;
 pub mod mesh_repair;
@@ -37,6 +39,7 @@ pub mod spring;
 pub mod standards;
 pub mod step;
 pub mod stress;
+pub mod surface_cam;
 pub mod thermal;
 pub mod tolerance;
 
@@ -71,6 +74,13 @@ pub use drawing::{
     export_drawing_dxf, export_drawing_svg, project_mesh_view, project_mesh_views,
     validate_dxf_r12, validate_svg_drawing, DrawingOptions, DxfValidationReport, ProjectedEdge2D,
     ProjectionView, SvgValidationReport, ViewProjection,
+};
+pub use drives::{
+    build_internal_ring_gear_mesh, check_planetary_constraints, exact_open_belt_pitch_length,
+    solve_open_belt_center_distance, synthesize_belt_drive, synthesize_planetary_drive,
+    BeltDriveReport, BeltDriveResult, BeltDriveSpec, BeltKind, BeltLengthSpec,
+    PlanetPlacementReport, PlanetaryConstraintCheck, PlanetaryDriveMode, PlanetaryDriveReport,
+    PlanetaryDriveResult, PlanetaryDriveSpec, MAX_BELT_COUNT, MAX_PLANET_COUNT,
 };
 pub use dxf::{
     dxf_to_pad, dxf_to_revolve, dxf_to_sketch, import_dxf_2d, DxfDocument2D, DxfEntity2D,
@@ -135,6 +145,13 @@ pub use kinematics::{
     GearStageSpec, GearTrainReport, GearTrainSpec, GrashofClass, IkOptions, IkSolution, JointKind,
     KinematicChain, KinematicJoint, PlanetaryGearboxReport, PlanetaryGearboxSpec, PlanetaryMode,
     SliderCrankMechanism, SliderCrankReport, SliderCrankState, WorkspaceReachReport,
+};
+pub use laminate::{
+    build_laminate_plate_mesh, evaluate_ply_failure, orthotropic_reduced_stiffness_q,
+    parse_layup_code, rotated_reduced_stiffness_q_bar, solve_laminate, strain_transform_matrix,
+    stress_transform_matrix, CompositeMaterialPreset, FailureMode, LaminateLoads, LaminatePlySpec,
+    LaminateReport, LaminateSpec, OrthotropicPlyMaterial, PlyFailureEvaluation, PlyStressReport,
+    PlySurface, DEFAULT_TSAI_WU_F12_STAR, MAX_LAMINATE_PLIES,
 };
 pub use math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 pub use mesh::{
@@ -236,6 +253,14 @@ pub use stress::{
     analyze_beam_from_section, analyze_mesh_beam_stress, builtin_materials, material_by_name,
     BeamLoadSpec, BeamStressReport, BeamSupportCase, BendingAxis, MaterialPreset,
     MaterialProperties,
+};
+pub use surface_cam::{
+    ball_end_scallop_height, eval_naca4_profile, export_surface_cam_svg,
+    generate_surface_cam_toolpath, parse_naca4_code, stepover_for_scallop, surface_target_to_mesh,
+    verify_surface_toolpath_gouges, BallEndToolSpec, GCodeDialect, Naca4Params, Naca4Sample,
+    SurfaceCamJobSpec, SurfaceCamReport, SurfaceCamResult, SurfaceCamStrategy, SurfaceCamTarget,
+    SurfaceClPoint, SurfaceGougeReport, SurfaceToolpathPass, DEFAULT_CHORD_TOLERANCE_MM,
+    DEFAULT_GOUGE_TOLERANCE_MM, MAX_SURFACE_CAM_CL_POINTS, MAX_SURFACE_CAM_PASSES,
 };
 pub use thermal::{
     laplace_2d_analytical_sinusoidal, solve_composite_wall, solve_cylindrical_pipe,
