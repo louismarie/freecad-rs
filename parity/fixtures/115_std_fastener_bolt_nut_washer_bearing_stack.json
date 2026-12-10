@@ -1,0 +1,6 @@
+{
+  "kind": "std_fastener_bearing_assembly",
+  "bolt_size": "M6",
+  "bolt_length_mm": 25.0,
+  "bearing": "608"
+}

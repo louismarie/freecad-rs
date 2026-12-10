@@ -1,0 +1,8 @@
+{
+  "kind": "std_iso_nut_washer",
+  "size": "M8",
+  "expected_nut_height": 6.8,
+  "expected_washer_od": 16.0,
+  "expected_washer_id": 8.4,
+  "expected_washer_h": 1.6
+}

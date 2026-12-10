@@ -2,19 +2,26 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
-    analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section, build_sheet_metal,
-    cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering, decimate_mesh_qem,
-    diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve, export_bom_csv, export_bom_json,
-    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
+    analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_sheet_metal,
+    calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
+    decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve, export_bom_csv,
+    export_bom_json, export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
     export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
-    export_section_svg, export_step, generate_cam_toolpaths, generate_gcode, import_dxf_2d,
-    import_step_mesh, import_step_mesh_with_options, material_by_name, project_mesh_views,
+    export_section_svg, export_step, export_step_ap242_with_pmi, extract_step_pmi,
+    generate_cam_toolpaths, generate_gcode, import_dxf_2d, import_step_mesh,
+    import_step_mesh_with_options, make_din625_ball_bearing, make_iso4017_hex_bolt,
+    make_iso4032_hex_nut, make_iso7089_washer, material_by_name, project_mesh_views,
     read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh,
-    slice_mesh, subdivide_loop, validate_dxf_r12, validate_svg_drawing, write_3mf_bytes,
-    write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii, write_stl_binary,
-    Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams, Document,
-    DrawingOptions, DxfImportOptions, HoldingTabs, ProjectionView, RevolveAxis, SectionPlane,
-    SheetMetalPart, SliceOptions, StepExportOptions, StepImportOptions, StepSchema, TriangleMesh,
+    slice_mesh, solve_gear_train, solve_planetary_gearbox, subdivide_loop, validate_dxf_r12,
+    validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj,
+    write_stl_ascii, write_stl_binary, Assembly, BeamLoadSpec, BeamSupportCase, BendingAxis,
+    CamJobSpec, CamToolParams, Din625BearingSpec, Document, DrawingOptions, DxfImportOptions,
+    FourBarLinkage, GearTrainSpec, HoldingTabs, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec,
+    Iso4032HexNutSpec, Iso7089WasherSpec, KinematicChain, PlanetaryGearboxSpec, PmiAnnotation,
+    ProjectionView, RevolveAxis, SectionPlane, SheetMetalPart, SliceOptions, SliderCrankMechanism,
+    StepExportOptions, StepImportOptions, StepSchema, ToleranceChainSpec, Transform3D,
+    TriangleMesh, Vec3,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,11 +67,22 @@ enum CliBomFormat {
     Json,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliStdPartKind {
+    SpurGear,
+    HelicalGear,
+    GearPair,
+    HexBolt,
+    HexNut,
+    Washer,
+    Bearing,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "freecad-rs",
     version,
-    about = "Parametric Rust CAD/CAE/CAM kernel: Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer, CNC 2.5D CAM & GRBL G-code, Euler-Bernoulli beam stress & deflection, Assembly BOM & exploded views, Loop subdivision / QEM decimation, STEP AP214/AP242, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
+    about = "Parametric Rust CAD/CAE/CAM kernel: Spreadsheet/VarSet expressions, 2D sketch solver, 3D feature/CSG/NURBS engine, Mechanical Kinematics (4-bar/slider-crank/gear-train/FK-IK), ISO 21771 involute gears & standard fasteners/bearings, GD&T tolerance stack-up & ISO 286 fits, STEP AP242 PMI, Sheet Metal unfolding, HLR 3-view drawings, 3D print slicer, CNC 2.5D CAM & GRBL G-code, Euler-Bernoulli beam stress & deflection, Assembly BOM & exploded views, Loop subdivision / QEM decimation, DXF-to-3D, .FCStd ZIP, GLB/glTF 2.0/3MF."
 )]
 struct Cli {
     /// Print target upstream compatibility info
@@ -508,6 +526,118 @@ enum Command {
         cell_size: Option<f64>,
 
         /// Emit machine-readable JSON decimation report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Solve mechanical linkages (Grashof 4-bar, slider-crank, multi-stage/planetary gear trains) and articulated arm FK/IK
+    Kinematics {
+        /// Path to kinematics JSON specification (`mode`: fourbar | slider_crank | gear_train | planetary | fk | ik_position | ik_pose)
+        spec: PathBuf,
+
+        /// Emit machine-readable JSON kinematics report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Generate parametric ISO standard mechanical parts (ISO 21771 spur/helical gears, ISO 4017 hex bolts, ISO 4032 nuts, ISO 7089 washers, DIN 625 ball bearings)
+    Stdpart {
+        /// Standard part type to generate
+        #[arg(long, value_enum)]
+        kind: CliStdPartKind,
+
+        /// Gear normal module in mm (ISO 21771)
+        #[arg(long, default_value_t = 2.0)]
+        module: f64,
+
+        /// Gear tooth count z (ISO 21771)
+        #[arg(long, default_value_t = 20)]
+        teeth: u32,
+
+        /// Mating gear tooth count z2 for `gear-pair`
+        #[arg(long, default_value_t = 32)]
+        teeth2: u32,
+
+        /// Gear pressure angle in degrees (default 20.0)
+        #[arg(long, default_value_t = 20.0)]
+        pressure_angle: f64,
+
+        /// Gear face width in mm
+        #[arg(long, default_value_t = 10.0)]
+        face_width: f64,
+
+        /// Gear helix angle in degrees (0 for spur, e.g. 20 for helical)
+        #[arg(long, default_value_t = 0.0)]
+        helix_angle: f64,
+
+        /// Optional gear center bore diameter in mm
+        #[arg(long, default_value_t = 0.0)]
+        bore: f64,
+
+        /// Gear circumferential backlash allowance in mm
+        #[arg(long, default_value_t = 0.0)]
+        backlash: f64,
+
+        /// ISO metric fastener size (M3..M24) for hex-bolt, hex-nut, washer
+        #[arg(long, default_value = "M8")]
+        size: String,
+
+        /// ISO 4017 hex bolt shank length in mm
+        #[arg(long, default_value_t = 30.0)]
+        length: f64,
+
+        /// DIN 625 ball bearing designation (608, 6000..6206)
+        #[arg(long, default_value = "6204")]
+        bearing: String,
+
+        /// Optional output mesh/CAD file (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Emit machine-readable JSON engineering report
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// GD&T 1D/3D tolerance stack-up (WC/RSS/Monte-Carlo Cpk), ISO 286 hole/shaft fit calculator, and STEP AP242 PMI export/extraction
+    Tolerance {
+        /// Path to tolerance chain JSON specification for 1D/3D WC/RSS/Monte-Carlo analysis
+        #[arg(long)]
+        chain: Option<PathBuf>,
+
+        /// Run 3D vector tolerance stack-up instead of 1D scalar chain
+        #[arg(long)]
+        vector_3d: bool,
+
+        /// ISO 286 hole/shaft fit designation (e.g. `H7/g6`, `H7/k6`, `H7/p6`)
+        #[arg(long)]
+        fit: Option<String>,
+
+        /// Basic nominal diameter in mm for ISO 286 fit calculation
+        #[arg(long, default_value_t = 20.0)]
+        nominal: f64,
+
+        /// Optional input 3D mesh/CAD file to export as STEP AP242 with PMI metadata
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// Optional JSON file containing an array of PmiAnnotation entries to embed in STEP AP242
+        #[arg(long)]
+        pmi: Option<PathBuf>,
+
+        /// Optional STEP AP242 output path when exporting mesh + PMI
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Optional existing STEP AP242 file to inspect and extract embedded PMI annotations
+        #[arg(long)]
+        extract_pmi: Option<PathBuf>,
+
+        /// Emit machine-readable JSON report
         #[arg(long)]
         json: bool,
     },
@@ -1812,6 +1942,703 @@ fn run_decimate(
     Ok(())
 }
 
+fn run_kinematics(spec_path: &Path, json: bool) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid kinematics JSON: {e}"))?;
+    let mode = val
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "kinematics JSON missing `mode` field".to_string())?;
+
+    match mode {
+        "fourbar" => {
+            let linkage: FourBarLinkage = serde_json::from_value(
+                val.get("linkage").cloned().unwrap_or_else(|| val.clone()),
+            )
+            .map_err(|e| format!("invalid fourbar linkage: {e}"))?;
+            let start_deg = val
+                .get("start_deg")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let end_deg = val
+                .get("end_deg")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(360.0);
+            let steps = val.get("steps").and_then(|v| v.as_u64()).unwrap_or(72) as usize;
+            let omega = val
+                .get("omega_rad_s")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0);
+            let rep = linkage
+                .trace_coupler_curve(start_deg, end_deg, steps, omega)
+                .map_err(|e| format!("fourbar solver failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "Four-Bar {:?} (grashof={}): poses={}/{} | mu=[{:.2}°, {:.2}°] | rocker_sweep={:.2}° | curve_len={:.2}mm | max_res={:.2e}",
+                    rep.classification.grashof_class,
+                    rep.classification.is_grashof,
+                    rep.valid_poses,
+                    rep.sample_count,
+                    rep.min_transmission_angle_deg,
+                    rep.max_transmission_angle_deg,
+                    rep.rocker_sweep_deg,
+                    rep.coupler_curve_length,
+                    rep.max_loop_residual
+                );
+            }
+            Ok(())
+        }
+        "slider_crank" => {
+            let mech: SliderCrankMechanism = serde_json::from_value(
+                val.get("mechanism")
+                    .cloned()
+                    .unwrap_or_else(|| val.clone()),
+            )
+            .map_err(|e| format!("invalid slider_crank spec: {e}"))?;
+            let steps = val.get("steps").and_then(|v| v.as_u64()).unwrap_or(72) as usize;
+            let omega = val
+                .get("omega_rad_s")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(100.0);
+            let alpha = val
+                .get("alpha_rad_s2")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let rep = mech
+                .sweep_cycle(steps, omega, alpha)
+                .map_err(|e| format!("slider_crank solver failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "Slider-Crank (r={:.2}, l={:.2}, e={:.2}): stroke={:.3}mm | TDC={:.3}mm | BDC={:.3}mm | peak_v={:.2}mm/s | peak_a={:.2}mm/s²",
+                    rep.crank_radius,
+                    rep.rod_length,
+                    rep.offset,
+                    rep.stroke,
+                    rep.x_tdc,
+                    rep.x_bdc,
+                    rep.peak_velocity,
+                    rep.peak_acceleration
+                );
+            }
+            Ok(())
+        }
+        "gear_train" => {
+            let spec: GearTrainSpec =
+                serde_json::from_value(val.get("train").cloned().unwrap_or_else(|| val.clone()))
+                    .map_err(|e| format!("invalid gear_train spec: {e}"))?;
+            let rep =
+                solve_gear_train(&spec).map_err(|e| format!("gear_train solver failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "Gear Train ({} stages): ratio={:.4} (rev={}) | eff={:.2}% | rpm: {:.1}->{:.2} | torque: {:.2}->{:.2} N·m",
+                    rep.stages.len(),
+                    rep.total_ratio,
+                    rep.direction_reversed,
+                    rep.total_efficiency * 100.0,
+                    rep.input_rpm,
+                    rep.output_rpm,
+                    rep.input_torque_nm,
+                    rep.output_torque_nm
+                );
+            }
+            Ok(())
+        }
+        "planetary" => {
+            let spec: PlanetaryGearboxSpec = serde_json::from_value(
+                val.get("planetary")
+                    .cloned()
+                    .unwrap_or_else(|| val.clone()),
+            )
+            .map_err(|e| format!("invalid planetary spec: {e}"))?;
+            let rep = solve_planetary_gearbox(&spec)
+                .map_err(|e| format!("planetary solver failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "Planetary {:?} (valid={}): ratio={:.4} | eff={:.1}% | rpm: {:.1}->{:.2} | torque: {:.2}->{:.2} N·m",
+                    rep.mode,
+                    rep.assembly_valid,
+                    rep.gear_ratio,
+                    rep.efficiency * 100.0,
+                    rep.input_rpm,
+                    rep.output_rpm,
+                    rep.input_torque_nm,
+                    rep.output_torque_nm
+                );
+            }
+            Ok(())
+        }
+        "fk" => {
+            let chain: KinematicChain = serde_json::from_value(
+                val.get("chain")
+                    .cloned()
+                    .ok_or_else(|| "fk JSON missing `chain`".to_string())?,
+            )
+            .map_err(|e| format!("invalid kinematic chain: {e}"))?;
+            let q: Vec<f64> = serde_json::from_value(
+                val.get("joints")
+                    .cloned()
+                    .ok_or_else(|| "fk JSON missing `joints` array".to_string())?,
+            )
+            .map_err(|e| format!("invalid joints array: {e}"))?;
+            let rep = chain
+                .forward_kinematics(&q)
+                .map_err(|e| format!("FK failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                let p = rep.end_effector_position;
+                println!(
+                    "FK `{}` ({} DOF): TCP=({:.4}, {:.4}, {:.4}) mm | within_limits={}",
+                    chain.name,
+                    q.len(),
+                    p.0,
+                    p.1,
+                    p.2,
+                    rep.within_limits
+                );
+            }
+            Ok(())
+        }
+        "ik_position" => {
+            let chain: KinematicChain = serde_json::from_value(
+                val.get("chain")
+                    .cloned()
+                    .ok_or_else(|| "ik_position JSON missing `chain`".to_string())?,
+            )
+            .map_err(|e| format!("invalid kinematic chain: {e}"))?;
+            let tgt: [f64; 3] = serde_json::from_value(
+                val.get("target")
+                    .cloned()
+                    .ok_or_else(|| "ik_position JSON missing `target` [x,y,z]".to_string())?,
+            )
+            .map_err(|e| format!("invalid target: {e}"))?;
+            let init_q: Option<Vec<f64>> = val
+                .get("initial_joints")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|e| format!("invalid initial_joints: {e}"))?;
+            let opts: IkOptions = val
+                .get("options")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|e| format!("invalid options: {e}"))?
+                .unwrap_or_default();
+            let rep = chain
+                .solve_ik_position(Vec3(tgt[0], tgt[1], tgt[2]), init_q.as_deref(), &opts)
+                .map_err(|e| format!("IK position failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "IK Position `{}`: converged={} | reachable={} | err={:.3e} mm | iters={} | limits_ok={}",
+                    chain.name,
+                    rep.converged,
+                    rep.reachable,
+                    rep.position_error,
+                    rep.iterations,
+                    rep.within_limits
+                );
+            }
+            Ok(())
+        }
+        "ik_pose" => {
+            let chain: KinematicChain = serde_json::from_value(
+                val.get("chain")
+                    .cloned()
+                    .ok_or_else(|| "ik_pose JSON missing `chain`".to_string())?,
+            )
+            .map_err(|e| format!("invalid kinematic chain: {e}"))?;
+            let target_pose: Transform3D = serde_json::from_value(
+                val.get("target_pose")
+                    .cloned()
+                    .ok_or_else(|| "ik_pose JSON missing `target_pose`".to_string())?,
+            )
+            .map_err(|e| format!("invalid target_pose: {e}"))?;
+            let init_q: Option<Vec<f64>> = val
+                .get("initial_joints")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|e| format!("invalid initial_joints: {e}"))?;
+            let opts: IkOptions = val
+                .get("options")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|e| format!("invalid options: {e}"))?
+                .unwrap_or_default();
+            let rep = chain
+                .solve_ik_pose(&target_pose, init_q.as_deref(), &opts)
+                .map_err(|e| format!("IK pose failed: {e}"))?;
+            if json {
+                let s = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+                println!("{s}");
+            } else {
+                println!(
+                    "IK Pose `{}`: converged={} | reachable={} | pos_err={:.3e} mm | rot_err={:.3e} rad | iters={}",
+                    chain.name,
+                    rep.converged,
+                    rep.reachable,
+                    rep.position_error,
+                    rep.orientation_error_rad,
+                    rep.iterations
+                );
+            }
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown kinematics mode `{other}` (supported: fourbar, slider_crank, gear_train, planetary, fk, ik_position, ik_pose)"
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stdpart(
+    kind: CliStdPartKind,
+    module: f64,
+    teeth: u32,
+    teeth2: u32,
+    pressure_angle: f64,
+    face_width: f64,
+    helix_angle: f64,
+    bore: f64,
+    backlash: f64,
+    size: &str,
+    length: f64,
+    bearing: &str,
+    output: Option<&Path>,
+    schema: CliStepSchema,
+    json: bool,
+) -> Result<(), String> {
+    let step_schema: StepSchema = schema.into();
+    match kind {
+        CliStdPartKind::SpurGear | CliStdPartKind::HelicalGear => {
+            let beta = if matches!(kind, CliStdPartKind::SpurGear) {
+                0.0
+            } else if helix_angle.abs() < 1e-6 {
+                20.0
+            } else {
+                helix_angle
+            };
+            let spec = InvoluteGearSpec {
+                module_mm: module,
+                teeth,
+                pressure_angle_deg: pressure_angle,
+                face_width_mm: face_width,
+                helix_angle_deg: beta,
+                profile_shift: 0.0,
+                bore_diameter_mm: bore,
+                backlash_mm: backlash,
+                flank_points: 6,
+            };
+            let res = spec
+                .build()
+                .map_err(|e| format!("gear generation failed: {e}"))?;
+            let m = analyze_mesh(&res.mesh);
+            if let Some(out_path) = output {
+                let label = format!("ISO21771_GEAR_M{module}_Z{teeth}");
+                write_mesh_output(&res.mesh, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                let payload = serde_json::json!({
+                    "metrics": res.metrics,
+                    "mesh": m,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "ISO 21771 Gear (m={:.2}, z={}, beta={:.1}°): d_p={:.3}mm d_a={:.3}mm d_f={:.3}mm | tris={} watertight={} euler={}",
+                    res.metrics.module_normal_mm,
+                    res.metrics.teeth,
+                    res.metrics.helix_angle_deg,
+                    res.metrics.pitch_diameter_mm,
+                    res.metrics.tip_diameter_mm,
+                    res.metrics.root_diameter_mm,
+                    m.triangle_count,
+                    m.watertight,
+                    m.euler_characteristic
+                );
+            }
+            Ok(())
+        }
+        CliStdPartKind::GearPair => {
+            let spec1 = InvoluteGearSpec {
+                module_mm: module,
+                teeth,
+                pressure_angle_deg: pressure_angle,
+                face_width_mm: face_width,
+                helix_angle_deg: helix_angle,
+                profile_shift: 0.0,
+                bore_diameter_mm: bore,
+                backlash_mm: backlash,
+                flank_points: 6,
+            };
+            let spec2 = InvoluteGearSpec {
+                module_mm: module,
+                teeth: teeth2,
+                pressure_angle_deg: pressure_angle,
+                face_width_mm: face_width,
+                helix_angle_deg: -helix_angle,
+                profile_shift: 0.0,
+                bore_diameter_mm: bore,
+                backlash_mm: backlash,
+                flank_points: 6,
+            };
+            let (rep, m1, m2) = analyze_gear_mesh_pair(&spec1, &spec2)
+                .map_err(|e| format!("gear pair analysis failed: {e}"))?;
+            if let Some(out_path) = output {
+                let mut combined = m1;
+                let base = combined.vertices.len();
+                combined.vertices.extend_from_slice(&m2.vertices);
+                for &[a, b, c] in &m2.triangles {
+                    combined.triangles.push([base + a, base + b, base + c]);
+                }
+                let label = format!("ISO21771_PAIR_Z{teeth}_Z{teeth2}");
+                write_mesh_output(&combined, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "ISO 21771 Gear Pair (z1={}, z2={}, m={:.2}): center_dist={:.3}mm | eps_alpha={:.3} | clearance={:.3}mm | collision_free={}",
+                    teeth,
+                    teeth2,
+                    module,
+                    rep.center_distance_mm,
+                    rep.transverse_contact_ratio,
+                    rep.radial_clearance_mm,
+                    rep.collision_free
+                );
+            }
+            Ok(())
+        }
+        CliStdPartKind::HexBolt => {
+            let spec = Iso4017HexBoltSpec {
+                size: size.to_string(),
+                length_mm: length,
+                tip_chamfer_mm: None,
+                segments: 48,
+            };
+            let (mesh, metrics) =
+                make_iso4017_hex_bolt(&spec).map_err(|e| format!("hex bolt failed: {e}"))?;
+            let m = analyze_mesh(&mesh);
+            if let Some(out_path) = output {
+                let label = format!("ISO4017_{}_L{:.0}", metrics.size, metrics.shank_length_mm);
+                write_mesh_output(&mesh, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                let payload = serde_json::json!({ "metrics": metrics, "mesh": m });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "ISO 4017 Hex Bolt {}x{:.1}: s={:.1}mm k={:.1}mm | vol={:.2}mm³ | watertight={} euler={}",
+                    metrics.size,
+                    metrics.shank_length_mm,
+                    metrics.across_flats_mm,
+                    metrics.head_height_mm,
+                    m.volume,
+                    m.watertight,
+                    m.euler_characteristic
+                );
+            }
+            Ok(())
+        }
+        CliStdPartKind::HexNut => {
+            let spec = Iso4032HexNutSpec {
+                size: size.to_string(),
+                clearance_bore: false,
+                segments: 48,
+            };
+            let (mesh, metrics) =
+                make_iso4032_hex_nut(&spec).map_err(|e| format!("hex nut failed: {e}"))?;
+            let m = analyze_mesh(&mesh);
+            if let Some(out_path) = output {
+                let label = format!("ISO4032_{}", metrics.size);
+                write_mesh_output(&mesh, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                let payload = serde_json::json!({ "metrics": metrics, "mesh": m });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "ISO 4032 Hex Nut {}: s={:.1}mm m={:.1}mm bore={:.2}mm | vol={:.2}mm³ | watertight={} euler={}",
+                    metrics.size,
+                    metrics.across_flats_mm,
+                    metrics.nut_height_mm,
+                    metrics.bore_diameter_mm,
+                    m.volume,
+                    m.watertight,
+                    m.euler_characteristic
+                );
+            }
+            Ok(())
+        }
+        CliStdPartKind::Washer => {
+            let spec = Iso7089WasherSpec {
+                size: size.to_string(),
+                segments: 48,
+            };
+            let (mesh, metrics) =
+                make_iso7089_washer(&spec).map_err(|e| format!("washer failed: {e}"))?;
+            let m = analyze_mesh(&mesh);
+            if let Some(out_path) = output {
+                let label = format!("ISO7089_{}", metrics.size);
+                write_mesh_output(&mesh, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                let payload = serde_json::json!({ "metrics": metrics, "mesh": m });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "ISO 7089 Washer {}: d1={:.1}mm d2={:.1}mm h={:.1}mm | vol={:.2}mm³ | watertight={} euler={}",
+                    metrics.size,
+                    metrics.inner_diameter_mm,
+                    metrics.outer_diameter_mm,
+                    metrics.thickness_mm,
+                    m.volume,
+                    m.watertight,
+                    m.euler_characteristic
+                );
+            }
+            Ok(())
+        }
+        CliStdPartKind::Bearing => {
+            let spec = Din625BearingSpec {
+                designation: bearing.to_string(),
+                bore_diameter_mm: None,
+                outer_diameter_mm: None,
+                width_mm: None,
+                ball_count: None,
+                segments: 36,
+            };
+            let res =
+                make_din625_ball_bearing(&spec).map_err(|e| format!("bearing failed: {e}"))?;
+            let m = analyze_mesh(&res.compound_mesh);
+            if let Some(out_path) = output {
+                let label = format!("DIN625_{}", res.metrics.designation);
+                write_mesh_output(&res.compound_mesh, &label, out_path, false, step_schema)?;
+            }
+            if json {
+                let payload = serde_json::json!({ "metrics": res.metrics, "mesh": m });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "DIN 625 Bearing {} ({:.0}x{:.0}x{:.0}mm, {} balls): collision_free={} | watertight={} euler={}",
+                    res.metrics.designation,
+                    res.metrics.bore_diameter_mm,
+                    res.metrics.outer_diameter_mm,
+                    res.metrics.width_mm,
+                    res.metrics.ball_count,
+                    res.metrics.internal_collision_free,
+                    m.watertight,
+                    m.euler_characteristic
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_tolerance(
+    chain_path: Option<&Path>,
+    vector_3d: bool,
+    fit: Option<&str>,
+    nominal: f64,
+    mesh_path: Option<&Path>,
+    pmi_path: Option<&Path>,
+    output: Option<&Path>,
+    extract_pmi_path: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    if let Some(step_in) = extract_pmi_path {
+        let text = fs::read_to_string(step_in)
+            .map_err(|e| format!("failed to read `{}`: {e}", step_in.display()))?;
+        let pmi = extract_step_pmi(&text).map_err(|e| format!("PMI extraction failed: {e}"))?;
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&pmi).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Extracted {} STEP AP242 PMI annotations from `{}`",
+                pmi.len(),
+                step_in.display()
+            );
+        }
+        return Ok(());
+    }
+
+    let mut iso_report = None;
+    if let Some(fit_str) = fit {
+        let rep = calculate_iso286_fit(nominal, fit_str)
+            .map_err(|e| format!("ISO 286 fit failed: {e}"))?;
+        iso_report = Some(rep);
+    }
+
+    if let (Some(mp), Some(out_path)) = (mesh_path, output) {
+        let mesh = load_mesh(mp)?;
+        let mut annotations: Vec<PmiAnnotation> = if let Some(pp) = pmi_path {
+            let raw = fs::read_to_string(pp)
+                .map_err(|e| format!("failed to read PMI JSON `{}`: {e}", pp.display()))?;
+            serde_json::from_str(&raw).map_err(|e| format!("invalid PMI JSON: {e}"))?
+        } else {
+            Vec::new()
+        };
+        if let Some(ref fr) = iso_report {
+            annotations.push(PmiAnnotation::LinearDimension {
+                name: format!("ISO286_{}", fr.fit_designation),
+                nominal_mm: fr.nominal_mm,
+                upper_tol_mm: fr.hole_es_um * 1e-3,
+                lower_tol_mm: fr.hole_ei_um * 1e-3,
+                iso_fit: Some(fr.fit_designation.clone()),
+            });
+        }
+        let name = out_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("PMI_PART");
+        let step_text = export_step_ap242_with_pmi(&mesh, name, &annotations)
+            .map_err(|e| format!("STEP AP242 PMI export failed: {e}"))?;
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed to create `{}`: {e}", parent.display()))?;
+            }
+        }
+        fs::write(out_path, &step_text)
+            .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+        if json {
+            let payload = serde_json::json!({
+                "output": out_path.display().to_string(),
+                "pmi_count": annotations.len(),
+                "iso286_fit": iso_report,
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Exported STEP AP242 with {} PMI annotations -> `{}`",
+                annotations.len(),
+                out_path.display()
+            );
+        }
+        return Ok(());
+    }
+
+    if let Some(cp) = chain_path {
+        let raw = fs::read_to_string(cp)
+            .map_err(|e| format!("failed to read `{}`: {e}", cp.display()))?;
+        let spec: ToleranceChainSpec =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid tolerance chain JSON: {e}"))?;
+        if vector_3d {
+            let rep = analyze_tolerance_stack_3d(&spec)
+                .map_err(|e| format!("3D tolerance analysis failed: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "3D Tolerance Stack `{}`: wc_radial={:.4}mm | rss_3s_radial={:.4}mm | mc(N={}) p99={:.4}mm yield={:.2}%",
+                    rep.name,
+                    rep.wc_radial_bound,
+                    rep.rss_radial_3sigma,
+                    rep.mc_samples,
+                    rep.mc_p99_radial_error,
+                    rep.mc_in_spec_pct
+                );
+            }
+        } else {
+            let rep = analyze_tolerance_stack_1d(&spec)
+                .map_err(|e| format!("1D tolerance analysis failed: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "1D Tolerance Stack `{}`: nom={:.4}mm | WC=[{:.4}, {:.4}] | RSS 3s=±{:.4} | MC(N={}) mean={:.4} sd={:.4} yield={:.2}% | Cpk={:?} Ppk={:?}",
+                    rep.name,
+                    rep.nominal_sum,
+                    rep.wc_min,
+                    rep.wc_max,
+                    rep.rss_3sigma,
+                    rep.mc_samples,
+                    rep.mc_mean,
+                    rep.mc_std_dev,
+                    rep.mc_yield_pct,
+                    rep.cpk,
+                    rep.ppk
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    if let Some(rep) = iso_report {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "ISO 286 Ø{:.2} {} ({:?}): Hole [{:+.1}, {:+.1}] um | Shaft [{:+.1}, {:+.1}] um | Clearance [{:+.1}, {:+.1}] um",
+                rep.nominal_mm,
+                rep.fit_designation,
+                rep.fit_kind,
+                rep.hole_ei_um,
+                rep.hole_es_um,
+                rep.shaft_ei_um,
+                rep.shaft_es_um,
+                rep.min_clearance_um,
+                rep.max_clearance_um
+            );
+        }
+        return Ok(());
+    }
+
+    Err("specify --fit, --chain, --extract-pmi, or (--mesh + --pmi + -o)".to_string())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -2103,9 +2930,82 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Kinematics { spec, json }) => match run_kinematics(&spec, json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Stdpart {
+            kind,
+            module,
+            teeth,
+            teeth2,
+            pressure_angle,
+            face_width,
+            helix_angle,
+            bore,
+            backlash,
+            size,
+            length,
+            bearing,
+            output,
+            schema,
+            json,
+        }) => match run_stdpart(
+            kind,
+            module,
+            teeth,
+            teeth2,
+            pressure_angle,
+            face_width,
+            helix_angle,
+            bore,
+            backlash,
+            &size,
+            length,
+            &bearing,
+            output.as_deref(),
+            schema,
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Tolerance {
+            chain,
+            vector_3d,
+            fit,
+            nominal,
+            mesh,
+            pmi,
+            output,
+            extract_pmi,
+            json,
+        }) => match run_tolerance(
+            chain.as_deref(),
+            vector_3d,
+            fit.as_deref(),
+            nominal,
+            mesh.as_deref(),
+            pmi.as_deref(),
+            output.as_deref(),
+            extract_pmi.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

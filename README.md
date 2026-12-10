@@ -3,7 +3,7 @@
 > **Independent clean-room Rust reimplementation targeting compatibility with FreeCAD/FreeCAD (C++/OpenCASCADE + Python).**
 > Not affiliated with or endorsed by the upstream project or trademark holders.
 
-Pure-Rust end-to-end CAD -> CAE -> CAM kernel: parametric DAG engine (with `Spreadsheet` / `VarSet` expression formulas, unit conversions, cycle detection, incremental partial recompute, and `std::thread::scope` parallel level execution), 2D constraint sketch solver, exact Cox–de Boor NURBS curve & surface evaluator, 3D mechanical feature & CSG kernel (`Pad`, `Draft`/tapered pad, `Pocket`, `Revolve`, `Groove`, `Rib`, `Sweep`/`Pipe` with Bishop parallel-transport frame, `Helix` sweep, ISO 68-1 metric `Thread`, `Hole` with countersink/counterbore, `Chamfer`, `Fillet`, `Loft`, `Shell`, `Mirror`, `LinearPattern`, `PolarPattern`), **CNC 2.5D CAM Toolpaths & GRBL G-Code** (Profile contouring + holding tabs, concentric Pocket clearing with zero-gouge verification, `G81`/`G83` peck drilling + 2D SVG toolpath preview), **Euler-Bernoulli Structural Beam Stress & Deflection Calculator** (built-in metals/polymers material library, cantilever & simply-supported point/UDL + axial stress & yield safety factor), **Multi-Part Assembly Bill of Materials (BOM) & Radial Exploded Views** (CSV/Markdown/JSON mass & global COM rollup + exploded 3D GLB & isometric SVG), **Loop Triangle Mesh Subdivision & QEM / Vertex-Clustering Decimation**, **Sheet Metal Workbench** (`BaseWall`, `Flange`, exact K-factor bend-allowance flat-pattern unfolding to DXF/SVG + watertight 3D folded solid), **True Hidden-Line Removal (HLR)** 3-view + isometric technical drawings with ISO A4 title block (SVG + DXF R12), **3D Print Plane-Mesh Slicer** with Riemann-sum volume convergence & deterministic G-code estimator, **Cross-Section Structural Engineering Analyzer** (`Area`, centroid, `Ix`, `Iy`, `Ixy`, polar `J`, principal moments, section moduli `Sx`/`Sy`), 2D AutoCAD DXF R12/R2000 importer -> 3D solid, bidirectional ISO-10303-21 STEP AP214/AP242 multi-surface & multi-shell B-Rep importer/exporter, binary GLB / ASCII glTF 2.0 & 3MF export, hardened `.FCStd` ZIP archive reader/writer, 3D Assembly mate solver & collision/interference checker, and exact mass/inertia tensor & winding repair diagnostics with geometric parity verification.
+Pure-Rust end-to-end CAD -> CAE -> CAM kernel: parametric DAG engine (with `Spreadsheet` / `VarSet` expression formulas, unit conversions, cycle detection, incremental partial recompute, and `std::thread::scope` parallel level execution), 2D constraint sketch solver, exact Cox–de Boor NURBS curve & surface evaluator, 3D mechanical feature & CSG kernel (`Pad`, `Draft`/tapered pad, `Pocket`, `Revolve`, `Groove`, `Rib`, `Sweep`/`Pipe` with Bishop parallel-transport frame, `Helix` sweep, ISO 68-1 metric `Thread`, `Hole` with countersink/counterbore, `Chamfer`, `Fillet`, `Loft`, `Shell`, `Mirror`, `LinearPattern`, `PolarPattern`), **Mechanical Kinematics Solver** (exact Grashof 4-bar linkages with coupler curve tracing & transmission angle min/max, inline/offset slider-crank piston kinematics, multi-stage & planetary epicyclic gear-train torque/Willis solver, and multi-DOF Denavit-Hartenberg FK + Levenberg-Marquardt DLS numerical IK with joint limits & reachability checks), **ISO Standard Mechanical Parts Library** (parametric ISO 21771 involute spur & helical gears with meshing pair contact-ratio & 3D collision-free verification, ISO 4017 hex bolts, ISO 4032 hex nuts, ISO 7089 plain washers, and DIN 625 deep-groove ball bearings with watertight meshes + STEP AP242), **GD&T Tolerance Stack-Up & ISO 286 Fits** (1D/3D Worst-Case, RSS, deterministic `N=10,000` Monte-Carlo with `Cp`/`Cpk`/`Pp`/`Ppk`, exact micrometer ISO 286 `H7/g6`/`H7/k6`/`H7/p6` fits, and bidirectional STEP AP242 semantic PMI export/extraction), **CNC 2.5D CAM Toolpaths & GRBL G-Code**, **Euler-Bernoulli Structural Beam Stress & Deflection Calculator**, **Multi-Part Assembly BOM & Radial Exploded Views**, **Loop Triangle Mesh Subdivision & QEM / Vertex-Clustering Decimation**, **Sheet Metal Workbench**, **True Hidden-Line Removal (HLR)** 3-view + isometric technical drawings, **3D Print Plane-Mesh Slicer**, **Cross-Section Structural Engineering Analyzer**, 2D AutoCAD DXF R12/R2000 importer -> 3D solid, bidirectional ISO-10303-21 STEP AP214/AP242 B-Rep importer/exporter, binary GLB / ASCII glTF 2.0 & 3MF export, hardened `.FCStd` ZIP archive reader/writer, 3D Assembly mate solver & collision/interference checker, and exact mass/inertia tensor & winding repair diagnostics with geometric parity verification.
 
 **Why:** FreeCAD's single-threaded recompute pipeline and legacy OpenCASCADE/Qt stack stall on large parametric assemblies.
 
@@ -78,6 +78,17 @@ Clone and work on https://github.com/louismarie/freecad-rs.
   - Topology-preserving **Charles Loop C^2 Triangle Mesh Subdivision** (`subdivide_loop`, strict watertight `Euler = 2` manifold preservation, `F' = 4*F`) and **Garland-Heckbert QEM Edge Collapse** (`decimate_mesh_qem`, link-condition & normal-flip guarded) + **Uniform-Grid Vertex Clustering** (`decimate_mesh_clustering`) with explicit volume & bounding-box error reporting (`freecad-rs subdivide`, `freecad-rs decimate`).
 - **Cross-Section Structural Engineering Analyzer** (`freecad_rs_core::section`):
   - Arbitrary axis-aligned or oblique 3D cut-plane extraction (`analyze_mesh_section`) and Green's-theorem structural section properties: area `A`, centroid `(cx, cy)`, second moments of area (`Ix`, `Iy`, `Ixy`), polar moment `J = Ix + Iy`, Mohr principal moments (`I_max`, `I_min`, angle), elastic section moduli (`Sx`, `Sy`), radii of gyration (`rx`, `ry`), and 2D SVG section plots (`freecad-rs section`).
+- **Mechanical Kinematics Solver (`FK`/`IK` & Linkages)** (`freecad_rs_core::kinematics`):
+  - Exact Grashof 4-bar linkage classifier (`CrankRocker`, `DoubleCrank`, `DoubleRocker`, `RockerCrank`, `ChangePoint`, `NonGrashof`), full coupler curve tracing, velocity loop ratios, and analytical vs swept transmission angle min/max (`freecad-rs kinematics`).
+  - Inline & offset slider-crank piston displacement/velocity/acceleration solver + multi-stage compound (with optional idler) & planetary epicyclic gearbox Willis ratio, assembly validity, efficiency, and torque transmission solver.
+  - Multi-DOF articulated arm Standard Denavit-Hartenberg (DH) Forward Kinematics (revolute & prismatic joints), exact `6xN` geometric Jacobian, workspace reachability verification, and Levenberg-Marquardt Damped-Least-Squares (DLS) 3-DOF position & 6-DOF pose Inverse Kinematics with joint-limit clamping.
+- **ISO Standard Mechanical Parts Library** (`freecad_rs_core::standards`):
+  - Parametric **ISO 21771 Involute Spur & Helical Gears** (exact involute flank curve, transverse module/pressure angle, root/tip/base/pitch diameters, watertight `Euler=2` solid or `Euler=0` bored meshes, center distance `(z1 + z2) * m_t / 2`, ISO transverse/overlap contact ratio, and 3D collision-free meshing pair verification).
+  - Parametric **ISO 4017 Hex Bolts** (`M3`..`M24`, `Euler=2`), **ISO 4032 Hex Nuts** (`Euler=0`), **ISO 7089 Plain Washers** (`Euler=0`), and **DIN 625 Deep-Groove Ball Bearings** (`608`, `6000`..`6206`, collision-free watertight inner/outer raceways + precision balls) with STEP AP242 export (`freecad-rs stdpart`).
+- **GD&T Tolerance Stack-Up, ISO 286 Fits & STEP AP242 PMI** (`freecad_rs_core::tolerance`, `freecad_rs_core::step`):
+  - 1D & 3D tolerance chain analyzer computing exact Worst-Case (`WC`), Root-Sum-Square (`RSS`), per-contributor variance breakdown, and deterministic seeded Monte-Carlo (`N = 10,000`) with `Cp`/`Cpk`/`Pp`/`Ppk` process capability & yield (`freecad-rs tolerance`).
+  - Built-in **ISO 286-1 / ISO 286-2 Hole/Shaft Fit Calculator** (`IT5`..`IT11`, holes `C..S`, shafts `c..s`: `H7/g6` clearance, `H7/k6` transition, `H7/p6` & `P7/h6` interference fits in exact micrometers).
+  - Semantic **STEP AP242 PMI** entity export (`DATUM_FEATURE`, `DIMENSIONAL_SIZE`, `PLUS_MINUS_TOLERANCE`, `TOLERANCE_VALUE`, `FLATNESS_TOLERANCE`..`POSITION_TOLERANCE`..`CIRCULAR_RUNOUT_TOLERANCE`) and exact entity-graph PMI extraction (`extract_step_pmi`, `verify_step_pmi_roundtrip`).
 - **Parallel Parametric Document DAG Engine** (`freecad_rs_core::dag`).
 
 ## CLI Usage
@@ -88,6 +99,21 @@ freecad-rs build model.json -o out.glb --stats
 freecad-rs build model.json -o out.3mf
 freecad-rs build model.json -o out.step --schema ap242
 freecad-rs build part.fcstd -o drawing.svg --parallel
+
+# Solve 4-bar linkages, slider-crank pistons, multi-stage/planetary gear trains, and articulated arm FK/IK
+freecad-rs kinematics linkage_or_arm.json --json
+
+# Generate watertight ISO 21771 spur/helical gears, meshing gear pairs, ISO 4017 bolts, ISO 4032 nuts, ISO 7089 washers & DIN 625 bearings
+freecad-rs stdpart --kind spur-gear --module 2.0 --teeth 20 --bore 10 -o gear_z20.step --json
+freecad-rs stdpart --kind gear-pair --module 2.0 --teeth 16 --teeth2 32 --backlash 0.05 --json
+freecad-rs stdpart --kind hex-bolt --size M8 --length 30 -o m8x30.step --json
+freecad-rs stdpart --kind bearing --bearing 6204 -o bearing_6204.glb --json
+
+# GD&T 1D/3D tolerance stack-up (WC/RSS/Monte-Carlo Cpk), ISO 286 fits, and STEP AP242 PMI export/extraction
+freecad-rs tolerance --fit H7/g6 --nominal 20 --json
+freecad-rs tolerance --chain stack.json --json
+freecad-rs tolerance --mesh housing.stl --pmi pmi.json --fit H7/p6 --nominal 20 -o housing_pmi.step --json
+freecad-rs tolerance --extract-pmi housing_pmi.step --json
 
 # Generate 2.5D CNC milling toolpaths (Profile + holding tabs, Pocket clearing, G81/G83 Peck Drill) -> GRBL G-code & SVG
 freecad-rs cam job.json -o part.nc --svg toolpath.svg --json
@@ -141,23 +167,19 @@ freecad-rs section beam.stl --plane z=50 --svg section.svg --json
 
 Every feature in this repository is gated by a **differential parity harness** (`crates/freecad_rs-parity`) and **property-based stability tests** (`proptest` verified at `PROPTEST_CASES=1000`, `#![forbid(unsafe_code)]`, zero `.unwrap()`/`.expect()` in `freecad_rs-core`):
 
-- **Current Scoreboard:** `102/102` (`100.0%`) passing across 29 categories (`primitives`, `sketch_solver`, `features_pad`, `features_revolve`, `features_engineering`, `features_mechanical`, `boolean_csg`, `parametric_dag`, `parametric_expressions`, `dxf_import`, `file_io`, `export_gltf_3mf`, `step_interchange`, `fcstd_archive`, `drawings_2d`, `drawings_hlr`, `sheet_metal`, `slicer_gcode`, `structural_section`, `cam_cnc`, `beam_stress`, `assembly_bom`, `mesh_ops`, `manufacturing_e2e`, `nurbs_geometry`, `assembly_mates`, `mass_diagnostics`, `security_hardening`, `benchmark`).
+- **Current Scoreboard:** `123/123` (`100.0%`) passing across 35 categories (`primitives`, `sketch_solver`, `features_pad`, `features_revolve`, `features_engineering`, `features_mechanical`, `boolean_csg`, `parametric_dag`, `parametric_expressions`, `dxf_import`, `file_io`, `export_gltf_3mf`, `step_interchange`, `step_pmi`, `fcstd_archive`, `drawings_2d`, `drawings_hlr`, `sheet_metal`, `slicer_gcode`, `structural_section`, `cam_cnc`, `beam_stress`, `assembly_bom`, `mesh_ops`, `kinematics_linkages`, `kinematics_arm`, `iso_standards`, `gdt_tolerance`, `manufacturing_e2e`, `mechanical_e2e`, `nurbs_geometry`, `assembly_mates`, `mass_diagnostics`, `security_hardening`, `benchmark`).
 - **Measured Performance (`--release` via `./scripts/bench.sh`):**
-  - Full 102-fixture geometric parity corpus: **2,695.90 ms/iter** (`53,918.06 ms` for 20 iterations / 2,040 evaluations; single release verify: **1,895.26 ms**).
-  - **CNC 2.5D CAM Toolpaths & GRBL G-Code**: outside profile + 4 holding tabs **175 µs** (`cut=672.00 mm`, `gouge=0.00000 mm`), concentric 21-pass pocket clearing **475 µs** (`gouge=0.00000 mm`), `G81`+`G83` peck drilling **92 µs**, full multi-op benchmark (`102_bench_cad_cae_cam_pipeline`) **212 µs** (`3.9 KB` G-code + SVG).
-  - **Euler-Bernoulli Beam Stress & Deflection**: rectangular `Al_6061_T6` cantilever **45 µs** (`max_err=0.0000%`), structural `Steel_1018` I-beam simply supported **43 µs** (`max_err=0.0000%`), `Ti_6Al_4V` UDL + axial tension **18 µs** (`max_err=0.0000%`), solver core **6 µs**.
-  - **Assembly BOM + Exploded GLB/SVG**: multi-material BOM mass & global COM rollup **125 µs**, radial exploded 4-part GLB + isometric SVG **1.20 ms** (`glb=12.1 KB`, `svg=6.5 KB`).
-  - **Mesh Subdivision & Decimation**: 2-iteration Loop subdivision (`12 -> 192` tris, watertight `Euler=2`) **253 µs**; QEM edge-collapse decimation (`960 -> 432` tris, `55.0%` reduction, `vol_err=0.622%`, `bbox_err=0.0019 mm`, watertight `Euler=2`) **4.25 ms**; vertex-clustering decimation **567 µs**.
-  - True HLR 3-view + isometric drawing (SVG + DXF R12 + ISO A4 title block): stepped block **4.60 ms** (`56` vis / `19` hid), perforated plate **12.39 ms** (`446` vis / `68` hid), pocketed bracket **2.96 ms** (`81` vis / `17` hid).
-  - Sheet Metal fold + K-factor bend-allowance unfolding (DXF + SVG + watertight Euler=2 solid): L-bracket **253 µs** (`vol err=0.006%`), Z-bracket **403 µs** (`vol err=0.007%`), 4-wall tray **706 µs** (`vol err=0.018%`).
-  - 3D Print plane-mesh slicer & G-code estimator: 50-layer box (`0.2 mm`) **159 µs** (`riemann_vol=6000.00`, `err=0.000%`); 60-layer cone frustum **2.94 ms** (`err=0.002%`); 100-layer U-chassis + 37.7 KB G-code (`82_bench_manufacturing_pipeline`): **2.32 ms**.
-  - Cross-Section structural engineering analyzer (`A`, centroid, `Ix`, `Iy`, `Ixy`, `J`, `Sx`, `Sy`): rectangular beam **36 µs**, I-beam **56 µs**, asymmetric L-beam + 45° oblique cut **36 µs** (`oblique45_A=565.69` exact).
-  - 53-feature Spreadsheet/VarSet mechanical assembly (`62_bench_50_feature_mechanical_assembly`): full sequential `149.89 ms`, parallel `51.45 ms`, single-cell Spreadsheet incremental partial recompute `357 µs` (**419.8x speedup**, 50/53 untouched nodes skipped, bit-for-bit volume match).
-  - Full end-to-end CAD -> STEP AP242 -> Stress -> CNC G-Code -> HLR 4-view drawing pipeline (`100_e2e_parametric_bracket_step_stress_cam_hlr`): **322.97 ms** (`step_ok=true`, `SF=6.90`, `gouge=0.0000 mm`, `hlr=1171/174`).
+  - Full 123-fixture geometric & engineering parity corpus: **2,340.83 ms/iter** (`46,816.63 ms` for 20 iterations / 2,460 evaluations; single release verify: **2,357.64 ms**).
+  - **Mechanical Kinematics (`kinematics.rs`)**: Grashof 4-bar 181-pose crank-rocker sweep **72–87 µs** (`res=4.26e-14`, `mu_min=55.15°` exact); inline/offset slider-crank cycle **29 µs** (`v_err=9.36e-8`); compound gear-train + planetary gearbox Willis solver **12 µs**; 3-DOF planar FK/IK round-trip **2.19 ms** (`max_err=5.28e-6 mm`); 6-DOF spatial pose FK/IK round-trip **6.54 ms** (`pos_err=3.81e-5 mm`, `rot_err=1.99e-10 rad`).
+  - **ISO Standard Mechanical Parts (`standards.rs`)**: ISO 21771 helical gear (`z=18, m=2, beta=20°`, 5,184 tris, watertight `Euler=2`) **3.99 ms**; meshing spur gear pair (`z1=16, z2=32`, `cd=48.000 mm`, `eps_a=1.583`, `collisions=0`) **16.45 ms**; DIN 625 `6204` ball bearing (`20x47x14 mm`, 8 balls, `collision_free=true`, `Euler=16`) **17.68 ms**; ISO 4017 `M8x30` bolt + STEP AP242 **22.08 ms**.
+  - **GD&T Tolerance Stack-Up, ISO 286 Fits & STEP AP242 PMI (`tolerance.rs`, `step.rs`)**: 1D 5-contributor stack-up (`WC` + `RSS` + `N=10,000` deterministic Monte-Carlo, `Cpk=3.56`, `Ppk=3.57`) **2.51 ms** (2-part benchmark `N=10,000` + ISO 286: **839 µs**); 3D vector stack-up (`N=10,000`) **3.25 ms**; 7-case ISO 286 fit suite (`H7/g6`, `H7/k6`, `H7/p6`, `P7/h6`, `H7/h6`) **15 µs**; STEP AP242 semantic PMI 8-annotation round-trip **1.22 ms**.
+  - **End-to-End Mechanical & Manufacturing Pipelines**: robotic arm 3-DOF IK (`err=1.78e-9 mm`) -> `Al_6061_T6` beam stress (`SF=22.08`) -> CNC G-code (`gouge=0.0000 mm`) -> STEP AP242 PMI (`122_e2e_robot_arm_ik_links_stress_cam`) **1.86 ms**; planetary gearbox -> meshing gears + `6204` bearing -> `H7/p6` fit + stack-up `Cpk=4.15` -> STEP AP242 PMI (`121_e2e_gearbox_standards_kinematics_tolerance_pmi`) **37.20 ms**; parametric bracket -> STEP AP242 -> Stress -> CNC G-Code -> HLR 4-view drawing (`100_e2e_parametric_bracket_step_stress_cam_hlr`) **296.70 ms**.
+  - **CNC 2.5D CAM, Beam Stress, Assembly BOM & Mesh Ops**: outside profile + 4 tabs **190 µs** (`gouge=0.00000 mm`), 21-pass pocket **419 µs**, `G81`/`G83` peck drilling **70 µs**; `Al_6061_T6` cantilever stress **39 µs** (`max_err=0.0000%`); Assembly BOM + exploded GLB/SVG **1.40 ms**; 2-iteration Loop subdivision **555 µs**; QEM edge-collapse decimation (`960 -> 432` tris, `Euler=2`) **4.97 ms**.
+  - **HLR Drawings, Sheet Metal, Slicer & Cross-Sections**: stepped-block HLR 4-view **3.96 ms**; Sheet Metal L-bracket fold + flat-pattern DXF/SVG **361 µs**; 50-layer slicer **154 µs** (`err=0.000%`); I-beam cross-section (`Ix/Iy/J/Sx`) **59 µs**; 53-feature Spreadsheet mechanical assembly incremental recompute **518 µs** (**248.4x speedup**, 50/53 untouched nodes skipped).
 - **Modes:**
-  - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all 102 recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
+  - `cargo run -p freecad_rs-parity -- verify` — runs the Rust engine against all 123 recorded fixtures & invariants, regenerates `PARITY.md` and `parity/parity-report.json`.
   - `cargo run -p freecad_rs-parity -- verify --live-oracle` — runs both the upstream oracle and the Rust binary side-by-side and diffs outputs/side-effects directly.
-  - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, 82 unit + `proptest` + CLI integration tests, 102-fixture parity harness, release binary build).
+  - `./scripts/verify-parity.sh` — full local & CI quality gate (`fmt`, `clippy -D warnings`, 90 unit + `proptest` + CLI integration tests, 123-fixture parity harness, release binary build).
   - `./scripts/bench.sh` — reproducible release throughput benchmark across the full parity corpus.
 
 ### Parity Matrix Targets
@@ -178,6 +200,9 @@ Every feature in this repository is gated by a **differential parity harness** (
 - [x] Sheet Metal Workbench (`BaseWall`, `Flange`, exact K-factor bend-allowance unfolding to laser-cut DXF/SVG + watertight 3D folded solid)
 - [x] 3D Print exact plane-mesh slicer (multi-loop CCW outer + CW holes, Riemann-sum volume convergence, filament & print-time estimator, deterministic G-code)
 - [x] Cross-Section structural engineering analyzer (`A`, centroid, `Ix`, `Iy`, `Ixy`, polar `J`, Mohr principal moments, section moduli `Sx`/`Sy`, oblique planes, SVG plots)
+- [x] Mechanical Kinematics Solver: Grashof 4-bar linkages (coupler curve tracing & transmission angle min/max), inline/offset slider-crank piston kinematics, multi-stage & planetary epicyclic gear trains, and multi-DOF Denavit-Hartenberg FK + Levenberg-Marquardt DLS numerical IK with joint limits & reachability checks
+- [x] ISO Standard Mechanical Parts Library: parametric ISO 21771 involute spur & helical gears (meshing pair center distance, contact ratio & 3D collision-free check), ISO 4017 hex bolts, ISO 4032 hex nuts, ISO 7089 plain washers, and DIN 625 deep-groove ball bearings (watertight 3D meshes + STEP AP242)
+- [x] GD&T 1D/3D Tolerance Stack-Up (`WC`, `RSS`, deterministic `N=10,000` Monte-Carlo with `Cp`/`Cpk`/`Pp`/`Ppk`), ISO 286 Hole/Shaft Fit Calculator (`H7/g6`, `H7/k6`, `H7/p6`, `P7/h6` exact µm), and semantic STEP AP242 PMI export & round-trip extraction
 - [ ] STEP trimmed NURBS surface face trimming (`PCURVE` UV-domain trimming), interactive GPU viewport
 
 See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
@@ -187,13 +212,13 @@ See [PARITY.md](./PARITY.md) for the live auto-generated scoreboard.
 ```text
 freecad-rs/
 ├── crates/
-│   ├── freecad_rs-core/     # Pure Rust CAD/CAE/CAM kernel (CAM 2.5D/GRBL, Beam Stress/Materials, Assembly BOM/Explode, Loop Subdiv/QEM, Spreadsheet/VarSet, Sheet Metal, HLR Drawings, Slicer/G-code, Cross-Section Ix/Iy, DXF, STEP, glTF/GLB/3MF, NURBS, .FCStd, CSG, Sketch, Mass/Repair, Parallel DAG) + 81 unit & proptest tests
-│   ├── freecad_rs-cli/      # CLI binary (`freecad-rs build|cam|stress|bom|subdivide|decimate|drawing|sheetmetal|slice|section|import-step|import-dxf|inspect|repair|check-assembly|diff`) + end-to-end integration tests
+│   ├── freecad_rs-core/     # Pure Rust CAD/CAE/CAM kernel (Kinematics FK/IK & Linkages, ISO 21771 Gears & Fasteners/Bearings, GD&T Tolerance & ISO 286 Fits, STEP AP242 PMI, CAM 2.5D/GRBL, Beam Stress/Materials, Assembly BOM/Explode, Loop Subdiv/QEM, Spreadsheet/VarSet, Sheet Metal, HLR Drawings, Slicer/G-code, Cross-Section Ix/Iy, DXF, STEP, glTF/GLB/3MF, NURBS, .FCStd, CSG, Sketch, Mass/Repair, Parallel DAG) + 89 unit & proptest tests
+│   ├── freecad_rs-cli/      # CLI binary (`freecad-rs build|kinematics|stdpart|tolerance|cam|stress|bom|subdivide|decimate|drawing|sheetmetal|slice|section|import-step|import-dxf|inspect|repair|check-assembly|diff`) + end-to-end integration tests
 │   └── freecad_rs-parity/   # Differential parity harness, benchmark runner, PARITY.md generator
 ├── parity/
-│   ├── manifest.json          # 102-fixture registry across 29 CAD/CAE/CAM categories
+│   ├── manifest.json          # 123-fixture registry across 35 CAD/CAE/CAM/Kinematics/Standards/GD&T categories
 │   ├── parity-report.json     # Auto-generated JSON parity metrics
-│   └── fixtures/              # Realistic parametric CAD, CAE, CAM & security fixtures
+│   └── fixtures/              # Realistic parametric CAD, CAE, CAM, Kinematics, Standards & GD&T fixtures
 ├── scripts/
 │   ├── verify-parity.sh       # Complete verification gate (used by CI & agents)
 │   └── bench.sh               # Release performance benchmark

@@ -2,25 +2,33 @@
 
 use clap::{Parser, Subcommand};
 use freecad_rs_core::{
-    analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section, bend_allowance,
-    build_sheet_metal, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
+    analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, bend_allowance, build_sheet_metal,
+    calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
     decimate_mesh_qem, decimate_mesh_qem_target, diff_meshes, dxf_to_pad, dxf_to_revolve,
     dxf_to_sketch, eval_expression, export_bom_csv, export_bom_json, export_bom_markdown,
     export_cam_svg, export_drawing_dxf, export_drawing_svg, export_exploded_glb,
     export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg, export_section_svg,
-    export_step, generate_cam_toolpaths, generate_gcode, import_dxf_2d, import_step_mesh,
-    import_step_mesh_with_options, make_box, make_cylinder, make_sphere, material_by_name,
-    pack_fcstd_xml, pad_polygon, parse_and_validate_step, parse_and_validate_step_with_options,
-    parse_step_summary, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
-    read_obj, read_stl_auto, repair_mesh, slice_mesh, slice_mesh_at_z, subdivide_loop,
-    validate_dxf_r12, validate_svg_drawing, verify_step_roundtrip, write_3mf_bytes,
+    export_step, export_step_ap242, generate_cam_toolpaths, generate_gcode, import_dxf_2d,
+    import_step_mesh, import_step_mesh_with_options, make_box, make_cylinder,
+    make_din625_ball_bearing, make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer,
+    make_sphere, material_by_name, pack_fcstd_xml, pad_polygon, parse_and_validate_step,
+    parse_and_validate_step_with_options, parse_step_summary, project_mesh_views, read_3mf_bytes,
+    read_fcstd_bytes, read_glb, read_gltf, read_obj, read_stl_auto, repair_mesh, slice_mesh,
+    slice_mesh_at_z, solve_gear_train, solve_planetary_gearbox, subdivide_loop, validate_dxf_r12,
+    validate_svg_drawing, verify_step_pmi_roundtrip, verify_step_roundtrip, write_3mf_bytes,
     write_fcstd_bytes, write_glb, write_gltf, write_obj, write_step_summary, write_stl_ascii,
     write_stl_binary, Assembly, AssemblySpec, BaseWall, BeamLoadSpec, BeamSupportCase,
-    BendDirection, BendingAxis, CadError, CamJobSpec, CamOperation, CamToolParams, Document,
-    DocumentSpec, DofStatus, DrawingOptions, DxfImportOptions, ExprValue, FeatureOp, FlangeSpec,
-    HoldingTabs, HoleHead, MeshMetrics, NurbsCurve, NurbsSurface, ProfileSide, ProjectionView,
-    RevolveAxis, SectionPlane, SheetMetalPart, Sketch2D, SliceOptions, Spreadsheet,
-    StepExportOptions, StepImportOptions, StepSchema, TriangleMesh, VarSet, Vec3, WallEdge,
+    BendDirection, BendingAxis, CadError, CamJobSpec, CamOperation, CamToolParams,
+    Din625BearingSpec, Document, DocumentSpec, DofStatus, DrawingOptions, DxfImportOptions,
+    ExprValue, FeatureOp, FlangeSpec, FourBarAssemblyMode, FourBarLinkage, GdtSymbol,
+    GearTrainSpec, GrashofClass, HoldingTabs, HoleHead, IkOptions, InvoluteGearSpec, Iso286FitKind,
+    Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec, JointKind, KinematicChain,
+    KinematicJoint, Mate, MaterialCondition, MeshMetrics, NurbsCurve, NurbsSurface,
+    PlanetaryGearboxSpec, PlanetaryMode, PmiAnnotation, ProfileSide, ProjectionView, RevolveAxis,
+    SectionPlane, SheetMetalPart, Sketch2D, SliceOptions, SliderCrankMechanism, Spreadsheet,
+    StepExportOptions, StepImportOptions, StepSchema, ToleranceChainSpec, ToleranceContributor,
+    ToleranceDistribution, Transform3D, TriangleMesh, VarSet, Vec3, WallEdge,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -3580,6 +3588,1206 @@ fn eval_bench_cad_cae_cam_pipeline_fixture() -> Result<(bool, String), Box<dyn s
     Ok((ok, detail))
 }
 
+fn eval_kin_fourbar_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let linkage: FourBarLinkage = serde_json::from_value(fixture["linkage"].clone())?;
+    let start_deg = fixture["start_deg"].as_f64().unwrap_or(0.0);
+    let end_deg = fixture["end_deg"].as_f64().unwrap_or(360.0);
+    let steps = fixture["steps"].as_u64().unwrap_or(181) as usize;
+    let omega = fixture["omega_rad_s"].as_f64().unwrap_or(10.0);
+    let max_res_tol = fixture["max_loop_residual"].as_f64().unwrap_or(1e-9);
+    let min_mu_tol = fixture["min_transmission_tol_deg"].as_f64().unwrap_or(0.25);
+
+    let sweep = linkage.trace_coupler_curve(start_deg, end_deg, steps, omega)?;
+    let expected_class: GrashofClass = serde_json::from_value(fixture["expected_class"].clone())?;
+    let expected_grashof = fixture["expected_grashof"].as_bool().unwrap_or(true);
+    let expected_full = fixture["expected_full_rotation"].as_bool().unwrap_or(true);
+
+    let ana_min = sweep
+        .classification
+        .analytical_min_transmission_deg
+        .unwrap_or(0.0);
+    let mu_err = (sweep.min_transmission_angle_deg - ana_min).abs();
+    let ok = sweep.classification.grashof_class == expected_class
+        && sweep.classification.is_grashof == expected_grashof
+        && sweep.classification.crank_fully_rotatable == expected_full
+        && sweep.valid_poses == steps
+        && sweep.max_loop_residual <= max_res_tol
+        && mu_err <= min_mu_tol
+        && sweep.coupler_curve_length > 10.0;
+
+    Ok((
+        ok,
+        format!(
+            "class={:?} poses={}/{} mu=[{:.2},{:.2}]deg ana_min={:.2}deg curve={:.1}mm res={:.2e}",
+            sweep.classification.grashof_class,
+            sweep.valid_poses,
+            steps,
+            sweep.min_transmission_angle_deg,
+            sweep.max_transmission_angle_deg,
+            ana_min,
+            sweep.coupler_curve_length,
+            sweep.max_loop_residual
+        ),
+    ))
+}
+
+fn eval_kin_fourbar_classes_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let cases = fixture["cases"].as_array().ok_or("missing cases")?;
+    let mut ok = true;
+    let mut parts = Vec::new();
+    for c in cases {
+        let name = c["name"].as_str().unwrap_or("case");
+        let linkage: FourBarLinkage = serde_json::from_value(c["linkage"].clone())?;
+        let exp_cls: GrashofClass = serde_json::from_value(c["expected_class"].clone())?;
+        let exp_g = c["expected_grashof"].as_bool().unwrap_or(true);
+        let ang = c["test_angle_deg"].as_f64().unwrap_or(30.0);
+
+        let cls = linkage.classify()?;
+        let pose = linkage.solve_pose(ang, 10.0)?;
+        // Finite-difference check on angular velocity omega4 = d(theta4)/d(theta2) * omega2
+        let eps = 1e-4;
+        let pp = linkage.solve_pose(ang + eps, 10.0)?;
+        let pm = linkage.solve_pose(ang - eps, 10.0)?;
+        let mut d_t4 = pp.rocker_angle_deg - pm.rocker_angle_deg;
+        if d_t4 > 180.0 {
+            d_t4 -= 360.0;
+        } else if d_t4 < -180.0 {
+            d_t4 += 360.0;
+        }
+        let fd_w4 = (d_t4 / (2.0 * eps)) * 10.0;
+        let w4_err = (pose.rocker_omega_rad_s - fd_w4).abs();
+        let case_ok = cls.grashof_class == exp_cls
+            && cls.is_grashof == exp_g
+            && pose.loop_residual < 1e-9
+            && w4_err < 1e-3;
+        if !case_ok {
+            ok = false;
+        }
+        parts.push(format!(
+            "{name}={:?}(w4_err={w4_err:.2e})",
+            cls.grashof_class
+        ));
+    }
+    Ok((ok, parts.join(", ")))
+}
+
+fn eval_kin_slider_crank_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let inline: SliderCrankMechanism = serde_json::from_value(fixture["inline"].clone())?;
+    let offset_m: SliderCrankMechanism = serde_json::from_value(fixture["offset_mech"].clone())?;
+    let omega = fixture["omega_rad_s"].as_f64().unwrap_or(150.0);
+    let alpha = fixture["alpha_rad_s2"].as_f64().unwrap_or(20.0);
+    let steps = fixture["steps"].as_u64().unwrap_or(72) as usize;
+
+    let rep_in = inline.sweep_cycle(steps, omega, alpha)?;
+    let rep_off = offset_m.sweep_cycle(steps, omega, alpha)?;
+    let stroke_err = (rep_in.stroke - 2.0 * inline.crank_radius).abs();
+
+    let mut max_v_err = 0.0f64;
+    let mut max_a_err = 0.0f64;
+    let eps = 1e-5_f64;
+    let d_rad = (2.0_f64 * eps).to_radians();
+    for ang_val in fixture["verify_angles_deg"]
+        .as_array()
+        .ok_or("missing angles")?
+    {
+        let deg = ang_val.as_f64().unwrap_or(0.0);
+        for mech in [&inline, &offset_m] {
+            let st = mech.solve_state(deg, omega, 0.0)?;
+            let sp = mech.solve_state(deg + eps, omega, 0.0)?;
+            let sm = mech.solve_state(deg - eps, omega, 0.0)?;
+            let fd_dx = (sp.piston_position - sm.piston_position) / d_rad;
+            let fd_d2x = (sp.dx_dtheta - sm.dx_dtheta) / d_rad;
+            max_v_err = max_v_err.max((st.dx_dtheta - fd_dx).abs());
+            max_a_err = max_a_err.max((st.d2x_dtheta2 - fd_d2x).abs());
+        }
+    }
+
+    let ok = stroke_err < 1e-9
+        && rep_off.stroke > 2.0 * offset_m.crank_radius
+        && max_v_err < 1e-5
+        && max_a_err < 1e-4;
+    Ok((
+        ok,
+        format!(
+            "inline_stroke={:.3}mm offset_stroke={:.3}mm peak_v={:.1}mm/s v_err={max_v_err:.2e} a_err={max_a_err:.2e}",
+            rep_in.stroke, rep_off.stroke, rep_in.peak_velocity
+        ),
+    ))
+}
+
+fn eval_kin_gear_train_planetary_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let train: GearTrainSpec = serde_json::from_value(fixture["train"].clone())?;
+    let planetary: PlanetaryGearboxSpec = serde_json::from_value(fixture["planetary"].clone())?;
+    let trep = solve_gear_train(&train)?;
+    let prep = solve_planetary_gearbox(&planetary)?;
+
+    let exp_tr = fixture["expected_train_ratio"].as_f64().unwrap_or(-6.0);
+    let exp_tr_rpm = fixture["expected_train_output_rpm"]
+        .as_f64()
+        .unwrap_or(-300.0);
+    let exp_pr = fixture["expected_planetary_ratio"].as_f64().unwrap_or(4.0);
+    let exp_pt = fixture["expected_planetary_output_torque"]
+        .as_f64()
+        .unwrap_or(38.8);
+
+    // Also verify carrier-fixed reversing planetary mode
+    let mut rev_plan = planetary.clone();
+    rev_plan.mode = PlanetaryMode::CarrierFixedSunInput;
+    let rev_rep = solve_planetary_gearbox(&rev_plan)?;
+
+    let ok = (trep.total_ratio - exp_tr).abs() < 1e-9
+        && (trep.output_rpm - exp_tr_rpm).abs() < 1e-6
+        && (trep.output_power_w - trep.input_power_w * trep.total_efficiency).abs() < 1e-6
+        && prep.assembly_valid
+        && (prep.gear_ratio - exp_pr).abs() < 1e-9
+        && (prep.output_torque_nm - exp_pt).abs() < 1e-6
+        && rev_rep.direction_reversed
+        && (rev_rep.gear_ratio - (-3.0)).abs() < 1e-9;
+
+    Ok((
+        ok,
+        format!(
+            "train_i={:.2} out_rpm={:.1} eff={:.3} | planetary_i={:.2} out_T={:.2}Nm valid={}",
+            trep.total_ratio,
+            trep.output_rpm,
+            trep.total_efficiency,
+            prep.gear_ratio,
+            prep.output_torque_nm,
+            prep.assembly_valid
+        ),
+    ))
+}
+
+fn eval_kin_arm_fk_ik_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let mode = fixture["mode"].as_str().unwrap_or("position");
+    let chain: KinematicChain = serde_json::from_value(fixture["chain"].clone())?;
+    let targets = fixture["test_joint_targets"]
+        .as_array()
+        .ok_or("missing test_joint_targets")?;
+    let pos_tol = fixture["pos_tol"].as_f64().unwrap_or(1e-4);
+    let rot_tol = fixture["rot_tol"].as_f64().unwrap_or(1e-4);
+    let opts = IkOptions {
+        pos_tolerance: pos_tol,
+        rot_tolerance_rad: rot_tol,
+        ..IkOptions::default()
+    };
+
+    let mut max_pos_err = 0.0f64;
+    let mut max_rot_err = 0.0f64;
+    let mut max_jac_err = 0.0f64;
+    let mut all_ok = true;
+
+    for t in targets {
+        let q: Vec<f64> = serde_json::from_value(t.clone())?;
+        let fk = chain.forward_kinematics(&q)?;
+
+        // Verify analytical geometric Jacobian vs finite differences
+        let jac = chain.geometric_jacobian(&q)?;
+        let dq = 1e-6;
+        for i in 0..q.len() {
+            let mut qp = q.clone();
+            let mut qm = q.clone();
+            qp[i] += dq;
+            qm[i] -= dq;
+            let fp = chain.forward_kinematics(&qp)?.end_effector_position;
+            let fm = chain.forward_kinematics(&qm)?.end_effector_position;
+            let fd = (fp - fm).scale(0.5 / dq);
+            let e = ((jac[i][0] - fd.0).abs())
+                .max((jac[i][1] - fd.1).abs())
+                .max((jac[i][2] - fd.2).abs());
+            max_jac_err = max_jac_err.max(e);
+        }
+
+        let sol = if mode == "pose_6dof" {
+            chain.solve_ik_pose(&fk.end_effector_pose, None, &opts)?
+        } else {
+            chain.solve_ik_position(fk.end_effector_position, None, &opts)?
+        };
+        max_pos_err = max_pos_err.max(sol.position_error);
+        max_rot_err = max_rot_err.max(sol.orientation_error_rad);
+        if !(sol.converged && sol.reachable && sol.within_limits) {
+            all_ok = false;
+        }
+    }
+
+    let unreach: [f64; 3] = serde_json::from_value(fixture["unreachable_target"].clone())?;
+    let far = chain.solve_ik_position(Vec3(unreach[0], unreach[1], unreach[2]), None, &opts)?;
+    let reach_guard_ok = !far.reachable && !far.workspace.within_max_reach;
+
+    let ok = all_ok && reach_guard_ok && max_jac_err < 1e-3;
+    Ok((
+        ok,
+        format!(
+            "mode={mode} dof={} targets={} max_pos_err={max_pos_err:.2e}mm max_rot_err={max_rot_err:.2e}rad jac_err={max_jac_err:.2e} unreach_guard={reach_guard_ok}",
+            chain.joints.len(),
+            targets.len()
+        ),
+    ))
+}
+
+fn eval_std_gear_single_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: InvoluteGearSpec = serde_json::from_value(fixture["spec"].clone())?;
+    let res = spec.build()?;
+    let m = analyze_mesh(&res.mesh);
+    let exp_p = fixture["expected_pitch_d"].as_f64().unwrap_or(0.0);
+    let exp_a = fixture["expected_tip_d"].as_f64().unwrap_or(0.0);
+    let exp_f = fixture["expected_root_d"].as_f64().unwrap_or(0.0);
+    let exp_e = fixture["expected_euler"].as_i64().unwrap_or(2);
+    let check_step = fixture["check_step_ap242"].as_bool().unwrap_or(false);
+
+    let mut step_ok = true;
+    if check_step {
+        let step_text = export_step_ap242(&res.mesh, "ISO21771_SPUR_GEAR")?;
+        let val = parse_and_validate_step(&step_text)?;
+        step_ok = val.valid && val.schema.contains("AP242") && val.dangling_refs.is_empty();
+    }
+
+    let ok = m.watertight
+        && m.euler_characteristic == exp_e
+        && m.volume > 0.0
+        && (res.metrics.pitch_diameter_mm - exp_p).abs() < 1e-4
+        && (res.metrics.tip_diameter_mm - exp_a).abs() < 1e-4
+        && (res.metrics.root_diameter_mm - exp_f).abs() < 1e-4
+        && step_ok;
+
+    Ok((
+        ok,
+        format!(
+            "z={} m={:.1} beta={:.0}deg d_p={:.3}mm d_a={:.3}mm tris={} wt={} euler={} step_ok={step_ok}",
+            res.metrics.teeth,
+            res.metrics.module_normal_mm,
+            res.metrics.helix_angle_deg,
+            res.metrics.pitch_diameter_mm,
+            res.metrics.tip_diameter_mm,
+            m.triangle_count,
+            m.watertight,
+            m.euler_characteristic
+        ),
+    ))
+}
+
+fn eval_std_gear_pair_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let g1: InvoluteGearSpec = serde_json::from_value(fixture["gear1"].clone())?;
+    let g2: InvoluteGearSpec = serde_json::from_value(fixture["gear2"].clone())?;
+    let exp_cd = fixture["expected_center_distance"].as_f64().unwrap_or(48.0);
+    let min_cr = fixture["min_contact_ratio"].as_f64().unwrap_or(1.2);
+
+    let (rep, m1, m2) = analyze_gear_mesh_pair(&g1, &g2)?;
+    let met1 = analyze_mesh(&m1);
+    let met2 = analyze_mesh(&m2);
+
+    let ok = rep.mesh_valid
+        && rep.collision_free
+        && rep.intersecting_triangle_pairs == 0
+        && (rep.center_distance_mm - exp_cd).abs() < 1e-6
+        && rep.transverse_contact_ratio >= min_cr
+        && rep.radial_clearance_mm > 0.0
+        && met1.watertight
+        && met2.watertight;
+
+    Ok((
+        ok,
+        format!(
+            "cd={:.3}mm ratio={:.2} eps_a={:.3} clr={:.3}mm collisions={} valid={}",
+            rep.center_distance_mm,
+            rep.gear_ratio,
+            rep.transverse_contact_ratio,
+            rep.radial_clearance_mm,
+            rep.intersecting_triangle_pairs,
+            rep.mesh_valid
+        ),
+    ))
+}
+
+fn eval_std_iso_bolt_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: Iso4017HexBoltSpec = serde_json::from_value(fixture["spec"].clone())?;
+    let (mesh, metrics) = make_iso4017_hex_bolt(&spec)?;
+    let m = analyze_mesh(&mesh);
+    let exp_s = fixture["expected_across_flats"].as_f64().unwrap_or(13.0);
+    let exp_k = fixture["expected_head_height"].as_f64().unwrap_or(5.3);
+    let exp_e = fixture["expected_euler"].as_i64().unwrap_or(2);
+    let vol_rel =
+        ((m.volume - metrics.analytical_volume_mm3) / metrics.analytical_volume_mm3).abs();
+
+    let step_text = export_step_ap242(&mesh, "ISO4017_HEX_BOLT")?;
+    let val = parse_and_validate_step(&step_text)?;
+
+    let ok = m.watertight
+        && m.euler_characteristic == exp_e
+        && (metrics.across_flats_mm - exp_s).abs() < 1e-6
+        && (metrics.head_height_mm - exp_k).abs() < 1e-6
+        && vol_rel < 0.01
+        && val.valid
+        && val.schema.contains("AP242");
+
+    Ok((
+        ok,
+        format!(
+            "{} {}x{:.0} s={:.1} k={:.1} vol={:.1}mm3 err={:.3}% wt={} euler={} step_ents={}",
+            metrics.standard,
+            metrics.size,
+            metrics.shank_length_mm,
+            metrics.across_flats_mm,
+            metrics.head_height_mm,
+            m.volume,
+            vol_rel * 100.0,
+            m.watertight,
+            m.euler_characteristic,
+            val.total_entities
+        ),
+    ))
+}
+
+fn eval_std_iso_nut_washer_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let size = fixture["size"].as_str().unwrap_or("M8");
+    let (nut, nmet) = make_iso4032_hex_nut(&Iso4032HexNutSpec {
+        size: size.to_string(),
+        clearance_bore: false,
+        segments: 48,
+    })?;
+    let (washer, wmet) = make_iso7089_washer(&Iso7089WasherSpec {
+        size: size.to_string(),
+        segments: 48,
+    })?;
+    let nm = analyze_mesh(&nut);
+    let wm = analyze_mesh(&washer);
+    let n_err = ((nm.volume - nmet.analytical_volume_mm3) / nmet.analytical_volume_mm3).abs();
+    let w_err = ((wm.volume - wmet.analytical_volume_mm3) / wmet.analytical_volume_mm3).abs();
+
+    let step_n = parse_and_validate_step(&export_step_ap242(&nut, "ISO4032_NUT")?)?;
+    let step_w = parse_and_validate_step(&export_step_ap242(&washer, "ISO7089_WASHER")?)?;
+
+    let ok = nm.watertight
+        && nm.euler_characteristic == 0
+        && wm.watertight
+        && wm.euler_characteristic == 0
+        && n_err < 0.01
+        && w_err < 0.01
+        && (nmet.nut_height_mm - fixture["expected_nut_height"].as_f64().unwrap_or(6.8)).abs()
+            < 1e-6
+        && (wmet.outer_diameter_mm - fixture["expected_washer_od"].as_f64().unwrap_or(16.0)).abs()
+            < 1e-6
+        && step_n.valid
+        && step_w.valid;
+
+    Ok((
+        ok,
+        format!(
+            "nut_{size}(wt={} e={} err={:.3}%) washer_{size}(wt={} e={} err={:.3}%) step=ok",
+            nm.watertight,
+            nm.euler_characteristic,
+            n_err * 100.0,
+            wm.watertight,
+            wm.euler_characteristic,
+            w_err * 100.0
+        ),
+    ))
+}
+
+fn eval_std_din625_bearing_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: Din625BearingSpec = serde_json::from_value(fixture["spec"].clone())?;
+    let res = make_din625_ball_bearing(&spec)?;
+    let cm = analyze_mesh(&res.compound_mesh);
+    let im = analyze_mesh(&res.inner_ring);
+    let om = analyze_mesh(&res.outer_ring);
+    let step_val = parse_and_validate_step(&export_step_ap242(&res.outer_ring, "DIN625_OUTER")?)?;
+
+    let ok = res.metrics.internal_collision_free
+        && cm.watertight
+        && cm.euler_characteristic == res.metrics.expected_compound_euler
+        && im.watertight
+        && im.euler_characteristic == 0
+        && om.watertight
+        && om.euler_characteristic == 0
+        && (res.metrics.bore_diameter_mm - fixture["expected_bore_d"].as_f64().unwrap_or(20.0))
+            .abs()
+            < 1e-6
+        && (res.metrics.outer_diameter_mm - fixture["expected_outer_d"].as_f64().unwrap_or(47.0))
+            .abs()
+            < 1e-6
+        && res.metrics.ball_count == fixture["expected_ball_count"].as_u64().unwrap_or(8) as usize
+        && step_val.valid;
+
+    Ok((
+        ok,
+        format!(
+            "DIN625 {} ({:.0}x{:.0}x{:.0}mm, {} balls) collision_free={} wt={} euler={}",
+            res.metrics.designation,
+            res.metrics.bore_diameter_mm,
+            res.metrics.outer_diameter_mm,
+            res.metrics.width_mm,
+            res.metrics.ball_count,
+            res.metrics.internal_collision_free,
+            cm.watertight,
+            cm.euler_characteristic
+        ),
+    ))
+}
+
+fn eval_std_fastener_bearing_assembly_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let size = fixture["bolt_size"].as_str().unwrap_or("M8");
+    let bolt_len = fixture["bolt_length_mm"].as_f64().unwrap_or(25.0);
+    let brg_des = fixture["bearing"].as_str().unwrap_or("608");
+
+    let (bolt, _) = make_iso4017_hex_bolt(&Iso4017HexBoltSpec {
+        size: size.to_string(),
+        length_mm: bolt_len,
+        tip_chamfer_mm: None,
+        segments: 36,
+    })?;
+    let (washer, wmet) = make_iso7089_washer(&Iso7089WasherSpec {
+        size: size.to_string(),
+        segments: 36,
+    })?;
+    let (nut, _) = make_iso4032_hex_nut(&Iso4032HexNutSpec {
+        size: size.to_string(),
+        clearance_bore: true,
+        segments: 36,
+    })?;
+    let brg = make_din625_ball_bearing(&Din625BearingSpec {
+        designation: brg_des.to_string(),
+        bore_diameter_mm: None,
+        outer_diameter_mm: None,
+        width_mm: None,
+        ball_count: None,
+        segments: 24,
+    })?;
+
+    // Stack along Z with tiny 0.05 mm axial clearances so every part is cleanly non-interfering
+    let z_w1 = 0.05;
+    let z_brg = z_w1 + wmet.thickness_mm + 0.05;
+    let z_w2 = z_brg + brg.metrics.width_mm + 0.05;
+    let z_nut = z_w2 + wmet.thickness_mm + 0.05;
+
+    let mut asm = Assembly::new("fastener_bearing_stack");
+    asm.add_part_with_meta(
+        "bolt",
+        bolt,
+        true,
+        Transform3D::identity(),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        Some(format!("ISO4017-{size}x{bolt_len:.0}")),
+    )?;
+    asm.add_part_with_meta(
+        "washer_1",
+        washer.clone(),
+        false,
+        Transform3D::identity(),
+        "Steel_1018".into(),
+        7.87,
+        1,
+        Some(format!("ISO7089-{size}")),
+    )?;
+    asm.add_part_with_meta(
+        "bearing",
+        brg.inner_ring,
+        false,
+        Transform3D::identity(),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        Some(format!("DIN625-{brg_des}")),
+    )?;
+    asm.add_part_with_meta(
+        "washer_2",
+        washer,
+        false,
+        Transform3D::identity(),
+        "Steel_1018".into(),
+        7.87,
+        1,
+        Some(format!("ISO7089-{size}")),
+    )?;
+    asm.add_part_with_meta(
+        "nut",
+        nut,
+        false,
+        Transform3D::identity(),
+        "Steel_4140".into(),
+        7.85,
+        1,
+        Some(format!("ISO4032-{size}")),
+    )?;
+
+    for (name, z) in [
+        ("washer_1", z_w1),
+        ("bearing", z_brg),
+        ("washer_2", z_w2),
+        ("nut", z_nut),
+    ] {
+        asm.add_mate(Mate::Rigid {
+            part_a: "bolt".into(),
+            part_b: name.into(),
+            offset: [0.0, 0.0, z],
+            rotation_deg: [0.0, 0.0, 0.0],
+        })?;
+    }
+
+    let (_, bom) = asm.compute_bom(1e-4)?;
+    let ok = !bom.has_interference && bom.unique_part_count == 4 && bom.total_part_instances == 5;
+    Ok((
+        ok,
+        format!(
+            "parts={} unique={} mass={:.2}g interference={}",
+            bom.total_part_instances, bom.unique_part_count, bom.total_mass_g, bom.has_interference
+        ),
+    ))
+}
+
+fn eval_tol_stackup_1d_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: ToleranceChainSpec = serde_json::from_value(fixture["chain"].clone())?;
+    let exp_nom = fixture["expected_nominal"].as_f64().unwrap_or(1.0);
+    let min_cpk = fixture["min_cpk"].as_f64().unwrap_or(1.0);
+
+    let r1 = analyze_tolerance_stack_1d(&spec)?;
+    let r2 = analyze_tolerance_stack_1d(&spec)?;
+    let pct_sum: f64 = r1.breakdown.iter().map(|b| b.variance_pct).sum();
+    let cpk = r1.cpk.unwrap_or(0.0);
+    let ppk = r1.ppk.unwrap_or(0.0);
+
+    let ok = r1 == r2
+        && (r1.nominal_sum - exp_nom).abs() < 1e-9
+        && r1.wc_min <= r1.rss_min_3sigma + 1e-12
+        && r1.rss_max_3sigma <= r1.wc_max + 1e-12
+        && (r1.mc_mean - r1.mean_sum).abs() < 0.01
+        && (r1.mc_std_dev - r1.rss_sigma).abs() < 0.01
+        && (pct_sum - 100.0).abs() < 1e-6
+        && cpk >= min_cpk
+        && ppk >= min_cpk * 0.9;
+
+    Ok((
+        ok,
+        format!(
+            "nom={:.3} WC=[{:.3},{:.3}] RSS_3s=±{:.4} MC(N={}) mean={:.4} sd={:.4} Cpk={cpk:.2} Ppk={ppk:.2} yield={:.2}%",
+            r1.nominal_sum,
+            r1.wc_min,
+            r1.wc_max,
+            r1.rss_3sigma,
+            r1.mc_samples,
+            r1.mc_mean,
+            r1.mc_std_dev,
+            r1.mc_yield_pct
+        ),
+    ))
+}
+
+fn eval_tol_stackup_3d_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let spec: ToleranceChainSpec = serde_json::from_value(fixture["chain"].clone())?;
+    let r1 = analyze_tolerance_stack_3d(&spec)?;
+    let r2 = analyze_tolerance_stack_3d(&spec)?;
+    let ok = r1 == r2
+        && r1.rss_radial_3sigma <= r1.wc_radial_bound + 1e-12
+        && r1.mc_p99_radial_error <= r1.rss_radial_3sigma * 1.15
+        && r1.mc_in_spec_pct > 95.0;
+    Ok((
+        ok,
+        format!(
+            "wc_rad={:.4}mm rss3s_rad={:.4}mm mc_p99={:.4}mm yield={:.2}%",
+            r1.wc_radial_bound, r1.rss_radial_3sigma, r1.mc_p99_radial_error, r1.mc_in_spec_pct
+        ),
+    ))
+}
+
+fn eval_tol_iso286_fits_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let cases = fixture["cases"].as_array().ok_or("missing cases")?;
+    let mut ok = true;
+    let mut tags = Vec::new();
+    for c in cases {
+        let nom = c["nominal_mm"].as_f64().unwrap_or(20.0);
+        let fit = c["fit"].as_str().unwrap_or("H7/g6");
+        let exp_kind: Iso286FitKind = serde_json::from_value(c["expected_kind"].clone())?;
+        let exp_min = c["expected_min_um"].as_f64().unwrap_or(0.0);
+        let exp_max = c["expected_max_um"].as_f64().unwrap_or(0.0);
+        let rep = calculate_iso286_fit(nom, fit)?;
+        let c_ok = rep.fit_kind == exp_kind
+            && (rep.min_clearance_um - exp_min).abs() < 1e-9
+            && (rep.max_clearance_um - exp_max).abs() < 1e-9;
+        if !c_ok {
+            ok = false;
+        }
+        tags.push(format!(
+            "Ø{nom:.0} {fit}=[{:+.0},{:+.0}]um",
+            rep.min_clearance_um, rep.max_clearance_um
+        ));
+    }
+    Ok((ok, tags.join(" | ")))
+}
+
+fn eval_step_ap242_pmi_roundtrip_fixture(
+    fixture: &serde_json::Value,
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let name = fixture["product_name"].as_str().unwrap_or("PMI_PART");
+    let pmi: Vec<PmiAnnotation> = serde_json::from_value(fixture["pmi"].clone())?;
+    let solid = make_box(60.0, 50.0, 20.0, false);
+    let rt = verify_step_pmi_roundtrip(&solid, name, &pmi, 1e-4)?;
+    let ok = rt.geometry.conserved
+        && rt.geometry.schema.contains("AP242")
+        && rt.pmi_exact_match
+        && rt.pmi_extracted_count == pmi.len();
+    Ok((
+        ok,
+        format!(
+            "schema={} ents={} geom_conserved={} pmi={}/{} exact={}",
+            rt.geometry.schema,
+            rt.geometry.entity_count,
+            rt.geometry.conserved,
+            rt.pmi_extracted_count,
+            rt.pmi_exported_count,
+            rt.pmi_exact_match
+        ),
+    ))
+}
+
+fn eval_security_pass7_edges_fixture() -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let mut rejected = 0usize;
+    let total = 10usize;
+
+    // 1. Impossible 4-bar linkage (longest >= sum of others)
+    let bad_fb = FourBarLinkage {
+        ground: 200.0,
+        crank: 20.0,
+        coupler: 30.0,
+        rocker: 40.0,
+        coupler_point: None,
+        assembly_mode: FourBarAssemblyMode::Open,
+    };
+    if bad_fb.classify().is_err() {
+        rejected += 1;
+    }
+    // 2. Slider-crank with rod_length <= crank_radius + |offset|
+    let bad_sc = SliderCrankMechanism {
+        crank_radius: 50.0,
+        rod_length: 50.0,
+        offset: 5.0,
+    };
+    if bad_sc.validate().is_err() {
+        rejected += 1;
+    }
+    // 3. Empty kinematic chain
+    let bad_chain = KinematicChain {
+        name: "empty".into(),
+        base_transform: Transform3D::identity(),
+        joints: vec![],
+        tool_offset: Vec3::ZERO,
+    };
+    if bad_chain.forward_kinematics(&[]).is_err() {
+        rejected += 1;
+    }
+    // 4. Invalid joint limits (min > max)
+    let bad_lim = KinematicChain {
+        name: "bad_lim".into(),
+        base_transform: Transform3D::identity(),
+        joints: vec![KinematicJoint {
+            name: "j1".into(),
+            kind: JointKind::Revolute,
+            a: 100.0,
+            alpha_rad: 0.0,
+            d: 0.0,
+            theta_offset_rad: 0.0,
+            min_limit: 2.0,
+            max_limit: -2.0,
+        }],
+        tool_offset: Vec3::ZERO,
+    };
+    if bad_lim.validate().is_err() {
+        rejected += 1;
+    }
+    // 5. Invalid ISO gear (teeth < 6)
+    let bad_gear = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 3,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 10.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 0.0,
+        backlash_mm: 0.0,
+        flank_points: 5,
+    };
+    if bad_gear.build().is_err() {
+        rejected += 1;
+    }
+    // 6. Unknown ISO metric bolt size
+    if make_iso4017_hex_bolt(&Iso4017HexBoltSpec {
+        size: "M99".into(),
+        length_mm: 20.0,
+        tip_chamfer_mm: None,
+        segments: 24,
+    })
+    .is_err()
+    {
+        rejected += 1;
+    }
+    // 7. Unknown DIN 625 bearing
+    if make_din625_ball_bearing(&Din625BearingSpec {
+        designation: "9999".into(),
+        bore_diameter_mm: None,
+        outer_diameter_mm: None,
+        width_mm: None,
+        ball_count: None,
+        segments: 24,
+    })
+    .is_err()
+    {
+        rejected += 1;
+    }
+    // 8. Invalid tolerance contributor (lower_dev > upper_dev)
+    let bad_chain_tol = ToleranceChainSpec {
+        name: "bad".into(),
+        contributors: vec![ToleranceContributor {
+            name: "x".into(),
+            nominal: 10.0,
+            upper_dev: -0.1,
+            lower_dev: 0.2,
+            sensitivity: 1.0,
+            direction_3d: None,
+            distribution: ToleranceDistribution::Uniform,
+        }],
+        spec_min: None,
+        spec_max: None,
+        monte_carlo_samples: 100,
+        seed: 1,
+    };
+    if analyze_tolerance_stack_1d(&bad_chain_tol).is_err() {
+        rejected += 1;
+    }
+    // 9. Out-of-range ISO 286 diameter (0 mm / > 500 mm)
+    if calculate_iso286_fit(0.0, "H7/g6").is_err() && calculate_iso286_fit(999.0, "H7/g6").is_err()
+    {
+        rejected += 1;
+    }
+    // 10. Inverted case / malformed ISO 286 fit string
+    if calculate_iso286_fit(20.0, "h7/G6").is_err()
+        && calculate_iso286_fit(f64::NAN, "H7/g6").is_err()
+    {
+        rejected += 1;
+    }
+
+    Ok((
+        rejected == total,
+        format!("pass7_adversarial_rejected={rejected}/{total}"),
+    ))
+}
+
+fn eval_e2e_gearbox_standards_kinematics_pmi_fixture(
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    // 1. Planetary drivetrain kinematics
+    let plan = solve_planetary_gearbox(&PlanetaryGearboxSpec {
+        sun_teeth: 18,
+        planet_teeth: 18,
+        ring_teeth: 54,
+        planet_count: 3,
+        mode: PlanetaryMode::RingFixedSunInput,
+        efficiency: 0.97,
+        input_rpm: 1500.0,
+        input_torque_nm: 8.0,
+    })?;
+    // 2. Meshing ISO 21771 involute gear pair (sun + planet)
+    let sun_spec = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 18,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 12.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 20.0,
+        backlash_mm: 0.05,
+        flank_points: 5,
+    };
+    let planet_spec = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 18,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 12.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 12.0,
+        backlash_mm: 0.05,
+        flank_points: 5,
+    };
+    let (pair_rep, sun_mesh, _) = analyze_gear_mesh_pair(&sun_spec, &planet_spec)?;
+    // 3. DIN 625 6204 bearing + ISO 4017 M8 bolt
+    let brg = make_din625_ball_bearing(&Din625BearingSpec {
+        designation: "6204".into(),
+        bore_diameter_mm: None,
+        outer_diameter_mm: None,
+        width_mm: None,
+        ball_count: None,
+        segments: 24,
+    })?;
+    let (bolt, _) = make_iso4017_hex_bolt(&Iso4017HexBoltSpec {
+        size: "M8".into(),
+        length_mm: 25.0,
+        tip_chamfer_mm: None,
+        segments: 24,
+    })?;
+    // 4. ISO 286 press fit for bearing seat (Ø20 H7/p6) & axial stack-up Cpk
+    let fit_press = calculate_iso286_fit(20.0, "H7/p6")?;
+    let stack = analyze_tolerance_stack_1d(&ToleranceChainSpec {
+        name: "gearbox_axial".into(),
+        contributors: vec![
+            ToleranceContributor {
+                name: "casing".into(),
+                nominal: 40.0,
+                upper_dev: 0.06,
+                lower_dev: -0.06,
+                sensitivity: 1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+            ToleranceContributor {
+                name: "bearing_6204".into(),
+                nominal: 14.0,
+                upper_dev: 0.0,
+                lower_dev: -0.12,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Uniform,
+            },
+            ToleranceContributor {
+                name: "sun_gear_hub".into(),
+                nominal: 25.0,
+                upper_dev: 0.05,
+                lower_dev: -0.05,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+        ],
+        spec_min: Some(0.5),
+        spec_max: Some(1.6),
+        monte_carlo_samples: 10_000,
+        seed: 77,
+    })?;
+    // 5. STEP AP242 PMI round-trip on the sun gear bore
+    let pmi = vec![
+        PmiAnnotation::Datum {
+            label: "A".into(),
+            description: "Gear pitch axis".into(),
+        },
+        PmiAnnotation::LinearDimension {
+            name: "SUN_BORE".into(),
+            nominal_mm: 20.0,
+            upper_tol_mm: fit_press.hole_es_um * 1e-3,
+            lower_tol_mm: fit_press.hole_ei_um * 1e-3,
+            iso_fit: Some("H7/p6".into()),
+        },
+        PmiAnnotation::GeometricTolerance {
+            name: "PITCH_RUNOUT".into(),
+            symbol: GdtSymbol::CircularRunout,
+            tolerance_mm: 0.025,
+            datums: vec!["A".into()],
+            material_condition: MaterialCondition::Rfs,
+        },
+    ];
+    let pmi_rt = verify_step_pmi_roundtrip(&bolt, "GEARBOX_BOLT_PMI", &pmi, 1e-4)?;
+
+    let ok = plan.assembly_valid
+        && (plan.gear_ratio - 4.0).abs() < 1e-9
+        && pair_rep.mesh_valid
+        && analyze_mesh(&sun_mesh).watertight
+        && brg.metrics.internal_collision_free
+        && fit_press.fit_kind == Iso286FitKind::Interference
+        && stack.cpk.unwrap_or(0.0) > 1.2
+        && pmi_rt.geometry.conserved
+        && pmi_rt.pmi_exact_match;
+
+    Ok((
+        ok,
+        format!(
+            "plan_i={:.1} pair_cd={:.1}mm eps={:.2} brg_ok={} fit={:?} Cpk={:.2} pmi_rt={}",
+            plan.gear_ratio,
+            pair_rep.center_distance_mm,
+            pair_rep.transverse_contact_ratio,
+            brg.metrics.internal_collision_free,
+            fit_press.fit_kind,
+            stack.cpk.unwrap_or(0.0),
+            pmi_rt.pmi_exact_match
+        ),
+    ))
+}
+
+fn eval_e2e_robot_arm_ik_stress_cam_fixture() -> Result<(bool, String), Box<dyn std::error::Error>>
+{
+    // 1. 3-DOF robotic arm IK -> FK verification
+    let arm = KinematicChain {
+        name: "cnc_robot_arm".into(),
+        base_transform: Transform3D::identity(),
+        joints: vec![
+            KinematicJoint {
+                name: "shoulder".into(),
+                kind: JointKind::Revolute,
+                a: 150.0,
+                alpha_rad: 0.0,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -2.8,
+                max_limit: 2.8,
+            },
+            KinematicJoint {
+                name: "elbow".into(),
+                kind: JointKind::Revolute,
+                a: 120.0,
+                alpha_rad: 0.0,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -2.6,
+                max_limit: 2.6,
+            },
+            KinematicJoint {
+                name: "wrist".into(),
+                kind: JointKind::Revolute,
+                a: 60.0,
+                alpha_rad: 0.0,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -2.6,
+                max_limit: 2.6,
+            },
+        ],
+        tool_offset: Vec3::ZERO,
+    };
+    let target = arm
+        .forward_kinematics(&[0.45, -0.75, 0.55])?
+        .end_effector_position;
+    let ik = arm.solve_ik_position(target, None, &IkOptions::default())?;
+
+    // 2. Structural Euler-Bernoulli stress check on the 150 mm Al_6061_T6 upper arm link
+    let link_mesh = make_box(20.0, 30.0, 150.0, false);
+    let al = material_by_name("Al_6061_T6")?;
+    let stress = analyze_mesh_beam_stress(
+        &link_mesh,
+        &SectionPlane::Xy { z: 75.0 },
+        &al,
+        &BeamLoadSpec {
+            support: BeamSupportCase::CantileverTipLoad,
+            span_length_mm: None,
+            load_value: 250.0,
+            axial_load_n: 0.0,
+            bending_axis: BendingAxis::X,
+            required_safety_factor: 2.0,
+        },
+    )?;
+
+    // 3. 2.5D CNC CAM milling G-code for the robotic link blank
+    let cam_spec = CamJobSpec {
+        name: "robot_link_cnc".into(),
+        tool: CamToolParams {
+            tool_diameter: 6.0,
+            stepdown: 5.0,
+            stepover: 2.5,
+            feed_rate: 900.0,
+            plunge_rate: 250.0,
+            rapid_rate: 3000.0,
+            spindle_rpm: 14_000,
+            safe_z: 10.0,
+            retract_z: 2.0,
+            top_z: 0.0,
+        },
+        operations: vec![
+            CamOperation::Drill {
+                name: "joint_bores".into(),
+                holes: vec![[15.0, 15.0], [135.0, 15.0]],
+                depth: 10.0,
+                peck_depth: Some(3.0),
+                retract_z: Some(2.0),
+            },
+            CamOperation::Profile {
+                name: "link_outline".into(),
+                contour: vec![[0.0, 0.0], [150.0, 0.0], [150.0, 30.0], [0.0, 30.0]],
+                depth: 10.0,
+                side: ProfileSide::Outside,
+                tabs: Some(HoldingTabs {
+                    count: 4,
+                    width: 6.0,
+                    height: 2.0,
+                }),
+                climb_milling: true,
+            },
+        ],
+    };
+    let cam = generate_cam_toolpaths(&cam_spec)?;
+
+    // 4. STEP AP242 PMI export & round-trip for the link bearing bores (H7/g6)
+    let pmi = vec![
+        PmiAnnotation::Datum {
+            label: "A".into(),
+            description: "Link bottom face".into(),
+        },
+        PmiAnnotation::LinearDimension {
+            name: "JOINT_CENTER_DIST".into(),
+            nominal_mm: 150.0,
+            upper_tol_mm: 0.025,
+            lower_tol_mm: -0.025,
+            iso_fit: None,
+        },
+        PmiAnnotation::LinearDimension {
+            name: "BEARING_BORE".into(),
+            nominal_mm: 12.0,
+            upper_tol_mm: 0.018,
+            lower_tol_mm: 0.0,
+            iso_fit: Some("H7/g6".into()),
+        },
+    ];
+    let pmi_rt = verify_step_pmi_roundtrip(&link_mesh, "ROBOT_LINK_150", &pmi, 1e-4)?;
+
+    let ok = ik.converged
+        && ik.position_error < 1e-5
+        && stress.passes_yield
+        && cam.zero_gouge_verified
+        && pmi_rt.geometry.conserved
+        && pmi_rt.pmi_exact_match;
+
+    Ok((
+        ok,
+        format!(
+            "ik_err={:.2e}mm SF={:.2} cam_gouge={:.4}mm pmi_exact={}",
+            ik.position_error, stress.safety_factor_yield, cam.max_gouge_mm, pmi_rt.pmi_exact_match
+        ),
+    ))
+}
+
+fn eval_bench_pass7_mechanical_pipeline_fixture(
+) -> Result<(bool, String), Box<dyn std::error::Error>> {
+    let t0 = Instant::now();
+    let fb = FourBarLinkage {
+        ground: 100.0,
+        crank: 30.0,
+        coupler: 80.0,
+        rocker: 70.0,
+        coupler_point: Some([40.0, 20.0]),
+        assembly_mode: FourBarAssemblyMode::Open,
+    };
+    let fb_rep = fb.trace_coupler_curve(0.0, 360.0, 181, 10.0)?;
+    let t_fb = t0.elapsed().as_micros();
+
+    let t1 = Instant::now();
+    let g1 = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 16,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 10.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 10.0,
+        backlash_mm: 0.05,
+        flank_points: 5,
+    };
+    let g2 = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 32,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 10.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 14.0,
+        backlash_mm: 0.05,
+        flank_points: 5,
+    };
+    let (pair_rep, _, _) = analyze_gear_mesh_pair(&g1, &g2)?;
+    let brg = make_din625_ball_bearing(&Din625BearingSpec {
+        designation: "6204".into(),
+        bore_diameter_mm: None,
+        outer_diameter_mm: None,
+        width_mm: None,
+        ball_count: None,
+        segments: 24,
+    })?;
+    let t_std = t1.elapsed().as_micros();
+
+    let t2 = Instant::now();
+    let mc_rep = analyze_tolerance_stack_1d(&ToleranceChainSpec {
+        name: "bench_stack".into(),
+        contributors: vec![
+            ToleranceContributor {
+                name: "housing".into(),
+                nominal: 60.0,
+                upper_dev: 0.08,
+                lower_dev: -0.08,
+                sensitivity: 1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+            ToleranceContributor {
+                name: "shaft".into(),
+                nominal: 59.0,
+                upper_dev: 0.05,
+                lower_dev: -0.05,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Uniform,
+            },
+        ],
+        spec_min: Some(0.5),
+        spec_max: Some(1.5),
+        monte_carlo_samples: 10_000,
+        seed: 42,
+    })?;
+    let fit = calculate_iso286_fit(20.0, "H7/g6")?;
+    let t_tol = t2.elapsed().as_micros();
+
+    let t3 = Instant::now();
+    let solid = make_box(30.0, 20.0, 15.0, false);
+    let pmi = vec![
+        PmiAnnotation::Datum {
+            label: "A".into(),
+            description: "Primary face".into(),
+        },
+        PmiAnnotation::LinearDimension {
+            name: "DIA_20".into(),
+            nominal_mm: 20.0,
+            upper_tol_mm: fit.hole_es_um * 1e-3,
+            lower_tol_mm: fit.hole_ei_um * 1e-3,
+            iso_fit: Some("H7/g6".into()),
+        },
+    ];
+    let pmi_rt = verify_step_pmi_roundtrip(&solid, "BENCH_PMI", &pmi, 1e-4)?;
+    let t_pmi = t3.elapsed().as_micros();
+
+    let ok = fb_rep.valid_poses == 181
+        && pair_rep.mesh_valid
+        && brg.metrics.internal_collision_free
+        && mc_rep.mc_samples == 10_000
+        && pmi_rt.pmi_exact_match;
+
+    Ok((
+        ok,
+        format!(
+            "fourbar181={t_fb}us gearpair+6204={t_std}us mc10k+iso286={t_tol}us step_pmi_rt={t_pmi}us"
+        ),
+    ))
+}
+
 fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn std::error::Error>> {
     match fixture.get("kind").and_then(serde_json::Value::as_str) {
         Some("document") => eval_document_fixture(&fixture),
@@ -3626,6 +4834,29 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("e2e_bracket_cad_cae_cam") => eval_e2e_bracket_cad_cae_cam_fixture(&fixture),
         Some("e2e_assembly_bom_stress_mesh") => eval_e2e_assembly_bom_stress_mesh_fixture(&fixture),
         Some("bench_cad_cae_cam_pipeline") => eval_bench_cad_cae_cam_pipeline_fixture(),
+        Some("kin_fourbar") => eval_kin_fourbar_fixture(&fixture),
+        Some("kin_fourbar_classes") => eval_kin_fourbar_classes_fixture(&fixture),
+        Some("kin_slider_crank") => eval_kin_slider_crank_fixture(&fixture),
+        Some("kin_gear_train_planetary") => eval_kin_gear_train_planetary_fixture(&fixture),
+        Some("kin_arm_fk_ik") => eval_kin_arm_fk_ik_fixture(&fixture),
+        Some("std_gear_single") => eval_std_gear_single_fixture(&fixture),
+        Some("std_gear_pair") => eval_std_gear_pair_fixture(&fixture),
+        Some("std_iso_bolt") => eval_std_iso_bolt_fixture(&fixture),
+        Some("std_iso_nut_washer") => eval_std_iso_nut_washer_fixture(&fixture),
+        Some("std_din625_bearing") => eval_std_din625_bearing_fixture(&fixture),
+        Some("std_fastener_bearing_assembly") => {
+            eval_std_fastener_bearing_assembly_fixture(&fixture)
+        }
+        Some("tol_stackup_1d") => eval_tol_stackup_1d_fixture(&fixture),
+        Some("tol_stackup_3d") => eval_tol_stackup_3d_fixture(&fixture),
+        Some("tol_iso286_fits") => eval_tol_iso286_fits_fixture(&fixture),
+        Some("step_ap242_pmi_roundtrip") => eval_step_ap242_pmi_roundtrip_fixture(&fixture),
+        Some("security_pass7_edges") => eval_security_pass7_edges_fixture(),
+        Some("e2e_gearbox_standards_kinematics_pmi") => {
+            eval_e2e_gearbox_standards_kinematics_pmi_fixture()
+        }
+        Some("e2e_robot_arm_ik_stress_cam") => eval_e2e_robot_arm_ik_stress_cam_fixture(),
+        Some("bench_pass7_mechanical_pipeline") => eval_bench_pass7_mechanical_pipeline_fixture(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

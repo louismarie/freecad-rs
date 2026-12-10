@@ -659,5 +659,174 @@ fn cli_build_inspect_and_diff_pipeline() {
     );
     assert!(String::from_utf8_lossy(&out_dec.stdout).contains("\"method\": \"qem\""));
 
+    // 22. Mechanical Kinematics CLI (Grashof 4-bar + planetary)
+    let kin_path = dir.join("fourbar.json");
+    fs::write(
+        &kin_path,
+        r#"{"mode":"fourbar","ground":100.0,"crank":30.0,"coupler":80.0,"rocker":70.0,"steps":37,"omega_rad_s":10.0}"#,
+    )
+    .unwrap();
+    let out_kin = Command::new(bin)
+        .args(["kinematics", kin_path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out_kin.status.success(),
+        "kinematics failed: {}",
+        String::from_utf8_lossy(&out_kin.stderr)
+    );
+    let kin_stdout = String::from_utf8_lossy(&out_kin.stdout);
+    assert!(kin_stdout.contains("\"grashof_class\": \"crank_rocker\""));
+
+    // 23. ISO Standard Parts CLI (ISO 21771 gear pair + ISO 4017 bolt + DIN 625 bearing -> STEP AP242)
+    let gear_step = dir.join("gear_z20.step");
+    let out_gear = Command::new(bin)
+        .args([
+            "stdpart",
+            "--kind",
+            "spur-gear",
+            "--module",
+            "2.0",
+            "--teeth",
+            "20",
+            "--face-width",
+            "10.0",
+            "--bore",
+            "10.0",
+            "-o",
+            gear_step.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_gear.status.success(),
+        "stdpart spur-gear failed: {}",
+        String::from_utf8_lossy(&out_gear.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_gear.stdout).contains("\"watertight\": true"));
+    assert!(fs::read_to_string(&gear_step)
+        .unwrap()
+        .contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"));
+
+    let out_pair = Command::new(bin)
+        .args([
+            "stdpart",
+            "--kind",
+            "gear-pair",
+            "--module",
+            "2.0",
+            "--teeth",
+            "16",
+            "--teeth2",
+            "32",
+            "--backlash",
+            "0.05",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_pair.status.success(),
+        "stdpart gear-pair failed: {}",
+        String::from_utf8_lossy(&out_pair.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_pair.stdout).contains("\"collision_free\": true"));
+
+    let bolt_stl = dir.join("m8_bolt.stl");
+    let out_bolt = Command::new(bin)
+        .args([
+            "stdpart",
+            "--kind",
+            "hex-bolt",
+            "--size",
+            "M8",
+            "--length",
+            "25",
+            "-o",
+            bolt_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_bolt.status.success(),
+        "stdpart hex-bolt failed: {}",
+        String::from_utf8_lossy(&out_bolt.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_bolt.stdout).contains("\"euler_characteristic\": 2"));
+
+    let brg_stl = dir.join("brg_6204.stl");
+    let out_brg = Command::new(bin)
+        .args([
+            "stdpart",
+            "--kind",
+            "bearing",
+            "--bearing",
+            "6204",
+            "-o",
+            brg_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_brg.status.success(),
+        "stdpart bearing failed: {}",
+        String::from_utf8_lossy(&out_brg.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_brg.stdout).contains("\"internal_collision_free\": true"));
+
+    // 24. GD&T Tolerance Stack-Up, ISO 286 Fit, and STEP AP242 PMI Export & Extraction CLI
+    let out_fit = Command::new(bin)
+        .args(["tolerance", "--fit", "H7/g6", "--nominal", "20", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out_fit.status.success(),
+        "tolerance --fit failed: {}",
+        String::from_utf8_lossy(&out_fit.stderr)
+    );
+    let fit_stdout = String::from_utf8_lossy(&out_fit.stdout);
+    assert!(fit_stdout.contains("\"fit_kind\": \"clearance\""));
+    assert!(fit_stdout.contains("\"min_clearance_um\": 7.0"));
+
+    let pmi_step = dir.join("bolt_pmi.step");
+    let out_pmi_exp = Command::new(bin)
+        .args([
+            "tolerance",
+            "--fit",
+            "H7/p6",
+            "--nominal",
+            "20",
+            "--mesh",
+            bolt_stl.to_str().unwrap(),
+            "-o",
+            pmi_step.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_pmi_exp.status.success(),
+        "tolerance PMI export failed: {}",
+        String::from_utf8_lossy(&out_pmi_exp.stderr)
+    );
+    let out_pmi_ext = Command::new(bin)
+        .args([
+            "tolerance",
+            "--extract-pmi",
+            pmi_step.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_pmi_ext.status.success(),
+        "tolerance --extract-pmi failed: {}",
+        String::from_utf8_lossy(&out_pmi_ext.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_pmi_ext.stdout).contains("\"iso_fit\": \"H7/p6\""));
+
     let _ = fs::remove_dir_all(&dir);
 }

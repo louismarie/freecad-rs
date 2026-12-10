@@ -1,0 +1,19 @@
+{
+  "kind": "std_gear_single",
+  "spec": {
+    "module_mm": 2.0,
+    "teeth": 18,
+    "pressure_angle_deg": 20.0,
+    "face_width_mm": 16.0,
+    "helix_angle_deg": 20.0,
+    "profile_shift": 0.0,
+    "bore_diameter_mm": 0.0,
+    "backlash_mm": 0.0,
+    "flank_points": 5
+  },
+  "expected_pitch_d": 38.3103966006581,
+  "expected_tip_d": 42.3103966006581,
+  "expected_root_d": 33.3103966006581,
+  "expected_euler": 2,
+  "check_step_ap242": false
+}

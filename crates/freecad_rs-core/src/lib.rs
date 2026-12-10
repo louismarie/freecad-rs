@@ -11,6 +11,7 @@ pub mod fcstd;
 pub mod features;
 pub mod gltf;
 pub mod io;
+pub mod kinematics;
 pub mod math;
 pub mod mesh;
 pub mod nurbs;
@@ -20,8 +21,10 @@ pub mod sheetmetal;
 pub mod sketch;
 pub mod slicer;
 pub mod spreadsheet;
+pub mod standards;
 pub mod step;
 pub mod stress;
+pub mod tolerance;
 
 // Top-level re-exports for ergonomic API and backwards compatibility
 pub use assembly::{
@@ -71,6 +74,13 @@ pub use io::{
     parse_step_summary, read_obj, read_stl_ascii, read_stl_auto, read_stl_binary, write_obj,
     write_step_summary, write_stl_ascii, write_stl_binary, StepSummary,
 };
+pub use kinematics::{
+    solve_gear_train, solve_planetary_gearbox, ForwardKinematicsResult, FourBarAssemblyMode,
+    FourBarClassification, FourBarLinkage, FourBarPose, FourBarSweepReport, GearStageReport,
+    GearStageSpec, GearTrainReport, GearTrainSpec, GrashofClass, IkOptions, IkSolution, JointKind,
+    KinematicChain, KinematicJoint, PlanetaryGearboxReport, PlanetaryGearboxSpec, PlanetaryMode,
+    SliderCrankMechanism, SliderCrankReport, SliderCrankState, WorkspaceReachReport,
+};
 pub use math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 pub use mesh::{
     analyze_mesh, compact_mesh, compute_mass_properties, decimate_mesh_clustering,
@@ -110,14 +120,29 @@ pub use spreadsheet::{
     collect_expr_identifiers, eval_expression, resolve_parameter_graph, unit_multiplier,
     Spreadsheet, SpreadsheetCell, VarSet, MAX_EXPR_DEPTH, MAX_EXPR_LENGTH,
 };
+pub use standards::{
+    analyze_gear_mesh_pair, count_mesh_triangle_collisions, din625_bearing_row,
+    iso_metric_size_row, make_din625_ball_bearing, make_iso4017_hex_bolt, make_iso4032_hex_nut,
+    make_iso7089_washer, Din625BearingMetrics, Din625BearingResult, Din625BearingRow,
+    Din625BearingSpec, GearPairMeshReport, InvoluteGearMetrics, InvoluteGearResult,
+    InvoluteGearSpec, Iso4017HexBoltMetrics, Iso4017HexBoltSpec, Iso4032HexNutMetrics,
+    Iso4032HexNutSpec, Iso7089WasherMetrics, Iso7089WasherSpec, IsoMetricSizeRow,
+};
 pub use step::{
-    export_step, export_step_ap214, export_step_ap242, import_step_mesh,
-    import_step_mesh_with_options, parse_and_validate_step, parse_and_validate_step_with_options,
-    verify_step_roundtrip, StepExportOptions, StepImportOptions, StepRoundTripReport, StepSchema,
-    StepValidationReport, MAX_STEP_PAREN_DEPTH,
+    export_step, export_step_ap214, export_step_ap242, export_step_ap242_with_pmi,
+    export_step_with_pmi, extract_step_pmi, import_step_mesh, import_step_mesh_with_options,
+    parse_and_validate_step, parse_and_validate_step_with_options, verify_step_pmi_roundtrip,
+    verify_step_roundtrip, StepExportOptions, StepImportOptions, StepPmiRoundTripReport,
+    StepRoundTripReport, StepSchema, StepValidationReport, MAX_STEP_PAREN_DEPTH,
 };
 pub use stress::{
     analyze_beam_from_section, analyze_mesh_beam_stress, builtin_materials, material_by_name,
     BeamLoadSpec, BeamStressReport, BeamSupportCase, BendingAxis, MaterialPreset,
     MaterialProperties,
+};
+pub use tolerance::{
+    analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, calculate_iso286_fit,
+    iso286_zone_deviations_um, ContributorBreakdown, GdtSymbol, Iso286FitKind, Iso286FitReport,
+    MaterialCondition, PmiAnnotation, ToleranceChainSpec, ToleranceContributor,
+    ToleranceDistribution, ToleranceStack3DReport, ToleranceStackReport,
 };

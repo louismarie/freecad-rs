@@ -1,0 +1,25 @@
+{
+  "kind": "kin_gear_train_planetary",
+  "train": {
+    "stages": [
+      { "name": "stage1", "driver_teeth": 16, "driven_teeth": 48, "efficiency": 0.98 },
+      { "name": "stage2_idler", "driver_teeth": 18, "driven_teeth": 36, "idler_teeth": 24, "efficiency": 0.98 }
+    ],
+    "input_rpm": 1800.0,
+    "input_torque_nm": 4.0
+  },
+  "expected_train_ratio": -6.0,
+  "expected_train_output_rpm": -300.0,
+  "planetary": {
+    "sun_teeth": 20,
+    "planet_teeth": 20,
+    "ring_teeth": 60,
+    "planet_count": 4,
+    "mode": "ring_fixed_sun_input",
+    "efficiency": 0.97,
+    "input_rpm": 1200.0,
+    "input_torque_nm": 10.0
+  },
+  "expected_planetary_ratio": 4.0,
+  "expected_planetary_output_torque": 38.8
+}

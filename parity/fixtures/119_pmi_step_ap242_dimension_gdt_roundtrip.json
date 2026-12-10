@@ -1,0 +1,14 @@
+{
+  "kind": "step_ap242_pmi_roundtrip",
+  "product_name": "BEARING_HOUSING_PMI",
+  "pmi": [
+    { "kind": "datum", "label": "A", "description": "Bottom mounting flange" },
+    { "kind": "datum", "label": "B", "description": "Primary bearing bore axis" },
+    { "kind": "linear_dimension", "name": "BEARING_BORE_DIA", "nominal_mm": 47.0, "upper_tol_mm": 0.025, "lower_tol_mm": 0.0, "iso_fit": "H7/p6" },
+    { "kind": "linear_dimension", "name": "SHAFT_CLEARANCE_DIA", "nominal_mm": 20.0, "upper_tol_mm": 0.021, "lower_tol_mm": 0.0, "iso_fit": "H7/g6" },
+    { "kind": "geometric_tolerance", "name": "BASE_FLATNESS", "symbol": "flatness", "tolerance_mm": 0.015, "datums": [], "material_condition": "RFS" },
+    { "kind": "geometric_tolerance", "name": "BORE_PERP", "symbol": "perpendicularity", "tolerance_mm": 0.02, "datums": ["A"], "material_condition": "RFS" },
+    { "kind": "geometric_tolerance", "name": "BOLT_CIRCLE_POS", "symbol": "position", "tolerance_mm": 0.05, "datums": ["A", "B"], "material_condition": "MMC" },
+    { "kind": "geometric_tolerance", "name": "BORE_CONCENTRICITY", "symbol": "concentricity", "tolerance_mm": 0.01, "datums": ["B"], "material_condition": "RFS" }
+  ]
+}

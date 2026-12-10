@@ -1,0 +1,12 @@
+{
+  "kind": "tol_iso286_fits",
+  "cases": [
+    { "nominal_mm": 20.0, "fit": "H7/g6", "expected_kind": "clearance", "expected_min_um": 7.0, "expected_max_um": 41.0 },
+    { "nominal_mm": 20.0, "fit": "H7/k6", "expected_kind": "transition", "expected_min_um": -15.0, "expected_max_um": 19.0 },
+    { "nominal_mm": 20.0, "fit": "H7/p6", "expected_kind": "interference", "expected_min_um": -35.0, "expected_max_um": -1.0 },
+    { "nominal_mm": 20.0, "fit": "P7/h6", "expected_kind": "interference", "expected_min_um": -35.0, "expected_max_um": -1.0 },
+    { "nominal_mm": 50.0, "fit": "H7/g6", "expected_kind": "clearance", "expected_min_um": 9.0, "expected_max_um": 50.0 },
+    { "nominal_mm": 50.0, "fit": "H7/p6", "expected_kind": "interference", "expected_min_um": -42.0, "expected_max_um": -1.0 },
+    { "nominal_mm": 10.0, "fit": "H7/h6", "expected_kind": "clearance", "expected_min_um": 0.0, "expected_max_um": 24.0 }
+  ]
+}

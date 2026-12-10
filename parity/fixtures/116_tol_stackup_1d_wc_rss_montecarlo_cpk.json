@@ -1,0 +1,19 @@
+{
+  "kind": "tol_stackup_1d",
+  "chain": {
+    "name": "shaft_axial_endplay",
+    "contributors": [
+      { "name": "housing_bore_len", "nominal": 80.0, "upper_dev": 0.10, "lower_dev": -0.10, "sensitivity": 1.0, "distribution": { "normal": { "sigma_level": 3.0 } } },
+      { "name": "bearing_left", "nominal": 14.0, "upper_dev": 0.0, "lower_dev": -0.12, "sensitivity": -1.0, "distribution": "uniform" },
+      { "name": "spacer_sleeve", "nominal": 40.0, "upper_dev": 0.05, "lower_dev": -0.05, "sensitivity": -1.0, "distribution": { "normal": { "sigma_level": 3.0 } } },
+      { "name": "gear_hub", "nominal": 11.0, "upper_dev": 0.04, "lower_dev": -0.04, "sensitivity": -1.0, "distribution": "triangular" },
+      { "name": "bearing_right", "nominal": 14.0, "upper_dev": 0.0, "lower_dev": -0.12, "sensitivity": -1.0, "distribution": "uniform" }
+    ],
+    "spec_min": 0.40,
+    "spec_max": 1.80,
+    "monte_carlo_samples": 10000,
+    "seed": 1337
+  },
+  "expected_nominal": 1.0,
+  "min_cpk": 1.3
+}

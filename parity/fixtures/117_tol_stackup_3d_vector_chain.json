@@ -1,0 +1,15 @@
+{
+  "kind": "tol_stackup_3d",
+  "chain": {
+    "name": "optical_mount_3d_alignment",
+    "contributors": [
+      { "name": "base_x", "nominal": 50.0, "upper_dev": 0.06, "lower_dev": -0.06, "direction_3d": [1.0, 0.0, 0.0], "distribution": { "normal": { "sigma_level": 3.0 } } },
+      { "name": "bracket_y", "nominal": 30.0, "upper_dev": 0.05, "lower_dev": -0.05, "direction_3d": [0.0, 1.0, 0.0], "distribution": { "normal": { "sigma_level": 3.0 } } },
+      { "name": "shim_z", "nominal": 20.0, "upper_dev": 0.04, "lower_dev": -0.04, "direction_3d": [0.0, 0.0, 1.0], "distribution": "uniform" },
+      { "name": "diag_strut", "nominal": 10.0, "upper_dev": 0.03, "lower_dev": -0.03, "direction_3d": [0.7071067811865476, 0.7071067811865476, 0.0], "distribution": { "normal": { "sigma_level": 3.0 } } }
+    ],
+    "spec_max": 0.12,
+    "monte_carlo_samples": 10000,
+    "seed": 99
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "kind": "kin_fourbar_classes",
+  "cases": [
+    {
+      "name": "double_crank_drag_link",
+      "linkage": { "ground": 35.0, "crank": 60.0, "coupler": 80.0, "rocker": 75.0 },
+      "expected_class": "double_crank",
+      "expected_grashof": true,
+      "test_angle_deg": 60.0
+    },
+    {
+      "name": "change_point_parallelogram",
+      "linkage": { "ground": 80.0, "crank": 40.0, "coupler": 80.0, "rocker": 40.0 },
+      "expected_class": "change_point",
+      "expected_grashof": true,
+      "test_angle_deg": 45.0
+    },
+    {
+      "name": "non_grashof_triple_rocker",
+      "linkage": { "ground": 100.0, "crank": 50.0, "coupler": 45.0, "rocker": 40.0 },
+      "expected_class": "non_grashof",
+      "expected_grashof": false,
+      "test_angle_deg": 15.0
+    }
+  ]
+}

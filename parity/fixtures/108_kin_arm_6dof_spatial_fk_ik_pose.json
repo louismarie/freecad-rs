@@ -1,0 +1,23 @@
+{
+  "kind": "kin_arm_fk_ik",
+  "mode": "pose_6dof",
+  "chain": {
+    "name": "spatial_6dof_arm",
+    "joints": [
+      { "name": "j1", "kind": "revolute", "a": 0.0, "alpha_rad": 1.5707963267948966, "d": 120.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 },
+      { "name": "j2", "kind": "revolute", "a": 200.0, "alpha_rad": 0.0, "d": 0.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 },
+      { "name": "j3", "kind": "revolute", "a": 180.0, "alpha_rad": 0.0, "d": 0.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 },
+      { "name": "j4", "kind": "revolute", "a": 0.0, "alpha_rad": 1.5707963267948966, "d": 60.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 },
+      { "name": "j5", "kind": "revolute", "a": 0.0, "alpha_rad": -1.5707963267948966, "d": 0.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 },
+      { "name": "j6", "kind": "revolute", "a": 0.0, "alpha_rad": 0.0, "d": 50.0, "theta_offset_rad": 0.0, "min_limit": -3.1415926535, "max_limit": 3.1415926535 }
+    ],
+    "tool_offset": [0.0, 0.0, 25.0]
+  },
+  "test_joint_targets": [
+    [0.35, 0.55, -0.75, 0.25, 0.65, -0.35],
+    [-0.6, 0.8, -0.9, -0.4, 0.5, 0.4]
+  ],
+  "unreachable_target": [900.0, 0.0, 200.0],
+  "pos_tol": 1e-4,
+  "rot_tol": 1e-4
+}

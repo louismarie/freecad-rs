@@ -1,0 +1,9 @@
+{
+  "kind": "kin_slider_crank",
+  "inline": { "crank_radius": 45.0, "rod_length": 150.0, "offset": 0.0 },
+  "offset_mech": { "crank_radius": 40.0, "rod_length": 140.0, "offset": 12.0 },
+  "omega_rad_s": 150.0,
+  "alpha_rad_s2": 20.0,
+  "steps": 72,
+  "verify_angles_deg": [0.0, 35.0, 90.0, 145.0, 180.0, 250.0]
+}

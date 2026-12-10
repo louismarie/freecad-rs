@@ -3091,3 +3091,532 @@ fn mesh_subdivision_and_decimation_algorithms() {
     assert!(crep.bbox_max_err <= 4.5 + 1e-6);
     assert!(sub2.triangles.len() == 192);
 }
+
+// ============================================================================
+// Pass 7: Kinematics (4-bar, Slider-Crank, Gear Train, FK/IK), ISO Standards,
+//         GD&T Tolerance Stack-Up, ISO 286 Fits, and STEP AP242 PMI
+// ============================================================================
+
+#[test]
+fn kinematics_fourbar_slider_crank_geartrain_and_6dof_fk_ik() {
+    // 1. Grashof 4-bar crank-rocker
+    let fb = FourBarLinkage {
+        ground: 100.0,
+        crank: 30.0,
+        coupler: 80.0,
+        rocker: 70.0,
+        coupler_point: Some([40.0, 20.0]),
+        assembly_mode: FourBarAssemblyMode::Open,
+    };
+    let cls = fb.classify().unwrap();
+    assert_eq!(cls.grashof_class, GrashofClass::CrankRocker);
+    assert!(cls.is_grashof && cls.crank_fully_rotatable);
+    let sweep = fb.trace_coupler_curve(0.0, 360.0, 73, 10.0).unwrap();
+    assert_eq!(sweep.valid_poses, 73);
+    assert!(sweep.max_loop_residual < 1e-10);
+    assert!(sweep.coupler_curve_length > 100.0);
+    let ana_min = cls.analytical_min_transmission_deg.unwrap();
+    assert!((sweep.min_transmission_angle_deg - ana_min).abs() < 0.25);
+
+    // 2. Slider-crank exact TDC/BDC/velocity/acceleration vs finite difference
+    let sc = SliderCrankMechanism {
+        crank_radius: 40.0,
+        rod_length: 140.0,
+        offset: 10.0,
+    };
+    let st = sc.solve_state(47.0, 120.0, 0.0).unwrap();
+    let eps = 1e-5;
+    let st_p = sc.solve_state(47.0 + eps, 120.0, 0.0).unwrap();
+    let st_m = sc.solve_state(47.0 - eps, 120.0, 0.0).unwrap();
+    let d_rad = (2.0 * eps).to_radians();
+    let fd_dx = (st_p.piston_position - st_m.piston_position) / d_rad;
+    let fd_d2x = (st_p.dx_dtheta - st_m.dx_dtheta) / d_rad;
+    assert!((st.dx_dtheta - fd_dx).abs() < 1e-6);
+    assert!((st.d2x_dtheta2 - fd_d2x).abs() < 1e-5);
+
+    // 3. Planetary gearbox Willis equation
+    let plan = PlanetaryGearboxSpec {
+        sun_teeth: 20,
+        planet_teeth: 20,
+        ring_teeth: 60,
+        planet_count: 4,
+        mode: PlanetaryMode::RingFixedSunInput,
+        efficiency: 0.97,
+        input_rpm: 1200.0,
+        input_torque_nm: 5.0,
+    };
+    let prep = solve_planetary_gearbox(&plan).unwrap();
+    assert!(prep.assembly_valid);
+    assert!((prep.gear_ratio - 4.0).abs() < 1e-12);
+    assert!((prep.output_rpm - 300.0).abs() < 1e-9);
+    assert!((prep.output_torque_nm - 19.4).abs() < 1e-9);
+
+    // 4. 6-DOF articulated industrial robot arm FK/IK pose round-trip & Jacobian verification
+    let arm6 = KinematicChain {
+        name: "industrial_6dof".into(),
+        base_transform: Transform3D::identity(),
+        joints: vec![
+            KinematicJoint {
+                name: "j1_base".into(),
+                kind: JointKind::Revolute,
+                a: 0.0,
+                alpha_rad: std::f64::consts::FRAC_PI_2,
+                d: 120.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+            KinematicJoint {
+                name: "j2_shoulder".into(),
+                kind: JointKind::Revolute,
+                a: 200.0,
+                alpha_rad: 0.0,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+            KinematicJoint {
+                name: "j3_elbow".into(),
+                kind: JointKind::Revolute,
+                a: 180.0,
+                alpha_rad: 0.0,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+            KinematicJoint {
+                name: "j4_wrist1".into(),
+                kind: JointKind::Revolute,
+                a: 0.0,
+                alpha_rad: std::f64::consts::FRAC_PI_2,
+                d: 60.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+            KinematicJoint {
+                name: "j5_wrist2".into(),
+                kind: JointKind::Revolute,
+                a: 0.0,
+                alpha_rad: -std::f64::consts::FRAC_PI_2,
+                d: 0.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+            KinematicJoint {
+                name: "j6_flange".into(),
+                kind: JointKind::Revolute,
+                a: 0.0,
+                alpha_rad: 0.0,
+                d: 50.0,
+                theta_offset_rad: 0.0,
+                min_limit: -std::f64::consts::PI,
+                max_limit: std::f64::consts::PI,
+            },
+        ],
+        tool_offset: Vec3(0.0, 0.0, 20.0),
+    };
+    let q_true = [0.4, 0.5, -0.7, 0.3, 0.6, -0.4];
+    let fk_true = arm6.forward_kinematics(&q_true).unwrap();
+    // Verify analytical Jacobian against finite differences
+    let jac = arm6.geometric_jacobian(&q_true).unwrap();
+    let dq = 1e-6;
+    for i in 0..6 {
+        let mut qp = q_true;
+        let mut qm = q_true;
+        qp[i] += dq;
+        qm[i] -= dq;
+        let fp = arm6.forward_kinematics(&qp).unwrap().end_effector_position;
+        let fm = arm6.forward_kinematics(&qm).unwrap().end_effector_position;
+        let fd_v = (fp - fm).scale(0.5 / dq);
+        assert!((jac[i][0] - fd_v.0).abs() < 1e-4);
+        assert!((jac[i][1] - fd_v.1).abs() < 1e-4);
+        assert!((jac[i][2] - fd_v.2).abs() < 1e-4);
+    }
+
+    let ik = arm6
+        .solve_ik_pose(&fk_true.end_effector_pose, None, &IkOptions::default())
+        .unwrap();
+    assert!(ik.converged && ik.reachable && ik.within_limits);
+    assert!(ik.position_error < 1e-5);
+    assert!(ik.orientation_error_rad < 1e-4);
+
+    // Unreachable target detection
+    let far = arm6
+        .solve_ik_position(Vec3(5000.0, 0.0, 0.0), None, &IkOptions::default())
+        .unwrap();
+    assert!(!far.reachable && !far.workspace.within_max_reach);
+}
+
+#[test]
+fn iso_standards_gears_fasteners_bearings_and_step_ap242() {
+    let g1 = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 16,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 10.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 10.0,
+        backlash_mm: 0.05,
+        flank_points: 6,
+    };
+    let g2 = InvoluteGearSpec {
+        module_mm: 2.0,
+        teeth: 32,
+        pressure_angle_deg: 20.0,
+        face_width_mm: 10.0,
+        helix_angle_deg: 0.0,
+        profile_shift: 0.0,
+        bore_diameter_mm: 12.0,
+        backlash_mm: 0.05,
+        flank_points: 6,
+    };
+    let (pair_rep, m1, m2) = analyze_gear_mesh_pair(&g1, &g2).unwrap();
+    assert!((pair_rep.center_distance_mm - 48.0).abs() < 1e-9);
+    assert!(pair_rep.transverse_contact_ratio > 1.4);
+    assert!(pair_rep.collision_free);
+    assert!(pair_rep.mesh_valid);
+    assert!(analyze_mesh(&m1).watertight && analyze_mesh(&m1).euler_characteristic == 0);
+    assert!(analyze_mesh(&m2).watertight && analyze_mesh(&m2).euler_characteristic == 0);
+
+    let (bolt, bmet) = make_iso4017_hex_bolt(&Iso4017HexBoltSpec {
+        size: "M8".into(),
+        length_mm: 30.0,
+        tip_chamfer_mm: None,
+        segments: 48,
+    })
+    .unwrap();
+    let bm = analyze_mesh(&bolt);
+    assert!(bm.watertight && bm.euler_characteristic == 2);
+    assert!(((bm.volume - bmet.analytical_volume_mm3) / bmet.analytical_volume_mm3).abs() < 0.01);
+
+    let (nut, nmet) = make_iso4032_hex_nut(&Iso4032HexNutSpec {
+        size: "M8".into(),
+        clearance_bore: false,
+        segments: 48,
+    })
+    .unwrap();
+    let nm = analyze_mesh(&nut);
+    assert!(nm.watertight && nm.euler_characteristic == 0);
+    assert!(((nm.volume - nmet.analytical_volume_mm3) / nmet.analytical_volume_mm3).abs() < 0.01);
+
+    let (washer, wmet) = make_iso7089_washer(&Iso7089WasherSpec {
+        size: "M8".into(),
+        segments: 48,
+    })
+    .unwrap();
+    let wm = analyze_mesh(&washer);
+    assert!(wm.watertight && wm.euler_characteristic == 0);
+    assert!(((wm.volume - wmet.analytical_volume_mm3) / wmet.analytical_volume_mm3).abs() < 0.01);
+
+    let brg = make_din625_ball_bearing(&Din625BearingSpec {
+        designation: "6204".into(),
+        bore_diameter_mm: None,
+        outer_diameter_mm: None,
+        width_mm: None,
+        ball_count: None,
+        segments: 36,
+    })
+    .unwrap();
+    assert!(brg.metrics.internal_collision_free);
+    let cm = analyze_mesh(&brg.compound_mesh);
+    assert!(cm.watertight);
+    assert_eq!(cm.euler_characteristic, brg.metrics.expected_compound_euler);
+    let step_brg = export_step_ap242(&brg.inner_ring, "DIN625_6204_INNER").unwrap();
+    assert!(parse_and_validate_step(&step_brg).unwrap().valid);
+}
+
+#[test]
+fn gdt_tolerance_stackup_iso286_fits_and_step_ap242_pmi_roundtrip() {
+    // ISO 286 exact textbook values at Ø20 mm
+    let fit_cl = calculate_iso286_fit(20.0, "H7/g6").unwrap();
+    assert_eq!(fit_cl.fit_kind, Iso286FitKind::Clearance);
+    assert!((fit_cl.min_clearance_um - 7.0).abs() < 1e-9);
+    assert!((fit_cl.max_clearance_um - 41.0).abs() < 1e-9);
+
+    let fit_tr = calculate_iso286_fit(20.0, "H7/k6").unwrap();
+    assert_eq!(fit_tr.fit_kind, Iso286FitKind::Transition);
+    assert!((fit_tr.min_clearance_um - (-15.0)).abs() < 1e-9);
+    assert!((fit_tr.max_clearance_um - 19.0).abs() < 1e-9);
+
+    let fit_in = calculate_iso286_fit(20.0, "H7/p6").unwrap();
+    assert_eq!(fit_in.fit_kind, Iso286FitKind::Interference);
+    assert!((fit_in.min_clearance_um - (-35.0)).abs() < 1e-9);
+    assert!((fit_in.max_clearance_um - (-1.0)).abs() < 1e-9);
+    assert!((fit_in.min_interference_um - 1.0).abs() < 1e-9);
+    assert!((fit_in.max_interference_um - 35.0).abs() < 1e-9);
+
+    // 1D Tolerance stack-up WC / RSS / Monte-Carlo N=10,000 + Cpk/Ppk
+    let chain = ToleranceChainSpec {
+        name: "housing_axial_gap".into(),
+        contributors: vec![
+            ToleranceContributor {
+                name: "housing_pocket".into(),
+                nominal: 50.0,
+                upper_dev: 0.08,
+                lower_dev: -0.08,
+                sensitivity: 1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+            ToleranceContributor {
+                name: "bearing_width".into(),
+                nominal: 14.0,
+                upper_dev: 0.0,
+                lower_dev: -0.12,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Uniform,
+            },
+            ToleranceContributor {
+                name: "gear_hub".into(),
+                nominal: 35.0,
+                upper_dev: 0.05,
+                lower_dev: -0.05,
+                sensitivity: -1.0,
+                direction_3d: None,
+                distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+            },
+        ],
+        spec_min: Some(0.5),
+        spec_max: Some(1.6),
+        monte_carlo_samples: 10_000,
+        seed: 2026,
+    };
+    let rep1 = analyze_tolerance_stack_1d(&chain).unwrap();
+    let rep2 = analyze_tolerance_stack_1d(&chain).unwrap();
+    assert_eq!(rep1, rep2); // exact determinism
+    assert!(rep1.wc_min <= rep1.rss_min_3sigma);
+    assert!(rep1.rss_max_3sigma <= rep1.wc_max);
+    assert!((rep1.mc_mean - rep1.mean_sum).abs() < 0.01);
+    assert!((rep1.mc_std_dev - rep1.rss_sigma).abs() < 0.01);
+    assert!(rep1.cpk.unwrap() > 1.0 && rep1.ppk.unwrap() > 1.0);
+
+    // STEP AP242 PMI export & semantic entity round-trip
+    let solid = make_box(40.0, 20.0, 15.0, false);
+    let pmi = vec![
+        PmiAnnotation::Datum {
+            label: "A".into(),
+            description: "Primary mounting base".into(),
+        },
+        PmiAnnotation::LinearDimension {
+            name: "BORE_DIA".into(),
+            nominal_mm: 20.0,
+            upper_tol_mm: 0.021,
+            lower_tol_mm: 0.0,
+            iso_fit: Some("H7/g6".into()),
+        },
+        PmiAnnotation::GeometricTolerance {
+            name: "TOP_FLATNESS".into(),
+            symbol: GdtSymbol::Flatness,
+            tolerance_mm: 0.02,
+            datums: vec![],
+            material_condition: MaterialCondition::Rfs,
+        },
+        PmiAnnotation::GeometricTolerance {
+            name: "BORE_POS".into(),
+            symbol: GdtSymbol::Position,
+            tolerance_mm: 0.05,
+            datums: vec!["A".into()],
+            material_condition: MaterialCondition::Mmc,
+        },
+    ];
+    let rt = verify_step_pmi_roundtrip(&solid, "HOUSING_PMI", &pmi, 1e-4).unwrap();
+    assert!(rt.geometry.conserved);
+    assert!(rt.pmi_exact_match);
+    assert_eq!(rt.pmi_extracted_count, 4);
+}
+
+proptest! {
+    #[test]
+    fn prop_fourbar_grashof_crank_rocker_closure(
+        crank in 15.0f64..35.0,
+        margin in 5.0f64..30.0,
+        angle_deg in 0.0f64..360.0
+    ) {
+        // Construct guaranteed Grashof crank-rocker: s = crank, l = ground = crank + 50,
+        // coupler + rocker > ground + crank
+        let ground = crank + 50.0;
+        let coupler = crank + 35.0 + margin * 0.5;
+        let rocker = crank + 30.0 + margin * 0.5;
+        let fb = FourBarLinkage {
+            ground,
+            crank,
+            coupler,
+            rocker,
+            coupler_point: None,
+            assembly_mode: FourBarAssemblyMode::Open,
+        };
+        let cls = fb.classify().unwrap();
+        prop_assert_eq!(cls.grashof_class, GrashofClass::CrankRocker);
+        let pose = fb.solve_pose(angle_deg, 10.0).unwrap();
+        prop_assert!(pose.loop_residual < 1e-9);
+        prop_assert!(pose.transmission_angle_deg > 0.0 && pose.transmission_angle_deg <= 90.0 + 1e-9);
+    }
+
+    #[test]
+    fn prop_slider_crank_stroke_and_velocity(
+        r in 10.0f64..60.0,
+        ratio in 2.2f64..5.0,
+        theta_deg in 0.0f64..360.0
+    ) {
+        let l = r * ratio;
+        let sc = SliderCrankMechanism {
+            crank_radius: r,
+            rod_length: l,
+            offset: 0.0,
+        };
+        let (_, _, stroke, _, _) = sc.stroke_metrics().unwrap();
+        prop_assert!((stroke - 2.0 * r).abs() < 1e-9);
+        let st = sc.solve_state(theta_deg, 50.0, 0.0).unwrap();
+        prop_assert!(st.piston_position >= l - r - 1e-9 && st.piston_position <= l + r + 1e-9);
+        let eps = 1e-4;
+        let sp = sc.solve_state(theta_deg + eps, 50.0, 0.0).unwrap();
+        let sm = sc.solve_state(theta_deg - eps, 50.0, 0.0).unwrap();
+        let fd = (sp.piston_position - sm.piston_position) / (2.0 * eps).to_radians();
+        prop_assert!((st.dx_dtheta - fd).abs() < 1e-4);
+    }
+
+    #[test]
+    fn prop_3dof_arm_fk_ik_roundtrip(
+        q1 in -1.8f64..1.8,
+        q2 in -1.6f64..1.6,
+        q3 in -1.6f64..1.6
+    ) {
+        let chain = KinematicChain {
+            name: "rrr_3dof".into(),
+            base_transform: Transform3D::identity(),
+            joints: vec![
+                KinematicJoint {
+                    name: "j1".into(),
+                    kind: JointKind::Revolute,
+                    a: 100.0,
+                    alpha_rad: 0.0,
+                    d: 0.0,
+                    theta_offset_rad: 0.0,
+                    min_limit: -std::f64::consts::PI,
+                    max_limit: std::f64::consts::PI,
+                },
+                KinematicJoint {
+                    name: "j2".into(),
+                    kind: JointKind::Revolute,
+                    a: 80.0,
+                    alpha_rad: 0.0,
+                    d: 0.0,
+                    theta_offset_rad: 0.0,
+                    min_limit: -std::f64::consts::PI,
+                    max_limit: std::f64::consts::PI,
+                },
+                KinematicJoint {
+                    name: "j3".into(),
+                    kind: JointKind::Revolute,
+                    a: 50.0,
+                    alpha_rad: 0.0,
+                    d: 0.0,
+                    theta_offset_rad: 0.0,
+                    min_limit: -std::f64::consts::PI,
+                    max_limit: std::f64::consts::PI,
+                },
+            ],
+            tool_offset: Vec3::ZERO,
+        };
+        let target = chain.forward_kinematics(&[q1, q2, q3]).unwrap().end_effector_position;
+        let opts = IkOptions {
+            max_iterations: 120,
+            pos_tolerance: 1e-4,
+            ..IkOptions::default()
+        };
+        let sol = chain.solve_ik_position(target, None, &opts).unwrap();
+        prop_assert!(sol.converged && sol.reachable && sol.within_limits);
+        prop_assert!(sol.position_error < 1e-4);
+    }
+
+    #[test]
+    fn prop_iso21771_spur_gear_watertight(
+        module_mm in 1.0f64..5.0,
+        teeth in 10u32..36,
+        face_width_mm in 4.0f64..20.0
+    ) {
+        let spec = InvoluteGearSpec {
+            module_mm,
+            teeth,
+            pressure_angle_deg: 20.0,
+            face_width_mm,
+            helix_angle_deg: 0.0,
+            profile_shift: 0.0,
+            bore_diameter_mm: 0.0,
+            backlash_mm: 0.0,
+            flank_points: 4,
+        };
+        let res = spec.build().unwrap();
+        let m = analyze_mesh(&res.mesh);
+        prop_assert!(m.watertight);
+        prop_assert_eq!(m.euler_characteristic, 2);
+        prop_assert!(m.volume > 0.0);
+        prop_assert!((res.metrics.pitch_diameter_mm - module_mm * (teeth as f64)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn prop_tolerance_stack_and_iso286_invariants(
+        nominal in 18.5f64..450.0,
+        t1 in 0.01f64..0.5,
+        t2 in 0.01f64..0.5,
+        t3 in 0.01f64..0.5
+    ) {
+        let cl = calculate_iso286_fit(nominal, "H7/g6").unwrap();
+        let inf = calculate_iso286_fit(nominal, "H7/p6").unwrap();
+        prop_assert_eq!(cl.fit_kind, Iso286FitKind::Clearance);
+        prop_assert!(cl.min_clearance_um > 0.0 && cl.max_clearance_um > cl.min_clearance_um);
+        prop_assert_eq!(inf.fit_kind, Iso286FitKind::Interference);
+        prop_assert!(inf.max_clearance_um < 0.0 && inf.min_interference_um > 0.0);
+
+        let chain = ToleranceChainSpec {
+            name: "prop_chain".into(),
+            contributors: vec![
+                ToleranceContributor {
+                    name: "a".into(),
+                    nominal: 50.0,
+                    upper_dev: t1,
+                    lower_dev: -t1,
+                    sensitivity: 1.0,
+                    direction_3d: None,
+                    distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+                },
+                ToleranceContributor {
+                    name: "b".into(),
+                    nominal: 20.0,
+                    upper_dev: t2,
+                    lower_dev: -t2,
+                    sensitivity: -1.0,
+                    direction_3d: None,
+                    distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+                },
+                ToleranceContributor {
+                    name: "c".into(),
+                    nominal: 15.0,
+                    upper_dev: t3,
+                    lower_dev: -t3,
+                    sensitivity: -1.0,
+                    direction_3d: None,
+                    distribution: ToleranceDistribution::Normal { sigma_level: 3.0 },
+                },
+            ],
+            spec_min: Some(14.0),
+            spec_max: Some(16.0),
+            monte_carlo_samples: 200,
+            seed: 7,
+        };
+        let rep = analyze_tolerance_stack_1d(&chain).unwrap();
+        // L2 <= L1 norm inequality: for 3-sigma normal contributors, RSS 3-sigma always lies within WC
+        prop_assert!(rep.wc_min <= rep.rss_min_3sigma + 1e-12);
+        prop_assert!(rep.rss_max_3sigma <= rep.wc_max + 1e-12);
+        let expected_rss = ((t1 * t1 + t2 * t2 + t3 * t3).sqrt()) / 3.0;
+        prop_assert!((rep.rss_sigma - expected_rss).abs() < 1e-12);
+        let pct_sum: f64 = rep.breakdown.iter().map(|b| b.variance_pct).sum();
+        prop_assert!((pct_sum - 100.0).abs() < 1e-6);
+    }
+}

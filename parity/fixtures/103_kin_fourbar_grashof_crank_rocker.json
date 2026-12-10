@@ -1,0 +1,20 @@
+{
+  "kind": "kin_fourbar",
+  "linkage": {
+    "ground": 100.0,
+    "crank": 30.0,
+    "coupler": 80.0,
+    "rocker": 70.0,
+    "coupler_point": [40.0, 25.0],
+    "assembly_mode": "open"
+  },
+  "start_deg": 0.0,
+  "end_deg": 360.0,
+  "steps": 181,
+  "omega_rad_s": 10.0,
+  "expected_class": "crank_rocker",
+  "expected_grashof": true,
+  "expected_full_rotation": true,
+  "max_loop_residual": 1e-9,
+  "min_transmission_tol_deg": 0.2
+}

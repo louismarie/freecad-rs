@@ -614,6 +614,132 @@
       "category": "benchmark",
       "description": "Full Pass-6 CAD/CAE/CAM pipeline benchmark: CNC 2.5D CAM + Euler-Bernoulli stress + Assembly BOM/exploded GLB/SVG + Loop subdiv + QEM decimation",
       "fixture": "fixtures/102_bench_cad_cae_cam_pipeline.json"
+    },
+    {
+      "id": "103_kin_fourbar_grashof_crank_rocker",
+      "category": "kinematics_linkages",
+      "description": "Grashof 4-bar crank-rocker classification, 360-deg coupler curve trace, loop-closure residual < 1e-9, and analytical vs swept transmission angle parity",
+      "fixture": "fixtures/103_kin_fourbar_grashof_crank_rocker.json"
+    },
+    {
+      "id": "104_kin_fourbar_double_crank_and_non_grashof",
+      "category": "kinematics_linkages",
+      "description": "4-bar Grashof inversions: double-crank drag-link, change-point parallelogram, and non-Grashof triple-rocker classification + velocity loop verification",
+      "fixture": "fixtures/104_kin_fourbar_double_crank_and_non_grashof.json"
+    },
+    {
+      "id": "105_kin_slider_crank_piston_kinematics",
+      "category": "kinematics_linkages",
+      "description": "Inline and offset slider-crank exact stroke (2r), TDC/BDC, and analytical vs finite-difference piston velocity/acceleration parity",
+      "fixture": "fixtures/105_kin_slider_crank_piston_kinematics.json"
+    },
+    {
+      "id": "106_kin_gear_train_and_planetary_torque",
+      "category": "kinematics_linkages",
+      "description": "Multi-stage compound gear train (with idler) and planetary epicyclic gearbox Willis ratio, assembly checks, efficiency, and torque transmission",
+      "fixture": "fixtures/106_kin_gear_train_and_planetary_torque.json"
+    },
+    {
+      "id": "107_kin_arm_3dof_planar_fk_ik_roundtrip",
+      "category": "kinematics_arm",
+      "description": "3-DOF RRR planar articulated arm FK + Levenberg-Marquardt DLS IK round-trip (FK(IK(target)) == target), joint-limit clamping, and workspace reachability",
+      "fixture": "fixtures/107_kin_arm_3dof_planar_fk_ik_roundtrip.json"
+    },
+    {
+      "id": "108_kin_arm_6dof_spatial_fk_ik_pose",
+      "category": "kinematics_arm",
+      "description": "6-DOF spatial industrial arm DH FK + 6-DOF pose IK round-trip accuracy and geometric Jacobian vs finite-difference verification",
+      "fixture": "fixtures/108_kin_arm_6dof_spatial_fk_ik_pose.json"
+    },
+    {
+      "id": "109_std_iso21771_spur_gear_watertight_step",
+      "category": "iso_standards",
+      "description": "ISO 21771 involute spur gear (m=2, z=20, bore=10) exact pitch/base/tip/root diameters, watertight Euler=0 mesh, and STEP AP242 roundtrip",
+      "fixture": "fixtures/109_std_iso21771_spur_gear_watertight_step.json"
+    },
+    {
+      "id": "110_std_iso21771_helical_gear_watertight",
+      "category": "iso_standards",
+      "description": "ISO 21771 helical involute gear (m_n=2, z=18, beta=20 deg) transverse module/pressure angle, twisted watertight Euler=2 solid mesh",
+      "fixture": "fixtures/110_std_iso21771_helical_gear_watertight.json"
+    },
+    {
+      "id": "111_std_iso21771_meshing_gear_pair_collision_free",
+      "category": "iso_standards",
+      "description": "ISO 21771 meshing spur gear pair (z1=16, z2=32, m=2) exact center distance 48 mm, contact ratio > 1.4, and 3D collision-free meshing proof",
+      "fixture": "fixtures/111_std_iso21771_meshing_gear_pair_collision_free.json"
+    },
+    {
+      "id": "112_std_iso4017_hex_bolt_watertight_step",
+      "category": "iso_standards",
+      "description": "ISO 4017 M8x30 hex bolt exact wrench flats & head height, watertight Euler=2 mesh, analytical volume match, and STEP AP242 export",
+      "fixture": "fixtures/112_std_iso4017_hex_bolt_watertight_step.json"
+    },
+    {
+      "id": "113_std_iso4032_hex_nut_and_iso7089_washer",
+      "category": "iso_standards",
+      "description": "ISO 4032 M8 hex nut (Euler=0) + ISO 7089 M8 plain washer (Euler=0) analytical volumes, watertightness, and STEP AP242 export",
+      "fixture": "fixtures/113_std_iso4032_hex_nut_and_iso7089_washer.json"
+    },
+    {
+      "id": "114_std_din625_ball_bearing_6204_assembly",
+      "category": "iso_standards",
+      "description": "DIN 625 6204 deep-groove ball bearing (20x47x14 mm, 8 balls) watertight compound solid, internal collision-free check, and STEP AP242 export",
+      "fixture": "fixtures/114_std_din625_ball_bearing_6204_assembly.json"
+    },
+    {
+      "id": "115_std_fastener_bolt_nut_washer_bearing_stack",
+      "category": "iso_standards",
+      "description": "Mated M6 ISO 4017 bolt + 2x ISO 7089 washer + ISO 4032 nut + DIN 625 608 bearing assembly with zero interference and BOM mass rollup",
+      "fixture": "fixtures/115_std_fastener_bolt_nut_washer_bearing_stack.json"
+    },
+    {
+      "id": "116_tol_stackup_1d_wc_rss_montecarlo_cpk",
+      "category": "gdt_tolerance",
+      "description": "1D 5-contributor tolerance stack-up verifying Worst-Case, RSS, deterministic N=10,000 Monte-Carlo convergence, yield%, and Cp/Cpk/Pp/Ppk",
+      "fixture": "fixtures/116_tol_stackup_1d_wc_rss_montecarlo_cpk.json"
+    },
+    {
+      "id": "117_tol_stackup_3d_vector_chain",
+      "category": "gdt_tolerance",
+      "description": "3D vector tolerance stack-up verifying per-axis WC/RSS bounds and deterministic N=10,000 Monte-Carlo Euclidean radial error distribution",
+      "fixture": "fixtures/117_tol_stackup_3d_vector_chain.json"
+    },
+    {
+      "id": "118_tol_iso286_clearance_transition_interference_fits",
+      "category": "gdt_tolerance",
+      "description": "ISO 286 hole/shaft fit calculator verifying exact micrometer limits across H7/g6 clearance, H7/k6 transition, H7/p6 & P7/h6 interference fits",
+      "fixture": "fixtures/118_tol_iso286_clearance_transition_interference_fits.json"
+    },
+    {
+      "id": "119_pmi_step_ap242_dimension_gdt_roundtrip",
+      "category": "step_pmi",
+      "description": "STEP AP242 semantic PMI export, schema/ref validation, geometry conservation, and exact round-trip extraction of Datums, ISO 286 fits, and GD&T frames",
+      "fixture": "fixtures/119_pmi_step_ap242_dimension_gdt_roundtrip.json"
+    },
+    {
+      "id": "120_edge_degenerate_kinematics_standards_tolerance",
+      "category": "security_hardening",
+      "description": "Adversarial & degenerate input rejection across 4-bar linkages, slider-crank, IK chains, ISO gears/fasteners/bearings, tolerance stacks, and ISO 286 fits",
+      "fixture": "fixtures/120_edge_degenerate_kinematics_standards_tolerance.json"
+    },
+    {
+      "id": "121_e2e_gearbox_standards_kinematics_tolerance_pmi",
+      "category": "mechanical_e2e",
+      "description": "End-to-end mechanical drivetrain: planetary gearbox kinematics -> ISO 21771 gear pair + DIN 625 6204 bearing + ISO fasteners -> ISO 286 H7/p6 & stack-up Cpk -> STEP AP242 PMI roundtrip",
+      "fixture": "fixtures/121_e2e_gearbox_standards_kinematics_tolerance_pmi.json"
+    },
+    {
+      "id": "122_e2e_robot_arm_ik_links_stress_cam",
+      "category": "mechanical_e2e",
+      "description": "End-to-end robotic arm workflow: 3-DOF arm IK to target -> Al_6061_T6 link beam stress check -> 2.5D CNC link pocket/profile GRBL G-code -> STEP AP242 PMI export",
+      "fixture": "fixtures/122_e2e_robot_arm_ik_links_stress_cam.json"
+    },
+    {
+      "id": "123_bench_kinematics_standards_tolerance_pipeline",
+      "category": "benchmark",
+      "description": "Full Pass-7 mechanical engineering benchmark: 4-bar 180-step trace + 6-DOF IK + ISO 21771 meshing gear pair + DIN 625 6204 bearing + N=10,000 Monte-Carlo stack-up + STEP AP242 PMI roundtrip",
+      "fixture": "fixtures/123_bench_kinematics_standards_tolerance_pipeline.json"
     }
   ]
 }

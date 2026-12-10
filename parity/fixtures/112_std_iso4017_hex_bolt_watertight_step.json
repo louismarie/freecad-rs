@@ -1,0 +1,12 @@
+{
+  "kind": "std_iso_bolt",
+  "spec": {
+    "size": "M8",
+    "length_mm": 30.0,
+    "segments": 48
+  },
+  "expected_across_flats": 13.0,
+  "expected_head_height": 5.3,
+  "expected_euler": 2,
+  "check_step_ap242": true
+}

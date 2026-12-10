@@ -1,0 +1,25 @@
+{
+  "kind": "std_gear_pair",
+  "gear1": {
+    "module_mm": 2.0,
+    "teeth": 16,
+    "pressure_angle_deg": 20.0,
+    "face_width_mm": 10.0,
+    "helix_angle_deg": 0.0,
+    "bore_diameter_mm": 10.0,
+    "backlash_mm": 0.05,
+    "flank_points": 6
+  },
+  "gear2": {
+    "module_mm": 2.0,
+    "teeth": 32,
+    "pressure_angle_deg": 20.0,
+    "face_width_mm": 10.0,
+    "helix_angle_deg": 0.0,
+    "bore_diameter_mm": 14.0,
+    "backlash_mm": 0.05,
+    "flank_points": 6
+  },
+  "expected_center_distance": 48.0,
+  "min_contact_ratio": 1.4
+}

@@ -2,6 +2,7 @@ use crate::error::{CadError, CadResult};
 use crate::math::{polygon_signed_area_2d, triangulate_polygon_2d, Vec2, Vec3};
 use crate::mesh::{analyze_mesh, compact_mesh, diff_meshes, weld_vertices, TriangleMesh};
 use crate::nurbs::{NurbsCurve, NurbsSurface};
+use crate::tolerance::{GdtSymbol, MaterialCondition, PmiAnnotation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -143,6 +144,16 @@ pub struct StepRoundTripReport {
     pub conserved: bool,
 }
 
+/// Bidirectional STEP AP242 PMI round-trip conservation report.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StepPmiRoundTripReport {
+    pub geometry: StepRoundTripReport,
+    pub pmi_exported_count: usize,
+    pub pmi_extracted_count: usize,
+    pub pmi_exact_match: bool,
+    pub extracted_pmi: Vec<PmiAnnotation>,
+}
+
 fn sanitize_step_string(s: &str, fallback: &str) -> String {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -180,6 +191,33 @@ pub fn export_step_ap242(mesh: &TriangleMesh, product_name: &str) -> CadResult<S
 /// (`MANIFOLD_SOLID_BREP` -> `CLOSED_SHELL` -> `ADVANCED_FACE` -> `FACE_OUTER_BOUND`
 /// -> `EDGE_LOOP` -> `ORIENTED_EDGE` -> `EDGE_CURVE` -> `VERTEX_POINT` -> `CARTESIAN_POINT`).
 pub fn export_step(mesh: &TriangleMesh, options: &StepExportOptions) -> CadResult<String> {
+    export_step_with_pmi(mesh, options, &[])
+}
+
+/// Export a solid triangle mesh as a valid ISO-10303-21 STEP AP242 file with embedded semantic PMI
+/// annotations (linear/ISO-286 tolerances, GD&T feature control frames, and datum features).
+pub fn export_step_ap242_with_pmi(
+    mesh: &TriangleMesh,
+    product_name: &str,
+    pmi: &[PmiAnnotation],
+) -> CadResult<String> {
+    let opts = StepExportOptions {
+        schema: StepSchema::Ap242,
+        product_name: product_name.to_string(),
+        ..StepExportOptions::default()
+    };
+    export_step_with_pmi(mesh, &opts, pmi)
+}
+
+/// Export a solid `TriangleMesh` as a full ISO-10303-21 STEP B-Rep with optional semantic PMI entities.
+pub fn export_step_with_pmi(
+    mesh: &TriangleMesh,
+    options: &StepExportOptions,
+    pmi: &[PmiAnnotation],
+) -> CadResult<String> {
+    for ann in pmi {
+        ann.validate()?;
+    }
     let clean = compact_mesh(mesh);
     if clean.vertices.is_empty() || clean.triangles.is_empty() {
         return Err(CadError::StepError(
@@ -442,6 +480,117 @@ pub fn export_step(mesh: &TriangleMesh, options: &StepExportOptions) -> CadResul
         &mut out,
         format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{brep_rep})"),
     );
+
+    // 5. Optional STEP AP242 Product Manufacturing Information (PMI) semantic entities + comments
+    if !pmi.is_empty() {
+        out.push_str("/* STEP AP242 PMI ANNOTATIONS */\n");
+        for ann in pmi {
+            match ann {
+                PmiAnnotation::Datum { label, description } => {
+                    let lbl = sanitize_step_string(label, "A");
+                    let desc = if description.trim().is_empty() {
+                        String::new()
+                    } else {
+                        sanitize_step_string(description, "")
+                    };
+                    out.push_str(&format!("/* PMI DATUM [{lbl}] {desc} */\n"));
+                    let _df = emit(
+                        &mut out,
+                        format!("DATUM_FEATURE('{lbl}','{desc}',#{pds},.T.)"),
+                    );
+                }
+                PmiAnnotation::LinearDimension {
+                    name,
+                    nominal_mm,
+                    upper_tol_mm,
+                    lower_tol_mm,
+                    iso_fit,
+                } => {
+                    let nm = sanitize_step_string(name, "DIM");
+                    let fit_tag = iso_fit
+                        .as_deref()
+                        .map(|f| format!("ISO286:{}", sanitize_step_string(f, "")))
+                        .unwrap_or_default();
+                    let fit_comment = iso_fit.as_deref().unwrap_or("-");
+                    out.push_str(&format!(
+                        "/* PMI DIM {nm}: {nominal_mm:.4} (+{upper_tol_mm:.4}/{lower_tol_mm:.4}) mm fit={fit_comment} */\n"
+                    ));
+                    let sa = emit(
+                        &mut out,
+                        format!("SHAPE_ASPECT('{nm}','{fit_tag}',#{pds},.T.)"),
+                    );
+                    let nom_mwu = emit(
+                        &mut out,
+                        format!(
+                            "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{len_unit})",
+                            fmt_f64(*nominal_mm)
+                        ),
+                    );
+                    let lo_mwu = emit(
+                        &mut out,
+                        format!(
+                            "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{len_unit})",
+                            fmt_f64(*lower_tol_mm)
+                        ),
+                    );
+                    let hi_mwu = emit(
+                        &mut out,
+                        format!(
+                            "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{len_unit})",
+                            fmt_f64(*upper_tol_mm)
+                        ),
+                    );
+                    let ds = emit(&mut out, format!("DIMENSIONAL_SIZE(#{sa},'{nm}')"));
+                    let _dcr = emit(
+                        &mut out,
+                        format!("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#{ds},#{nom_mwu})"),
+                    );
+                    let tv = emit(&mut out, format!("TOLERANCE_VALUE(#{lo_mwu},#{hi_mwu})"));
+                    let _pmt = emit(&mut out, format!("PLUS_MINUS_TOLERANCE(#{tv},#{ds})"));
+                    if let Some(fit_str) = iso_fit {
+                        let fs = sanitize_step_string(fit_str, "");
+                        let _dri = emit(
+                            &mut out,
+                            format!("DESCRIPTIVE_REPRESENTATION_ITEM('ISO_286_FIT','{nm}:{fs}')"),
+                        );
+                    }
+                }
+                PmiAnnotation::GeometricTolerance {
+                    name,
+                    symbol,
+                    tolerance_mm,
+                    datums,
+                    material_condition,
+                } => {
+                    let nm = sanitize_step_string(name, "GDT");
+                    let datum_list = datums
+                        .iter()
+                        .map(|d| sanitize_step_string(d, ""))
+                        .filter(|d| !d.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let mc = material_condition.code();
+                    let ent = symbol.step_entity_name();
+                    out.push_str(&format!(
+                        "/* PMI GDT {nm}: {ent} {tolerance_mm:.4} mm [{mc}] datums=[{datum_list}] */\n"
+                    ));
+                    let sa = emit(
+                        &mut out,
+                        format!("SHAPE_ASPECT('{nm}','gdt_target',#{pds},.T.)"),
+                    );
+                    let tol_mwu = emit(
+                        &mut out,
+                        format!(
+                            "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{len_unit})",
+                            fmt_f64(*tolerance_mm)
+                        ),
+                    );
+                    let meta = format!("datums={datum_list}|mc={mc}");
+                    let _gdt = emit(&mut out, format!("{ent}('{nm}','{meta}',#{tol_mwu},#{sa})"));
+                }
+            }
+        }
+    }
 
     out.push_str("ENDSEC;\n");
     out.push_str("END-ISO-10303-21;\n");
@@ -1196,6 +1345,276 @@ pub fn verify_step_roundtrip(
         original_euler: m_orig.euler_characteristic,
         imported_euler: m_imp.euler_characteristic,
         conserved,
+    })
+}
+
+fn parse_length_measure_value(args: &str) -> Option<f64> {
+    let top = split_top_level_args(args);
+    let first = top.first()?.trim();
+    if let Some(inner) = first
+        .strip_prefix("LENGTH_MEASURE(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        parse_step_f64(inner)
+    } else {
+        parse_step_f64(first)
+    }
+}
+
+fn unquote_step_arg(arg: &str) -> String {
+    extract_first_step_quoted(arg).unwrap_or_default()
+}
+
+/// Extract semantic STEP AP242 PMI annotations (Datums, Linear/ISO-286 Dimensions, GD&T Frames)
+/// directly from the parsed ISO-10303-21 DATA entities.
+pub fn extract_step_pmi(text: &str) -> CadResult<Vec<PmiAnnotation>> {
+    let doc = parse_step_document(text, StepImportOptions::default())?;
+
+    let mut length_measures: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut shape_aspects: BTreeMap<usize, (String, String)> = BTreeMap::new();
+    let mut dim_sizes: BTreeMap<usize, (usize, String)> = BTreeMap::new();
+    let mut dim_nominals: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut tol_values: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+
+    for ent in doc.entities.values() {
+        match ent.entity_type.as_str() {
+            "LENGTH_MEASURE_WITH_UNIT" => {
+                if let Some(v) = parse_length_measure_value(&ent.args) {
+                    length_measures.insert(ent.id, v);
+                }
+            }
+            "SHAPE_ASPECT" => {
+                let top = split_top_level_args(&ent.args);
+                if let (Some(n), Some(d)) = (top.first(), top.get(1)) {
+                    shape_aspects.insert(ent.id, (unquote_step_arg(n), unquote_step_arg(d)));
+                }
+            }
+            "DIMENSIONAL_SIZE" => {
+                let top = split_top_level_args(&ent.args);
+                if let (Some(sa_tok), Some(name_tok)) = (top.first(), top.get(1)) {
+                    if let Some(sa_id) = parse_ref_token(sa_tok) {
+                        dim_sizes.insert(ent.id, (sa_id, unquote_step_arg(name_tok)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for ent in doc.entities.values() {
+        match ent.entity_type.as_str() {
+            "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION" => {
+                let top = split_top_level_args(&ent.args);
+                if let (Some(ds_tok), Some(nom_tok)) = (top.first(), top.get(1)) {
+                    if let (Some(ds_id), Some(nom_id)) =
+                        (parse_ref_token(ds_tok), parse_ref_token(nom_tok))
+                    {
+                        if let Some(&val) = length_measures.get(&nom_id) {
+                            dim_nominals.insert(ds_id, val);
+                        }
+                    }
+                }
+            }
+            "TOLERANCE_VALUE" => {
+                let top = split_top_level_args(&ent.args);
+                if let (Some(lo_tok), Some(hi_tok)) = (top.first(), top.get(1)) {
+                    if let (Some(lo_id), Some(hi_id)) =
+                        (parse_ref_token(lo_tok), parse_ref_token(hi_tok))
+                    {
+                        if let (Some(&lo), Some(&hi)) =
+                            (length_measures.get(&lo_id), length_measures.get(&hi_id))
+                        {
+                            tol_values.insert(ent.id, (lo, hi));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    for ent in doc.entities.values() {
+        if ent.entity_type == "DATUM_FEATURE" {
+            let top = split_top_level_args(&ent.args);
+            let label = top.first().map(|s| unquote_step_arg(s)).unwrap_or_default();
+            let description = top.get(1).map(|s| unquote_step_arg(s)).unwrap_or_default();
+            if !label.is_empty() {
+                out.push(PmiAnnotation::Datum { label, description });
+            }
+        } else if ent.entity_type == "PLUS_MINUS_TOLERANCE" {
+            let top = split_top_level_args(&ent.args);
+            if let (Some(tv_tok), Some(ds_tok)) = (top.first(), top.get(1)) {
+                if let (Some(tv_id), Some(ds_id)) =
+                    (parse_ref_token(tv_tok), parse_ref_token(ds_tok))
+                {
+                    if let (Some(&(lo, hi)), Some((sa_id, name))) =
+                        (tol_values.get(&tv_id), dim_sizes.get(&ds_id))
+                    {
+                        let nominal_mm = dim_nominals.get(&ds_id).copied().unwrap_or(0.0);
+                        let iso_fit = shape_aspects.get(sa_id).and_then(|(_, desc)| {
+                            desc.strip_prefix("ISO286:")
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string)
+                        });
+                        out.push(PmiAnnotation::LinearDimension {
+                            name: name.clone(),
+                            nominal_mm,
+                            upper_tol_mm: hi,
+                            lower_tol_mm: lo,
+                            iso_fit,
+                        });
+                    }
+                }
+            }
+        } else if let Some(symbol) = GdtSymbol::from_step_entity_name(&ent.entity_type) {
+            let top = split_top_level_args(&ent.args);
+            let name = top.first().map(|s| unquote_step_arg(s)).unwrap_or_default();
+            let meta = top.get(1).map(|s| unquote_step_arg(s)).unwrap_or_default();
+            let tol_mm = top
+                .get(2)
+                .and_then(|t| parse_ref_token(t))
+                .and_then(|id| length_measures.get(&id).copied())
+                .unwrap_or(0.0);
+            let mut datums = Vec::new();
+            let mut mc = MaterialCondition::Rfs;
+            for part in meta.split('|') {
+                if let Some(dlist) = part.strip_prefix("datums=") {
+                    for d in dlist.split(',') {
+                        let dt = d.trim();
+                        if !dt.is_empty() {
+                            datums.push(dt.to_string());
+                        }
+                    }
+                } else if let Some(mc_str) = part.strip_prefix("mc=") {
+                    mc = MaterialCondition::from_code(mc_str);
+                }
+            }
+            if !name.is_empty() && tol_mm > 0.0 {
+                out.push(PmiAnnotation::GeometricTolerance {
+                    name,
+                    symbol,
+                    tolerance_mm: tol_mm,
+                    datums,
+                    material_condition: mc,
+                });
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn pmi_approx_eq(a: &PmiAnnotation, b: &PmiAnnotation) -> bool {
+    match (a, b) {
+        (
+            PmiAnnotation::Datum {
+                label: l1,
+                description: d1,
+            },
+            PmiAnnotation::Datum {
+                label: l2,
+                description: d2,
+            },
+        ) => l1 == l2 && d1 == d2,
+        (
+            PmiAnnotation::LinearDimension {
+                name: n1,
+                nominal_mm: nom1,
+                upper_tol_mm: hi1,
+                lower_tol_mm: lo1,
+                iso_fit: f1,
+            },
+            PmiAnnotation::LinearDimension {
+                name: n2,
+                nominal_mm: nom2,
+                upper_tol_mm: hi2,
+                lower_tol_mm: lo2,
+                iso_fit: f2,
+            },
+        ) => {
+            n1 == n2
+                && (nom1 - nom2).abs() <= 1e-6
+                && (hi1 - hi2).abs() <= 1e-6
+                && (lo1 - lo2).abs() <= 1e-6
+                && f1 == f2
+        }
+        (
+            PmiAnnotation::GeometricTolerance {
+                name: n1,
+                symbol: s1,
+                tolerance_mm: t1,
+                datums: d1,
+                material_condition: m1,
+            },
+            PmiAnnotation::GeometricTolerance {
+                name: n2,
+                symbol: s2,
+                tolerance_mm: t2,
+                datums: d2,
+                material_condition: m2,
+            },
+        ) => n1 == n2 && s1 == s2 && (t1 - t2).abs() <= 1e-6 && d1 == d2 && m1 == m2,
+        _ => false,
+    }
+}
+
+/// Export a solid to STEP AP242 with semantic PMI annotations, re-import and validate both
+/// B-Rep geometry conservation and exact PMI annotation round-trip fidelity.
+pub fn verify_step_pmi_roundtrip(
+    mesh: &TriangleMesh,
+    product_name: &str,
+    pmi: &[PmiAnnotation],
+    tol: f64,
+) -> CadResult<StepPmiRoundTripReport> {
+    let m_orig = analyze_mesh(mesh);
+    let step_text = export_step_ap242_with_pmi(mesh, product_name, pmi)?;
+    let (imported, val_report) = import_step_mesh(&step_text)?;
+    let extracted_pmi = extract_step_pmi(&step_text)?;
+
+    let diff = diff_meshes(mesh, &imported, tol);
+    let m_imp = diff.metrics_b;
+    let area_denom = m_orig.surface_area.max(m_imp.surface_area).max(1e-12);
+    let area_rel_diff = diff.area_diff / area_denom;
+
+    let conserved = val_report.valid
+        && val_report.dangling_refs.is_empty()
+        && val_report.duplicate_ids.is_empty()
+        && diff.within_tolerance
+        && diff.volume_rel_diff <= 1e-4
+        && area_rel_diff <= 1e-4
+        && m_imp.watertight == m_orig.watertight
+        && m_imp.euler_characteristic == m_orig.euler_characteristic;
+
+    let pmi_exact_match = extracted_pmi.len() == pmi.len()
+        && pmi
+            .iter()
+            .zip(extracted_pmi.iter())
+            .all(|(a, b)| pmi_approx_eq(a, b));
+
+    Ok(StepPmiRoundTripReport {
+        geometry: StepRoundTripReport {
+            schema: val_report.schema,
+            valid: val_report.valid,
+            entity_count: val_report.total_entities,
+            original_volume: m_orig.volume,
+            imported_volume: m_imp.volume,
+            volume_rel_diff: diff.volume_rel_diff,
+            original_area: m_orig.surface_area,
+            imported_area: m_imp.surface_area,
+            area_rel_diff,
+            bbox_max_diff: diff.bbox_max_diff,
+            hausdorff_distance: diff.hausdorff_distance,
+            original_watertight: m_orig.watertight,
+            imported_watertight: m_imp.watertight,
+            original_euler: m_orig.euler_characteristic,
+            imported_euler: m_imp.euler_characteristic,
+            conserved,
+        },
+        pmi_exported_count: pmi.len(),
+        pmi_extracted_count: extracted_pmi.len(),
+        pmi_exact_match,
+        extracted_pmi,
     })
 }
 

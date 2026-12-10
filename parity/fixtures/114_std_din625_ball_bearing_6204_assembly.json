@@ -1,0 +1,11 @@
+{
+  "kind": "std_din625_bearing",
+  "spec": {
+    "designation": "6204",
+    "segments": 36
+  },
+  "expected_bore_d": 20.0,
+  "expected_outer_d": 47.0,
+  "expected_width": 14.0,
+  "expected_ball_count": 8
+}
