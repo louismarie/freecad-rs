@@ -4991,3 +4991,374 @@ fn pass10_unit_frame_enclosure_geartrain_step_smoke() {
     .unwrap();
     assert!(rt_tor.conserved && rt_tor.imported_watertight && rt_tor.imported_euler == 0);
 }
+
+// =============================================================================
+// 15. Pass 11 Proptest Fuzzing & Unit Tests: 2D CST FEA, Helical Springs, Bolted Flanges
+// =============================================================================
+
+proptest! {
+    #[test]
+    fn prop_plane_fea_uniaxial_tension_and_pure_shear_patch_exact(
+        w in 20.0f64..150.0,
+        h in 15.0f64..100.0,
+        t in 1.0f64..12.0,
+        e_mpa in 50_000.0f64..250_000.0,
+        nu in 0.05f64..0.44,
+        sigma0 in 10.0f64..250.0,
+        tau0 in 10.0f64..150.0
+    ) {
+        // 1. Plane-Stress uniaxial tension patch test
+        let mesh = generate_rect_plate_mesh(
+            w, h, 3, 2, t, e_mpa, nu, Some(400.0), DiagonalPattern::Alternating
+        ).unwrap();
+        let sups: Vec<PlaneSupport> = mesh.left_edge.iter().enumerate().map(|(i, id)| {
+            if i == 0 { PlaneSupport::fixed(id) } else { PlaneSupport::roller_y(id) }
+        }).collect();
+        let trs = PlaneMesh2D::edge_tractions_on(&mesh.right_edge, sigma0, 0.0, t);
+        let spec_ps = mesh.clone().into_model_spec(
+            "prop_uniaxial_ps",
+            PlaneAnalysisMode::PlaneStress,
+            sups.clone(),
+            vec![],
+            trs.clone(),
+        );
+        let rep_ps = solve_plane_fea(&spec_ps).unwrap();
+        prop_assert!(rep_ps.equilibrium.balanced);
+        let exp_ex = sigma0 / e_mpa;
+        let exp_ey = -nu * exp_ex;
+        for el in &rep_ps.elements {
+            prop_assert!((el.stress_x - sigma0).abs() <= 1e-8 * sigma0);
+            prop_assert!(el.stress_y.abs() <= 1e-8 * sigma0);
+            prop_assert!(el.shear_stress_xy.abs() <= 1e-8 * sigma0);
+            prop_assert!((el.strain_x - exp_ex).abs() <= 1e-9 * exp_ex);
+            prop_assert!((el.strain_y - exp_ey).abs() <= 1e-9 * exp_ex);
+            prop_assert!((el.von_mises_stress - sigma0).abs() <= 1e-8 * sigma0);
+        }
+
+        // 2. Plane-Strain uniaxial comparison: exact (1 - nu^2) axial compliance & sigma_z = nu*sigma_x
+        let spec_pe = mesh.clone().into_model_spec(
+            "prop_uniaxial_pe",
+            PlaneAnalysisMode::PlaneStrain,
+            sups,
+            vec![],
+            trs,
+        );
+        let rep_pe = solve_plane_fea(&spec_pe).unwrap();
+        prop_assert!(rep_pe.equilibrium.balanced);
+        let el_pe = &rep_pe.elements[0];
+        prop_assert!((el_pe.strain_x / exp_ex - (1.0 - nu * nu)).abs() < 1e-9);
+        prop_assert!((el_pe.stress_z - nu * sigma0).abs() <= 1e-8 * sigma0);
+
+        // 3. Pure shear patch test: s1 = +tau0, s2 = -tau0, vm = sqrt(3)*tau0
+        let sups_sh = vec![
+            PlaneSupport::fixed(&mesh.bottom_edge[0]),
+            PlaneSupport::roller_x(mesh.bottom_edge.last().unwrap()),
+        ];
+        let mut trs_sh = Vec::new();
+        trs_sh.extend(PlaneMesh2D::edge_tractions_on(&mesh.top_edge, tau0, 0.0, t));
+        trs_sh.extend(PlaneMesh2D::edge_tractions_on(&mesh.bottom_edge, -tau0, 0.0, t));
+        trs_sh.extend(PlaneMesh2D::edge_tractions_on(&mesh.right_edge, 0.0, tau0, t));
+        trs_sh.extend(PlaneMesh2D::edge_tractions_on(&mesh.left_edge, 0.0, -tau0, t));
+        let spec_sh = mesh.into_model_spec(
+            "prop_shear",
+            PlaneAnalysisMode::PlaneStress,
+            sups_sh,
+            vec![],
+            trs_sh,
+        );
+        let rep_sh = solve_plane_fea(&spec_sh).unwrap();
+        prop_assert!(rep_sh.equilibrium.balanced);
+        let exp_vm_sh = 3.0_f64.sqrt() * tau0;
+        for el in &rep_sh.elements {
+            prop_assert!((el.shear_stress_xy - tau0).abs() <= 1e-7 * tau0);
+            prop_assert!((el.principal_s1 - tau0).abs() <= 1e-7 * tau0);
+            prop_assert!((el.principal_s2 + tau0).abs() <= 1e-7 * tau0);
+            prop_assert!((el.von_mises_stress - exp_vm_sh).abs() <= 1e-7 * exp_vm_sh);
+        }
+    }
+
+    #[test]
+    fn prop_plane_fea_plate_with_hole_kt_and_svg_deterministic(
+        w in 80.0f64..180.0,
+        h in 60.0f64..140.0,
+        r_frac in 0.12f64..0.28,
+        sigma0 in 20.0f64..180.0,
+        nu in 0.15f64..0.40
+    ) {
+        let r = r_frac * w.min(h);
+        let mesh = generate_plate_with_hole_mesh(
+            w, h, r, 7, 6, 4.0, 200_000.0, nu, Some(500.0)
+        ).unwrap();
+        let mid = mesh.left_edge.len() / 2;
+        let sups: Vec<PlaneSupport> = mesh.left_edge.iter().enumerate().map(|(i, id)| {
+            if i == mid { PlaneSupport::fixed(id) } else { PlaneSupport::roller_y(id) }
+        }).collect();
+        let trs = PlaneMesh2D::edge_tractions_on(&mesh.right_edge, sigma0, 0.0, 4.0);
+        let spec = mesh.into_model_spec("prop_hole", PlaneAnalysisMode::PlaneStress, sups, vec![], trs);
+        let rep = solve_plane_fea(&spec).unwrap();
+        prop_assert!(rep.equilibrium.balanced);
+        let kt = rep.max_von_mises_stress / sigma0;
+        prop_assert!(kt > 2.0, "expected stress concentration Kt > 2.0, got {kt}");
+        let opts = PlaneSvgOptions::default();
+        let svg1 = export_plane_fea_svg(&spec, &rep, &opts).unwrap();
+        let svg2 = export_plane_fea_svg(&spec, &rep, &opts).unwrap();
+        prop_assert_eq!(&svg1, &svg2);
+        prop_assert!(svg1.contains("id=\"contour-mesh\""));
+        prop_assert!(svg1.contains("id=\"colorbar\""));
+    }
+
+    #[test]
+    fn prop_spring_compression_and_torsion_formulas_and_watertight_3d(
+        d in 1.2f64..6.0,
+        c_idx in 4.0f64..12.0,
+        na in 3.0f64..7.0,
+        pitch_mult in 1.5f64..3.5,
+        load_frac in 0.15f64..0.70,
+        min_frac in 0.0f64..0.5
+    ) {
+        let big_d = d * c_idx;
+        let ls = d * (na + 2.0);
+        let l0 = ls + na * d * (pitch_mult - 1.0) + 2.0 * d;
+        let mat = SpringMaterialSpec::from_preset(SpringMaterialPreset::MusicWireA228);
+        let exp_kw = (4.0 * c_idx - 1.0) / (4.0 * c_idx - 4.0) + 0.615 / c_idx;
+        let exp_k = mat.shear_modulus_mpa * d.powi(4) / (8.0 * big_d.powi(3) * na);
+        let f_solid = exp_k * (l0 - ls);
+        let f_max = f_solid * load_frac;
+        let f_min = f_max * min_frac;
+
+        let comp = design_compression_spring(&CompressionSpringSpec {
+            name: "prop_comp".into(),
+            wire_diameter_mm: d,
+            mean_diameter_mm: big_d,
+            active_coils: na,
+            free_length_mm: l0,
+            end_style: CompressionEndStyle::SquaredGround,
+            end_condition: SpringEndCondition::FixedFixed,
+            material: mat.clone(),
+            min_load_n: f_min,
+            max_load_n: f_max,
+            left_handed: false,
+            segments_per_turn: 14,
+            wire_segments: 8,
+            build_3d_mesh: true,
+        }).unwrap();
+        let rc = &comp.report;
+        prop_assert!((rc.spring_index_c - c_idx).abs() < 1e-10);
+        prop_assert!((rc.wahl_factor_kw - exp_kw).abs() < 1e-10);
+        prop_assert!((rc.spring_rate_n_per_mm - exp_k).abs() <= 1e-10 * exp_k);
+        let exp_tau = exp_kw * 8.0 * f_max * big_d / (PI * d.powi(3));
+        prop_assert!((rc.tau_max_mpa - exp_tau).abs() <= 1e-10 * exp_tau);
+        prop_assert!(!rc.clashes_solid);
+        prop_assert!(rc.mesh_watertight);
+        prop_assert_eq!(rc.mesh_euler, Some(2));
+        prop_assert!(rc.goodman_fatigue_safety_factor.unwrap() > 0.0);
+
+        let tors = design_torsion_spring(&TorsionSpringSpec {
+            name: "prop_tors".into(),
+            wire_diameter_mm: d,
+            mean_diameter_mm: big_d,
+            body_coils: na,
+            coil_pitch_mm: Some(1.12 * d),
+            leg1_length_mm: 2.0 * big_d,
+            leg2_length_mm: 2.0 * big_d,
+            material: mat,
+            min_torque_n_mm: 10.0,
+            max_torque_n_mm: 100.0,
+            left_handed: false,
+            segments_per_turn: 14,
+            wire_segments: 8,
+            build_3d_mesh: true,
+        }).unwrap();
+        let rt = &tors.report;
+        prop_assert!(rt.mesh_watertight);
+        prop_assert_eq!(rt.mesh_euler, Some(2));
+        prop_assert!(rt.wound_mean_diameter_mm < big_d);
+        prop_assert!(rt.inner_curvature_factor_ki > 1.0);
+    }
+
+    #[test]
+    fn prop_flange_asme_invariants_and_watertight_euler_3d(
+        bore in 45.0f64..110.0,
+        nb_idx in 0usize..3,
+        tf in 12.0f64..28.0,
+        has_hub in prop::bool::ANY,
+        p_int in 0.0f64..3.5,
+        torque_nm in 0.0f64..400.0
+    ) {
+        let nb = match nb_idx {
+            0 => 4usize,
+            1 => 6usize,
+            _ => 8usize,
+        };
+        let bolt_size = if bore < 70.0 { "M10" } else { "M12" };
+        let g_in = bore + 6.0;
+        let g_out = g_in + 26.0;
+        let hub_od = if has_hub { bore + 18.0 } else { 0.0 };
+        let hub_h = if has_hub { 14.0 } else { 0.0 };
+        let bcd = g_out + 24.0;
+        let od = bcd + 34.0;
+
+        let res = design_bolted_flange(&BoltedFlangeSpec {
+            name: "prop_flange".into(),
+            bore_diameter_mm: bore,
+            outer_diameter_mm: od,
+            flange_thickness_mm: tf,
+            hub_outer_diameter_mm: hub_od,
+            hub_height_mm: hub_h,
+            bolt_circle_diameter_mm: Some(bcd),
+            bolt_count: nb,
+            bolt_size: bolt_size.into(),
+            bolt_hole_clearance_mm: None,
+            bolt_proof_strength_mpa: 600.0,
+            bolt_yield_strength_mpa: 640.0,
+            preload_ratio: 0.70,
+            explicit_bolt_preload_n: None,
+            bolt_youngs_modulus_mpa: 207_000.0,
+            flange_youngs_modulus_mpa: 207_000.0,
+            flange_yield_strength_mpa: 250.0,
+            friction_coefficient: 0.15,
+            nut_torque_factor: 0.20,
+            gasket: GasketSpec {
+                inner_diameter_mm: g_in,
+                outer_diameter_mm: g_out,
+                thickness_mm: 3.0,
+                youngs_modulus_mpa: 1_500.0,
+                min_seating_pressure_mpa: 15.0,
+                max_crush_pressure_mpa: 220.0,
+                gasket_factor_m: 2.5,
+            },
+            internal_pressure_mpa: p_int,
+            external_axial_tension_n: 0.0,
+            external_shear_force_n: 0.0,
+            external_torque_nm: torque_nm,
+            external_bending_moment_nm: 0.0,
+            include_washers: false,
+            sector_subdivisions: 4,
+            build_3d_assembly: true,
+        }).unwrap();
+        let r = &res.report;
+        let exp_euler = -2 * (nb as i64);
+        prop_assert!(r.all_components_watertight);
+        prop_assert_eq!(r.lower_flange_euler, Some(exp_euler));
+        prop_assert_eq!(r.upper_flange_euler, Some(exp_euler));
+        prop_assert_eq!(r.gasket_euler, Some(0));
+        prop_assert!(r.joint_stiffness_factor_c > 0.0 && r.joint_stiffness_factor_c < 1.0);
+        // Exact force balance: F_b - F_m == P_bolt
+        let force_diff = r.operating_bolt_tension_n - r.residual_clamp_per_bolt_n;
+        prop_assert!(
+            (force_diff - r.peak_axial_load_per_bolt_n).abs()
+                <= 1e-8 * r.bolt_preload_n.max(1.0)
+        );
+        let low_vol = r.lower_flange_volume_mm3.unwrap();
+        let vol_err = (low_vol - r.analytical_single_flange_volume_mm3).abs()
+            / r.analytical_single_flange_volume_mm3;
+        prop_assert!(vol_err < 0.035, "vol_err={vol_err}");
+    }
+}
+
+#[test]
+fn pass11_unit_plane_fea_spring_flange_smoke() {
+    // 1. Notched plate CST FEA + SVG
+    let mesh = generate_notched_plate_mesh(
+        100.0,
+        50.0,
+        10.0,
+        6.0,
+        5,
+        10,
+        4.0,
+        200_000.0,
+        0.30,
+        Some(300.0),
+    )
+    .unwrap();
+    let mid = mesh.left_edge.len() / 2;
+    let sups: Vec<PlaneSupport> = mesh
+        .left_edge
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            if i == mid {
+                PlaneSupport::fixed(id)
+            } else {
+                PlaneSupport::roller_y(id)
+            }
+        })
+        .collect();
+    let trs = PlaneMesh2D::edge_tractions_on(&mesh.right_edge, 80.0, 0.0, 4.0);
+    let spec = mesh.into_model_spec(
+        "unit_notch",
+        PlaneAnalysisMode::PlaneStress,
+        sups,
+        vec![],
+        trs,
+    );
+    let rep = solve_plane_fea(&spec).unwrap();
+    assert!(rep.equilibrium.balanced);
+    assert!(rep.max_von_mises_stress / 80.0 > 2.0);
+    let svg = export_plane_fea_svg(&spec, &rep, &PlaneSvgOptions::default()).unwrap();
+    assert!(svg.contains("<svg") && svg.contains("id=\"contour-mesh\""));
+
+    // 2. Watertight 3D compression spring
+    let sp = design_compression_spring(&CompressionSpringSpec {
+        name: "unit_spring".into(),
+        wire_diameter_mm: 3.0,
+        mean_diameter_mm: 24.0,
+        active_coils: 6.0,
+        free_length_mm: 60.0,
+        end_style: CompressionEndStyle::SquaredGround,
+        end_condition: SpringEndCondition::FixedFixed,
+        material: SpringMaterialSpec::default(),
+        min_load_n: 20.0,
+        max_load_n: 120.0,
+        left_handed: false,
+        segments_per_turn: 20,
+        wire_segments: 12,
+        build_3d_mesh: true,
+    })
+    .unwrap();
+    assert!(sp.report.design_safe && sp.report.mesh_watertight && sp.report.mesh_euler == Some(2));
+
+    // 3. Watertight 3D raised-hub bolted flange
+    let fl = design_bolted_flange(&BoltedFlangeSpec {
+        name: "unit_flange".into(),
+        bore_diameter_mm: 60.0,
+        outer_diameter_mm: 165.0,
+        flange_thickness_mm: 18.0,
+        hub_outer_diameter_mm: 84.0,
+        hub_height_mm: 16.0,
+        bolt_circle_diameter_mm: Some(132.0),
+        bolt_count: 6,
+        bolt_size: "M12".into(),
+        bolt_hole_clearance_mm: Some(1.5),
+        bolt_proof_strength_mpa: 600.0,
+        bolt_yield_strength_mpa: 640.0,
+        preload_ratio: 0.70,
+        explicit_bolt_preload_n: None,
+        bolt_youngs_modulus_mpa: 207_000.0,
+        flange_youngs_modulus_mpa: 207_000.0,
+        flange_yield_strength_mpa: 250.0,
+        friction_coefficient: 0.15,
+        nut_torque_factor: 0.20,
+        gasket: GasketSpec {
+            inner_diameter_mm: 66.0,
+            outer_diameter_mm: 106.0,
+            thickness_mm: 3.0,
+            youngs_modulus_mpa: 1_500.0,
+            min_seating_pressure_mpa: 20.0,
+            max_crush_pressure_mpa: 160.0,
+            gasket_factor_m: 2.5,
+        },
+        internal_pressure_mpa: 2.0,
+        external_axial_tension_n: 0.0,
+        external_shear_force_n: 0.0,
+        external_torque_nm: 0.0,
+        external_bending_moment_nm: 0.0,
+        include_washers: true,
+        sector_subdivisions: 5,
+        build_3d_assembly: true,
+    })
+    .unwrap();
+    assert!(fl.report.joint_safe && fl.report.all_components_watertight);
+    assert_eq!(fl.report.lower_flange_euler, Some(-12));
+}

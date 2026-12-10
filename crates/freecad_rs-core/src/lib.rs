@@ -12,6 +12,7 @@ pub mod error;
 pub mod fcstd;
 pub mod fea;
 pub mod features;
+pub mod flange;
 pub mod frame_fea;
 pub mod geartrain;
 pub mod gltf;
@@ -24,12 +25,14 @@ pub mod modal;
 pub mod nest;
 pub mod nurbs;
 pub mod piping;
+pub mod plane_fea;
 pub mod primitives;
 pub mod section;
 pub mod sheetmetal;
 pub mod sketch;
 pub mod slicer;
 pub mod spreadsheet;
+pub mod spring;
 pub mod standards;
 pub mod step;
 pub mod stress;
@@ -90,6 +93,10 @@ pub use features::{
     make_iso_metric_thread, offset_polygon_2d, pad_polygon_draft, pocket_mesh, polar_pattern,
     rib_mesh, shell_box, shell_mesh, sweep_profile_along_nurbs, sweep_profile_along_points,
     EdgeSelector, HelixSpec, HoleHead, HoleSpec, SweepFrameMode, ThreadSpec,
+};
+pub use flange::{
+    design_bolted_flange, iso_bolt_tensile_stress_area, BoltedFlangeReport, BoltedFlangeResult,
+    BoltedFlangeSpec, GasketSpec, MAX_FLANGE_BOLTS,
 };
 pub use frame_fea::{
     frame_rotation_matrix_12x12, global_frame_stiffness_12x12, local_frame_stiffness_12x12,
@@ -154,6 +161,15 @@ pub use piping::{
     PipeRunReport, PipeRunResult, PipeRunSpec, MAX_PIPE_BRANCHES, MAX_PIPE_CIRC_SEGMENTS,
     MAX_PIPE_WAYPOINTS, STANDARD_GRAVITY_M_S2,
 };
+pub use plane_fea::{
+    constitutive_matrix_2d, cst_element_stiffness, cst_strain_displacement_matrix,
+    export_plane_fea_svg, generate_notched_plate_mesh, generate_plate_with_hole_mesh,
+    generate_quarter_plate_with_hole_mesh, generate_rect_plate_mesh, solve_plane_fea,
+    von_mises_color_hex, DiagonalPattern, PlaneAnalysisMode, PlaneCstElement,
+    PlaneCstElementResult, PlaneEdgeTraction, PlaneEquilibriumReport, PlaneFeaModelSpec,
+    PlaneFeaNode, PlaneFeaNodeResult, PlaneFeaSolutionReport, PlaneMesh2D, PlaneNodalLoad,
+    PlaneSupport, PlaneSvgOptions, MAX_PLANE_FEA_DOFS, MAX_PLANE_FEA_ELEMENTS, MAX_PLANE_FEA_NODES,
+};
 pub use primitives::{
     linear_pattern, make_box, make_cone, make_cylinder, make_sphere, make_torus, mirror_mesh,
     pad_polygon, revolve_profile, rotate_mesh, scale_mesh, translate_mesh, try_make_box,
@@ -180,6 +196,13 @@ pub use slicer::{
 pub use spreadsheet::{
     collect_expr_identifiers, eval_expression, resolve_parameter_graph, unit_multiplier,
     Spreadsheet, SpreadsheetCell, VarSet, MAX_EXPR_DEPTH, MAX_EXPR_LENGTH,
+};
+pub use spring::{
+    bergstrasser_factor, compression_spring_rate, design_compression_spring, design_torsion_spring,
+    spring_index, torsion_inner_factor, wahl_factor, CompressionEndStyle, CompressionSpringReport,
+    CompressionSpringResult, CompressionSpringSpec, SpringEndCondition, SpringMaterialPreset,
+    SpringMaterialSpec, TorsionSpringReport, TorsionSpringResult, TorsionSpringSpec,
+    MAX_SPRING_COILS, MIN_SPRING_INDEX,
 };
 pub use standards::{
     analyze_gear_mesh_pair, count_mesh_triangle_collisions, din625_bearing_row,

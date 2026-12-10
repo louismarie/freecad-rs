@@ -1274,6 +1274,198 @@
       "category": "benchmark",
       "description": "Full Pass-10 Multi-Discipline Benchmark: 48-DOF 3D space-frame FEA + 8-blank perforated sheet-metal enclosure nesting + 3-stage hybrid gearbox + analytical/BSpline STEP AP242 stress",
       "fixture": "fixtures/212_bench_pass10_frame_enclosure_geartrain_step.json"
+    },
+    {
+      "id": "213_plane_fea_cst_stiffness_symmetry_rigid_modes",
+      "category": "plane_fea_2d",
+      "description": "2D CST element stiffness k_e = t*A*B^T*D*B symmetry (Plane Stress & Plane Strain), 3 rigid-body nullspace modes (tx, ty, rz < 1e-13), and CW/CCW node-ordering invariance",
+      "fixture": "fixtures/213_plane_fea_cst_stiffness_symmetry_rigid_modes.json"
+    },
+    {
+      "id": "214_plane_fea_uniaxial_tension_patch_test_exact",
+      "category": "plane_fea_2d",
+      "description": "2D Plane-Stress CST uniaxial tension patch test on structured & distorted interior-node meshes verifying exact sigma_x = F/(h*t), eps_x = sigma_x/E, Poisson contraction eps_y = -nu*eps_x, and von Mises stress (< 1e-9)",
+      "fixture": "fixtures/214_plane_fea_uniaxial_tension_patch_test_exact.json"
+    },
+    {
+      "id": "215_plane_fea_plane_strain_vs_plane_stress_exact",
+      "category": "plane_fea_2d",
+      "description": "2D Plane-Strain vs Plane-Stress CST exact constitutive verification: stiffer axial modulus factor (1 - nu^2), out-of-plane sigma_z = nu*sigma_x, and 3D von Mises triaxiality reduction",
+      "fixture": "fixtures/215_plane_fea_plane_strain_vs_plane_stress_exact.json"
+    },
+    {
+      "id": "216_plane_fea_pure_shear_patch_test_exact",
+      "category": "plane_fea_2d",
+      "description": "2D Plane-Stress CST pure shear patch test verifying exact tau_xy = tau_0, gamma_xy = tau_0/G, principal stresses (+tau_0, -tau_0) at 45 deg, and sigma_vm = sqrt(3)*tau_0",
+      "fixture": "fixtures/216_plane_fea_pure_shear_patch_test_exact.json"
+    },
+    {
+      "id": "217_plane_fea_cantilever_plate_mesh_convergence",
+      "category": "plane_fea_2d",
+      "description": "2D CST cantilever plate under tip shear traction verifying monotonic mesh refinement convergence (8x4 -> 16x8 -> 28x12) toward Timoshenko beam deflection with exact static equilibrium",
+      "fixture": "fixtures/217_plane_fea_cantilever_plate_mesh_convergence.json"
+    },
+    {
+      "id": "218_plane_fea_plate_with_hole_stress_concentration",
+      "category": "plane_fea_2d",
+      "description": "2D CST conformal O-grid plate with central circular hole under uniaxial tension verifying stress concentration K_t > 2.4 at hole crown, Kirsch compressive pole, and global equilibrium",
+      "fixture": "fixtures/218_plane_fea_plate_with_hole_stress_concentration.json"
+    },
+    {
+      "id": "219_plane_fea_quarter_plate_hole_kirsch_convergence",
+      "category": "plane_fea_2d",
+      "description": "Quarter-symmetry graded O-grid plate with circular hole verifying monotonic refinement convergence toward Kirsch/Peterson K_t (~3.05) and exact Clapeyron strain-energy equality",
+      "fixture": "fixtures/219_plane_fea_quarter_plate_hole_kirsch_convergence.json"
+    },
+    {
+      "id": "220_plane_fea_notched_plate_stress_concentration",
+      "category": "plane_fea_2d",
+      "description": "Double-edge semicircular notched tensile plate verifying notch-root stress concentration K_t > 2.0 and strict K_t increase as notch root radius sharpens (14 mm -> 5 mm)",
+      "fixture": "fixtures/220_plane_fea_notched_plate_stress_concentration.json"
+    },
+    {
+      "id": "221_plane_fea_biaxial_and_prescribed_displacement",
+      "category": "plane_fea_2d",
+      "description": "2D CST biaxial tension exact Hooke/von Mises verification plus prescribed non-zero nodal displacement recovering exact reaction force and Clapeyron energy balance",
+      "fixture": "fixtures/221_plane_fea_biaxial_and_prescribed_displacement.json"
+    },
+    {
+      "id": "222_plane_fea_svg_stress_contour_export",
+      "category": "plane_fea_2d",
+      "description": "Color-mapped SVG von Mises stress contour plot export on plate-with-hole (deformed + undeformed wireframe, thermal colormap, colorbar legend, and byte-for-byte determinism)",
+      "fixture": "fixtures/222_plane_fea_svg_stress_contour_export.json"
+    },
+    {
+      "id": "223_plane_fea_custom_unstructured_and_yield_sf",
+      "category": "plane_fea_2d",
+      "description": "Custom unstructured bi-material (steel + aluminum) tapered bracket CST FEA verifying exact support reactions, Clapeyron energy, area-weighted nodal von Mises, and yield safety factor",
+      "fixture": "fixtures/223_plane_fea_custom_unstructured_and_yield_sf.json"
+    },
+    {
+      "id": "224_spring_compression_wahl_rate_stress_exact",
+      "category": "helical_spring",
+      "description": "Helical compression spring exact closed-form check: index C = D/d, Wahl Kw, Bergstrasser KB, rate k = G*d^4/(8*D^3*Na), max shear stress, surge frequency, and all 4 end styles",
+      "fixture": "fixtures/224_spring_compression_wahl_rate_stress_exact.json"
+    },
+    {
+      "id": "225_spring_buckling_slenderness_boundaries",
+      "category": "helical_spring",
+      "description": "Compression spring elastic buckling slenderness check L_0/D across FixedFixed, FixedHinged, HingedHinged, and FixedFree end conditions plus exact critical boundary transition",
+      "fixture": "fixtures/225_spring_buckling_slenderness_boundaries.json"
+    },
+    {
+      "id": "226_spring_fatigue_goodman_safety_factor",
+      "category": "helical_spring",
+      "description": "Helical compression spring Modified Goodman fatigue safety factor verification across cyclic preload amplitudes and ASTM spring wire alloys (Music Wire, Chrome-Vanadium, Stainless 302)",
+      "fixture": "fixtures/226_spring_fatigue_goodman_safety_factor.json"
+    },
+    {
+      "id": "227_spring_compression_3d_watertight_stl_step",
+      "category": "helical_spring",
+      "description": "Watertight 3D swept helical compression spring (Euler=2) verifying exact wire volume convergence, outer diameter & free-length bounding box, binary STL, and STEP AP242 round-trip",
+      "fixture": "fixtures/227_spring_compression_3d_watertight_stl_step.json"
+    },
+    {
+      "id": "228_spring_torsion_stiffness_ki_stress_exact",
+      "category": "helical_spring",
+      "description": "Helical torsion spring exact verification: inner curvature factor Ki, effective coils Ne with straight legs, angular rate k_theta, bending stress, wound diameter shrinkage, and Goodman SF",
+      "fixture": "fixtures/228_spring_torsion_stiffness_ki_stress_exact.json"
+    },
+    {
+      "id": "229_spring_torsion_3d_legs_watertight_glb",
+      "category": "helical_spring",
+      "description": "Watertight 3D swept helical torsion spring with continuous straight tangential legs (Euler=2) verifying analytical wire volume conservation and binary GLB round-trip",
+      "fixture": "fixtures/229_spring_torsion_3d_legs_watertight_glb.json"
+    },
+    {
+      "id": "230_spring_parametric_sweep_monotonicity",
+      "category": "helical_spring",
+      "description": "Spring dimensionless scaling laws (k proportional to d^4, D^-3, Na^-1 to < 1e-13) and strict Wahl factor Kw monotonic decrease across C in [4, 12]",
+      "fixture": "fixtures/230_spring_parametric_sweep_monotonicity.json"
+    },
+    {
+      "id": "231_spring_clash_and_yield_design_check",
+      "category": "helical_spring",
+      "description": "Compression spring solid-bind clash detection (y_max >= y_solid) and static shear yield failure detection (tau_max > S_sy) flagging unsafe designs",
+      "fixture": "fixtures/231_spring_clash_and_yield_design_check.json"
+    },
+    {
+      "id": "232_flange_asme_preload_gasket_separation_exact",
+      "category": "bolted_flange",
+      "description": "ASME/VDI 2230 DN100 bolted pipe flange (8x M16 Class 8.8, 2.5 MPa) exact verification of ISO tensile area At, preload Fi, tightening torque, stiffness factor Cj, gasket seating, and separation SF",
+      "fixture": "fixtures/232_flange_asme_preload_gasket_separation_exact.json"
+    },
+    {
+      "id": "233_flange_pressure_sweep_separation_and_leakage",
+      "category": "bolted_flange",
+      "description": "Bolted flange internal pressure sweep (0 -> 20 MPa) verifying monotonic gasket unloading, ASME m*P leakage limit, and exact joint separation threshold n_sep = 1.0",
+      "fixture": "fixtures/233_flange_pressure_sweep_separation_and_leakage.json"
+    },
+    {
+      "id": "234_flange_shear_torque_combined_von_mises",
+      "category": "bolted_flange",
+      "description": "Bolted shaft-coupling flange under combined axial tension, transverse shear, shaft torque, and overturning bending verifying bolt shear stress, combined von Mises, and friction-grip slip SF",
+      "fixture": "fixtures/234_flange_shear_torque_combined_von_mises.json"
+    },
+    {
+      "id": "235_flange_gasket_seating_and_crush_limits",
+      "category": "bolted_flange",
+      "description": "Bolted flange gasket pressure window enforcement verifying under-tightened seating failure (p_seat < y) and over-tightened crush failure (p_seat > p_crush)",
+      "fixture": "fixtures/235_flange_gasket_seating_and_crush_limits.json"
+    },
+    {
+      "id": "236_flange_3d_watertight_euler_and_volume",
+      "category": "bolted_flange",
+      "description": "Watertight 3D flat-plate bolted flange assembly (6x M12 ISO 4017 bolts, ISO 4032 nuts, ISO 7089 washers, gasket) verifying exact flange Euler = -12, gasket Euler = 0, and analytical volume",
+      "fixture": "fixtures/236_flange_3d_watertight_euler_and_volume.json"
+    },
+    {
+      "id": "237_flange_3d_raised_hub_step_ap242_glb_roundtrip",
+      "category": "bolted_flange",
+      "description": "Watertight 3D raised-hub bolted flange assembly (8x M16, exact flange Euler = -16) verified through binary STL, GLB, and STEP AP242 round-trip with zero dangling references",
+      "fixture": "fixtures/237_flange_3d_raised_hub_step_ap242_glb_roundtrip.json"
+    },
+    {
+      "id": "238_flange_bolt_count_and_size_scaling",
+      "category": "bolted_flange",
+      "description": "Bolted flange scaling across 4xM10, 8xM12, and 12xM16 assemblies verifying exact topological Euler = -2*N_b (-8, -16, -24), watertightness, wrench clearance, and clamping capacity",
+      "fixture": "fixtures/238_flange_bolt_count_and_size_scaling.json"
+    },
+    {
+      "id": "239_plane_fea_security_singular_degenerate_nan",
+      "category": "security_hardening",
+      "description": "Adversarial 2D CST FEA rejection: empty model, nu >= 0.5 / nu < 0, zero-area triangle, unconstrained rigid body, parallel-roller mechanism, NaN force, invalid E, oversized hole & mesh DoS",
+      "fixture": "fixtures/239_plane_fea_security_singular_degenerate_nan.json"
+    },
+    {
+      "id": "240_spring_security_invalid_index_solid_nan",
+      "category": "security_hardening",
+      "description": "Adversarial helical spring rejection: self-intersecting C <= 1.5, free length <= solid height, NaN wire diameter, min_load > max_load, negative load, zero coils, E <= G, and overlapping torsion pitch",
+      "fixture": "fixtures/240_spring_security_invalid_index_solid_nan.json"
+    },
+    {
+      "id": "241_flange_security_invalid_geometry_bolts_nan",
+      "category": "security_hardening",
+      "description": "Adversarial bolted flange rejection: D_o <= D_i, bolt_count < 3, unknown bolt size, gasket colliding with bolts/bore, preload_ratio > 1, negative pressure, and NaN thickness",
+      "fixture": "fixtures/241_flange_security_invalid_geometry_bolts_nan.json"
+    },
+    {
+      "id": "242_e2e_valve_flange_spring_plate_fea_svg_step",
+      "category": "multidiscipline_e2e",
+      "description": "Full Pressure-Relief Valve Pipeline: 8xM12 raised-hub bolted flange (3.0 MPa) -> Chrome-Vanadium relief spring (STEP AP242, Euler=2) -> 2D perforated bracket CST FEA + SVG stress contour",
+      "fixture": "fixtures/242_e2e_valve_flange_spring_plate_fea_svg_step.json"
+    },
+    {
+      "id": "243_e2e_torsion_spring_flange_notched_fea_glb",
+      "category": "multidiscipline_e2e",
+      "description": "Full Mechanical Actuator Pipeline: 6xM10 shaft-coupling bolted flange (250 N*m) -> helical torsion return spring with straight legs (GLB, Euler=2) -> 2D notched link CST FEA + SVG contour",
+      "fixture": "fixtures/243_e2e_torsion_spring_flange_notched_fea_glb.json"
+    },
+    {
+      "id": "244_bench_pass11_plane_fea_spring_flange",
+      "category": "benchmark",
+      "description": "Full Pass-11 Multi-Discipline Benchmark: 2D CST plate-with-hole FEA + SVG contour + watertight 3D compression & torsion springs + watertight 8-bolt raised-hub flange assembly + binary STL",
+      "fixture": "fixtures/244_bench_pass11_plane_fea_spring_flange.json"
     }
   ]
 }

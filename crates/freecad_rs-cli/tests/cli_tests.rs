@@ -1307,3 +1307,176 @@ fn cli_frame_fea_enclosure_geartrain_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_plane_fea_spring_flange_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_freecad-rs");
+    let dir = std::env::temp_dir().join(format!("freecad_rs_cli_pass11_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. 2D CST Continuum FEA CLI (plate with central circular hole -> SVG contour + JSON report)
+    let pfea_spec = dir.join("plate_hole.json");
+    let pfea_svg = dir.join("plate_hole_vm.svg");
+    fs::write(
+        &pfea_spec,
+        r#"{
+          "preset": "plate_with_hole",
+          "name": "cli_hole_plate",
+          "mode": "plane_stress",
+          "width": 120.0,
+          "height": 80.0,
+          "hole_radius": 10.0,
+          "n_radial": 8,
+          "n_per_side": 6,
+          "thickness": 5.0,
+          "youngs_modulus": 200000.0,
+          "poissons_ratio": 0.30,
+          "yield_strength": 350.0,
+          "traction_x": 100.0
+        }"#,
+    )
+    .unwrap();
+    let out_p = Command::new(bin)
+        .args([
+            "plane-fea",
+            pfea_spec.to_str().unwrap(),
+            "--svg",
+            pfea_svg.to_str().unwrap(),
+            "--deformation-scale",
+            "120.0",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_p.status.success(),
+        "plane-fea CLI failed: {}",
+        String::from_utf8_lossy(&out_p.stderr)
+    );
+    let p_stdout = String::from_utf8_lossy(&out_p.stdout);
+    assert!(p_stdout.contains("\"balanced\": true"));
+    assert!(pfea_svg.exists());
+    let svg_text = fs::read_to_string(&pfea_svg).unwrap();
+    assert!(svg_text.contains("id=\"contour-mesh\"") && svg_text.contains("id=\"colorbar\""));
+
+    // 2. Helical Compression & Torsion Spring CLI -> watertight 3D STL & GLB
+    let sp_comp_spec = dir.join("spring_comp.json");
+    let sp_comp_stl = dir.join("spring_comp.stl");
+    fs::write(
+        &sp_comp_spec,
+        r#"{
+          "name": "cli_comp_spring",
+          "wire_diameter_mm": 3.0,
+          "mean_diameter_mm": 24.0,
+          "active_coils": 6.0,
+          "free_length_mm": 58.0,
+          "min_load_n": 20.0,
+          "max_load_n": 140.0
+        }"#,
+    )
+    .unwrap();
+    let out_sc = Command::new(bin)
+        .args([
+            "spring",
+            sp_comp_spec.to_str().unwrap(),
+            "--mesh",
+            sp_comp_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_sc.status.success(),
+        "spring compression CLI failed: {}",
+        String::from_utf8_lossy(&out_sc.stderr)
+    );
+    let sc_stdout = String::from_utf8_lossy(&out_sc.stdout);
+    assert!(sc_stdout.contains("\"mesh_watertight\": true"));
+    assert!(sc_stdout.contains("\"design_safe\": true"));
+    assert!(sp_comp_stl.exists());
+
+    let sp_tors_spec = dir.join("spring_tors.json");
+    let sp_tors_glb = dir.join("spring_tors.glb");
+    fs::write(
+        &sp_tors_spec,
+        r#"{
+          "name": "cli_tors_spring",
+          "wire_diameter_mm": 2.5,
+          "mean_diameter_mm": 20.0,
+          "body_coils": 4.5,
+          "leg1_length_mm": 20.0,
+          "leg2_length_mm": 20.0,
+          "min_torque_n_mm": 100.0,
+          "max_torque_n_mm": 650.0
+        }"#,
+    )
+    .unwrap();
+    let out_st = Command::new(bin)
+        .args([
+            "spring",
+            sp_tors_spec.to_str().unwrap(),
+            "--mesh",
+            sp_tors_glb.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_st.status.success(),
+        "spring torsion CLI failed: {}",
+        String::from_utf8_lossy(&out_st.stderr)
+    );
+    let st_stdout = String::from_utf8_lossy(&out_st.stdout);
+    assert!(st_stdout.contains("\"mesh_watertight\": true"));
+    assert!(st_stdout.contains("\"design_safe\": true"));
+    assert!(sp_tors_glb.exists());
+
+    // 3. Bolted Flange Joint CLI -> watertight 3D STEP AP242 assembly
+    let fl_spec = dir.join("flange.json");
+    let fl_stl = dir.join("flange.stl");
+    fs::write(
+        &fl_spec,
+        r#"{
+          "name": "cli_bolted_flange",
+          "bore_diameter_mm": 60.0,
+          "outer_diameter_mm": 165.0,
+          "flange_thickness_mm": 16.0,
+          "hub_outer_diameter_mm": 82.0,
+          "hub_height_mm": 14.0,
+          "bolt_circle_diameter_mm": 132.0,
+          "bolt_count": 6,
+          "bolt_size": "M12",
+          "gasket": {
+            "inner_diameter_mm": 66.0,
+            "outer_diameter_mm": 106.0,
+            "thickness_mm": 3.0
+          },
+          "internal_pressure_mpa": 2.0,
+          "sector_subdivisions": 4
+        }"#,
+    )
+    .unwrap();
+    let out_fl = Command::new(bin)
+        .args([
+            "flange",
+            fl_spec.to_str().unwrap(),
+            "--mesh",
+            fl_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_fl.status.success(),
+        "flange CLI failed: {}",
+        String::from_utf8_lossy(&out_fl.stderr)
+    );
+    let fl_stdout = String::from_utf8_lossy(&out_fl.stdout);
+    assert!(fl_stdout.contains("\"all_components_watertight\": true"));
+    assert!(fl_stdout.contains("\"joint_safe\": true"));
+    assert!(fl_stdout.contains("\"lower_flange_euler\": -12"));
+    assert!(fl_stl.exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}

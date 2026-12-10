@@ -5,31 +5,36 @@ use freecad_rs_core::{
     analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
     analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_arch_building, build_sheet_metal,
     build_sheet_metal_enclosure, calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties,
-    decimate_mesh_clustering, decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad,
-    dxf_to_revolve, export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv,
-    export_bom_json, export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
+    decimate_mesh_clustering, decimate_mesh_qem, design_bolted_flange, design_compression_spring,
+    design_torsion_spring, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
+    export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
+    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
     export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
-    export_nest_dxf, export_nest_svg, export_section_svg, export_step, export_step_ap242_with_pmi,
-    extract_step_pmi, generate_cam_toolpaths, generate_gcode, iges_to_pad, import_dxf_2d,
+    export_nest_dxf, export_nest_svg, export_plane_fea_svg, export_section_svg, export_step,
+    export_step_ap242_with_pmi, extract_step_pmi, generate_cam_toolpaths, generate_gcode,
+    generate_notched_plate_mesh, generate_plate_with_hole_mesh,
+    generate_quarter_plate_with_hole_mesh, generate_rect_plate_mesh, iges_to_pad, import_dxf_2d,
     import_step_mesh, import_step_mesh_with_options, make_din625_ball_bearing,
     make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer, material_by_name, nest_parts,
     parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
     read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal, solve_composite_wall,
     solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_frame_fea,
-    solve_gear_train, solve_modal_matrices, solve_pipe_network, solve_pipe_run,
+    solve_gear_train, solve_modal_matrices, solve_pipe_network, solve_pipe_run, solve_plane_fea,
     solve_planetary_gearbox, solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid,
     subdivide_loop, synthesize_compound_gear_train, validate_dxf_r12, validate_svg_drawing,
     write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
     write_stl_binary, ArchBuildingSpec, Assembly, BeamLoadSpec, BeamModalSpec, BeamSupportCase,
-    BendingAxis, CamJobSpec, CamToolParams, CompositeWallSpec, CompoundGearTrainSpec,
-    CylindricalPipeSpec, Din625BearingSpec, Document, DrawingOptions, DxfImportOptions,
-    FeaModalSpec, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec,
-    HoldingTabs, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec,
-    Iso7089WasherSpec, KinematicChain, NestJobSpec, PipeNetworkSpec, PipeRunSpec,
-    PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane,
-    SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions, SliderCrankMechanism,
-    SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema, ThermalGrid2DSpec,
-    ThermalGrid3DSpec, ToleranceChainSpec, Transform3D, TriangleMesh, Vec3,
+    BendingAxis, BoltedFlangeSpec, CamJobSpec, CamToolParams, CompositeWallSpec,
+    CompoundGearTrainSpec, CompressionSpringSpec, CylindricalPipeSpec, DiagonalPattern,
+    Din625BearingSpec, Document, DrawingOptions, DxfImportOptions, FeaModalSpec, FeaModelSpec,
+    FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec, HoldingTabs, IkOptions,
+    InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec, Iso7089WasherSpec, KinematicChain,
+    NestJobSpec, PipeNetworkSpec, PipeRunSpec, PlaneAnalysisMode, PlaneFeaModelSpec, PlaneMesh2D,
+    PlaneSupport, PlaneSvgOptions, PlanetaryGearboxSpec, PmiAnnotation, ProjectionView,
+    RevolveAxis, SectionPlane, SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions,
+    SliderCrankMechanism, SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema,
+    ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, TorsionSpringSpec, Transform3D,
+    TriangleMesh, Vec3,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -866,6 +871,72 @@ enum Command {
         output: Option<PathBuf>,
 
         /// Emit machine-readable JSON gear-train report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 2D Continuum Plane-Stress / Plane-Strain CST Finite Element Solver + color-mapped SVG von Mises stress contour plots
+    PlaneFea {
+        /// Path to PlaneFeaModelSpec JSON (or parametric preset JSON: rect_plate | plate_with_hole | quarter_plate_with_hole | notched_plate)
+        spec: PathBuf,
+
+        /// Optional color-mapped SVG von Mises stress contour output path
+        #[arg(long)]
+        svg: Option<PathBuf>,
+
+        /// Optional displacement amplification multiplier for SVG deformed contour rendering (default 0.0)
+        #[arg(long, default_value_t = 0.0)]
+        deformation_scale: f64,
+
+        /// Optional output path for JSON continuum FEA solution report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON FEA report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Parametric Helical Compression & Torsion Spring design calculator (Wahl Kw, spring rate, buckling, Goodman fatigue) + watertight 3D coil STL/STEP/GLB
+    Spring {
+        /// Path to CompressionSpringSpec or TorsionSpringSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output watertight 3D swept helical spring mesh (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON spring engineering report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON spring report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// ASME / VDI 2230 Bolted Flange Joint engineering calculator (preload, gasket seating, separation SF, bolt shear/tensile stress) + watertight 3D assembly
+    Flange {
+        /// Path to BoltedFlangeSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output watertight 3D bolted flange assembly mesh (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON flange engineering report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON flange report on stdout
         #[arg(long)]
         json: bool,
     },
@@ -3511,6 +3582,396 @@ fn run_geartrain(
     Ok(())
 }
 
+fn parse_plane_fea_spec(raw: &str) -> Result<PlaneFeaModelSpec, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid plane-fea JSON: {e}"))?;
+    if let Some(preset) = val.get("preset").and_then(serde_json::Value::as_str) {
+        let name = val
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(preset)
+            .to_string();
+        let mode = match val
+            .get("mode")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("plane_stress")
+        {
+            "plane_strain" => PlaneAnalysisMode::PlaneStrain,
+            _ => PlaneAnalysisMode::PlaneStress,
+        };
+        let width = val
+            .get("width")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(100.0);
+        let height = val
+            .get("height")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(60.0);
+        let thickness = val
+            .get("thickness")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(5.0);
+        let e = val
+            .get("youngs_modulus")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(200_000.0);
+        let nu = val
+            .get("poissons_ratio")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.30);
+        let sy = val
+            .get("yield_strength")
+            .and_then(serde_json::Value::as_f64);
+        let tx = val
+            .get("traction_x")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(100.0);
+        let ty = val
+            .get("traction_y")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+
+        let (mesh, supports, tractions) = match preset {
+            "rect_plate" => {
+                let nx = val
+                    .get("nx")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(12) as usize;
+                let ny = val
+                    .get("ny")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(6) as usize;
+                let m = generate_rect_plate_mesh(
+                    width,
+                    height,
+                    nx,
+                    ny,
+                    thickness,
+                    e,
+                    nu,
+                    sy,
+                    DiagonalPattern::Alternating,
+                )
+                .map_err(|err| format!("rect_plate mesh failed: {err}"))?;
+                let mut sups: Vec<PlaneSupport> = m
+                    .left_edge
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| {
+                        if i == 0 {
+                            PlaneSupport::fixed(id)
+                        } else {
+                            PlaneSupport::roller_y(id)
+                        }
+                    })
+                    .collect();
+                if ty.abs() > 1e-12 && tx.abs() <= 1e-12 {
+                    sups = m.left_edge.iter().map(PlaneSupport::fixed).collect();
+                }
+                let trs = PlaneMesh2D::edge_tractions_on(&m.right_edge, tx, ty, thickness);
+                (m, sups, trs)
+            }
+            "plate_with_hole" => {
+                let r = val
+                    .get("hole_radius")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(10.0);
+                let nr = val
+                    .get("n_radial")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(10) as usize;
+                let ns = val
+                    .get("n_per_side")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(8) as usize;
+                let m =
+                    generate_plate_with_hole_mesh(width, height, r, nr, ns, thickness, e, nu, sy)
+                        .map_err(|err| format!("plate_with_hole mesh failed: {err}"))?;
+                let mid = m.left_edge.len() / 2;
+                let sups: Vec<PlaneSupport> = m
+                    .left_edge
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| {
+                        if i == mid {
+                            PlaneSupport::fixed(id)
+                        } else {
+                            PlaneSupport::roller_y(id)
+                        }
+                    })
+                    .collect();
+                let trs = PlaneMesh2D::edge_tractions_on(&m.right_edge, tx, ty, thickness);
+                (m, sups, trs)
+            }
+            "quarter_plate_with_hole" => {
+                let r = val
+                    .get("hole_radius")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(10.0);
+                let nr = val
+                    .get("n_radial")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(12) as usize;
+                let ns = val
+                    .get("n_per_side")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(10) as usize;
+                let m = generate_quarter_plate_with_hole_mesh(
+                    0.5 * width,
+                    0.5 * height,
+                    r,
+                    nr,
+                    ns,
+                    thickness,
+                    e,
+                    nu,
+                    sy,
+                )
+                .map_err(|err| format!("quarter_plate_with_hole mesh failed: {err}"))?;
+                let mut sups: Vec<PlaneSupport> =
+                    m.left_edge.iter().map(PlaneSupport::roller_y).collect();
+                sups.extend(m.bottom_edge.iter().map(PlaneSupport::roller_x));
+                let trs = PlaneMesh2D::edge_tractions_on(&m.right_edge, tx, ty, thickness);
+                (m, sups, trs)
+            }
+            "notched_plate" => {
+                let nd = val
+                    .get("notch_depth")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(10.0);
+                let nr = val
+                    .get("notch_radius")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(10.0);
+                let nx = val
+                    .get("nx_per_side")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(6) as usize;
+                let ny = val
+                    .get("ny")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(10) as usize;
+                let m = generate_notched_plate_mesh(
+                    width, height, nd, nr, nx, ny, thickness, e, nu, sy,
+                )
+                .map_err(|err| format!("notched_plate mesh failed: {err}"))?;
+                let mid = m.left_edge.len() / 2;
+                let sups: Vec<PlaneSupport> = m
+                    .left_edge
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| {
+                        if i == mid {
+                            PlaneSupport::fixed(id)
+                        } else {
+                            PlaneSupport::roller_y(id)
+                        }
+                    })
+                    .collect();
+                let trs = PlaneMesh2D::edge_tractions_on(&m.right_edge, tx, ty, thickness);
+                (m, sups, trs)
+            }
+            other => return Err(format!("unknown plane-fea preset `{other}`")),
+        };
+
+        return Ok(mesh.into_model_spec(name, mode, supports, Vec::new(), tractions));
+    }
+
+    serde_json::from_value(val).map_err(|e| format!("invalid PlaneFeaModelSpec JSON: {e}"))
+}
+
+fn run_plane_fea(
+    spec_path: &Path,
+    svg_path: Option<&Path>,
+    deformation_scale: f64,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec = parse_plane_fea_spec(&raw)?;
+    let rep = solve_plane_fea(&spec).map_err(|e| format!("plane FEA failed: {e}"))?;
+
+    if let Some(sp) = svg_path {
+        let opts = PlaneSvgOptions {
+            title: format!("{} — von Mises Stress Contour", rep.name),
+            deformation_scale,
+            ..PlaneSvgOptions::default()
+        };
+        let svg = export_plane_fea_svg(&spec, &rep, &opts)
+            .map_err(|e| format!("SVG export failed: {e}"))?;
+        fs::write(sp, svg).map_err(|e| format!("failed to write `{}`: {e}", sp.display()))?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Plane FEA `{}` ({:?}): nodes={} elems={} dofs={}/{} bw={} | max_u={:.6e} | max_vm={:.3} (peak={}) | eq={} (rel={:.2e})",
+            rep.name,
+            rep.mode,
+            rep.node_count,
+            rep.element_count,
+            rep.free_dofs,
+            rep.total_dofs,
+            rep.skyline_bandwidth,
+            rep.max_displacement,
+            rep.max_von_mises_stress,
+            rep.max_element_id,
+            rep.equilibrium.balanced,
+            rep.equilibrium.relative_residual
+        );
+    }
+    Ok(())
+}
+
+fn run_spring(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid spring JSON: {e}"))?;
+    let is_torsion = val
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|k| k.eq_ignore_ascii_case("torsion"))
+        || val.get("body_coils").is_some();
+
+    if is_torsion {
+        let spec: TorsionSpringSpec =
+            serde_json::from_value(val).map_err(|e| format!("invalid TorsionSpringSpec: {e}"))?;
+        let res =
+            design_torsion_spring(&spec).map_err(|e| format!("torsion spring failed: {e}"))?;
+        if let Some(mp) = mesh_path {
+            let mesh = res.mesh.as_ref().ok_or_else(|| {
+                "build_3d_mesh was false; no 3D spring mesh generated".to_string()
+            })?;
+            write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+        }
+        if let Some(op) = output {
+            let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+            fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Torsion Spring `{}`: C={:.2} Ki={:.3} k={:.2} N*mm/rad | sig_max={:.2} MPa | goodman_sf={:?} | wt={} euler={:?} safe={}",
+                res.report.name,
+                res.report.spring_index_c,
+                res.report.inner_curvature_factor_ki,
+                res.report.angular_rate_n_mm_per_rad,
+                res.report.sigma_max_mpa,
+                res.report.goodman_fatigue_safety_factor,
+                res.report.mesh_watertight,
+                res.report.mesh_euler,
+                res.report.design_safe
+            );
+        }
+    } else {
+        let spec: CompressionSpringSpec = serde_json::from_value(val)
+            .map_err(|e| format!("invalid CompressionSpringSpec: {e}"))?;
+        let res = design_compression_spring(&spec)
+            .map_err(|e| format!("compression spring failed: {e}"))?;
+        if let Some(mp) = mesh_path {
+            let mesh = res.mesh.as_ref().ok_or_else(|| {
+                "build_3d_mesh was false; no 3D spring mesh generated".to_string()
+            })?;
+            write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+        }
+        if let Some(op) = output {
+            let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+            fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+        }
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "Compression Spring `{}`: C={:.2} Kw={:.3} k={:.3} N/mm | tau_max={:.2} MPa | L0/D={:.2} (buck_safe={}) | goodman_sf={:?} | wt={} euler={:?} safe={}",
+                res.report.name,
+                res.report.spring_index_c,
+                res.report.wahl_factor_kw,
+                res.report.spring_rate_n_per_mm,
+                res.report.tau_max_mpa,
+                res.report.slenderness_ratio,
+                res.report.buckling_safe,
+                res.report.goodman_fatigue_safety_factor,
+                res.report.mesh_watertight,
+                res.report.mesh_euler,
+                res.report.design_safe
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_flange(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: BoltedFlangeSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid BoltedFlangeSpec JSON: {e}"))?;
+    let res = design_bolted_flange(&spec).map_err(|e| format!("bolted flange failed: {e}"))?;
+
+    if let Some(mp) = mesh_path {
+        let mesh = res
+            .combined_mesh
+            .as_ref()
+            .ok_or_else(|| "build_3d_assembly was false; no 3D mesh generated".to_string())?;
+        write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Bolted Flange `{}`: {}x{} on BCD={:.1}mm | preload={:.0}N/bolt T={:.1}Nm | gasket seat={:.1}/oper={:.1}MPa | sep_sf={:?} bolt_sf={:.2} | wt={} euler={:?} safe={}",
+            res.report.name,
+            res.report.bolt_count,
+            res.report.bolt_size,
+            res.report.bolt_circle_diameter_mm,
+            res.report.bolt_preload_n,
+            res.report.tightening_torque_nm,
+            res.report.gasket_seating_pressure_mpa,
+            res.report.gasket_operating_pressure_mpa,
+            res.report.separation_safety_factor,
+            res.report.bolt_proof_safety_factor,
+            res.report.all_components_watertight,
+            res.report.lower_flange_euler,
+            res.report.joint_safe
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -4022,9 +4483,54 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::PlaneFea {
+            spec,
+            svg,
+            deformation_scale,
+            output,
+            json,
+        }) => match run_plane_fea(
+            &spec,
+            svg.as_deref(),
+            deformation_scale,
+            output.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Spring {
+            spec,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_spring(&spec, mesh.as_deref(), schema, output.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Flange {
+            spec,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_flange(&spec, mesh.as_deref(), schema, output.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/frame-fea/enclosure/geartrain/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/plane-fea/spring/flange/frame-fea/enclosure/geartrain/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

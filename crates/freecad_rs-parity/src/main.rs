@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod pass10;
+mod pass11;
 mod pass8;
 mod pass9;
 
@@ -4954,6 +4955,52 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("geartrain_security_edges") => pass10::eval_geartrain_security_edges(),
         Some("e2e_skid_enclosure_geartrain") => pass10::eval_e2e_skid_enclosure_geartrain(),
         Some("bench_pass10_pipeline") => pass10::eval_bench_pass10_pipeline(),
+        Some("plane_fea_cst_stiffness_symmetry") => pass11::eval_plane_fea_cst_stiffness_symmetry(),
+        Some("plane_fea_uniaxial_tension_patch") => pass11::eval_plane_fea_uniaxial_tension_patch(),
+        Some("plane_fea_plane_strain_vs_stress") => pass11::eval_plane_fea_plane_strain_vs_stress(),
+        Some("plane_fea_pure_shear_patch") => pass11::eval_plane_fea_pure_shear_patch(),
+        Some("plane_fea_cantilever_convergence") => pass11::eval_plane_fea_cantilever_convergence(),
+        Some("plane_fea_plate_with_hole_kt") => pass11::eval_plane_fea_plate_with_hole_kt(),
+        Some("plane_fea_quarter_hole_kirsch") => pass11::eval_plane_fea_quarter_hole_kirsch(),
+        Some("plane_fea_notched_plate_kt") => pass11::eval_plane_fea_notched_plate_kt(),
+        Some("plane_fea_biaxial_prescribed_clapeyron") => {
+            pass11::eval_plane_fea_biaxial_prescribed_clapeyron()
+        }
+        Some("plane_fea_svg_contour_export") => pass11::eval_plane_fea_svg_contour_export(),
+        Some("plane_fea_custom_unstructured_yield") => {
+            pass11::eval_plane_fea_custom_unstructured_yield()
+        }
+        Some("spring_compression_wahl_rate_exact") => {
+            pass11::eval_spring_compression_wahl_rate_exact()
+        }
+        Some("spring_buckling_slenderness") => pass11::eval_spring_buckling_slenderness(),
+        Some("spring_fatigue_goodman") => pass11::eval_spring_fatigue_goodman(),
+        Some("spring_compression_3d_stl_step") => pass11::eval_spring_compression_3d_stl_step(),
+        Some("spring_torsion_exact") => pass11::eval_spring_torsion_exact(),
+        Some("spring_torsion_3d_legs_glb") => pass11::eval_spring_torsion_3d_legs_glb(),
+        Some("spring_scaling_laws") => pass11::eval_spring_scaling_laws(),
+        Some("spring_clash_and_yield_flags") => pass11::eval_spring_clash_and_yield_flags(),
+        Some("flange_asme_preload_separation_exact") => {
+            pass11::eval_flange_asme_preload_separation_exact()
+        }
+        Some("flange_pressure_sweep_separation") => pass11::eval_flange_pressure_sweep_separation(),
+        Some("flange_shear_torque_bending_vm") => pass11::eval_flange_shear_torque_bending_vm(),
+        Some("flange_gasket_seating_and_crush") => pass11::eval_flange_gasket_seating_and_crush(),
+        Some("flange_3d_watertight_euler_volume") => {
+            pass11::eval_flange_3d_watertight_euler_volume()
+        }
+        Some("flange_3d_raised_hub_step_glb") => pass11::eval_flange_3d_raised_hub_step_glb(),
+        Some("flange_bolt_count_scaling") => pass11::eval_flange_bolt_count_scaling(),
+        Some("plane_fea_security_edges") => pass11::eval_plane_fea_security_edges(),
+        Some("spring_security_edges") => pass11::eval_spring_security_edges(),
+        Some("flange_security_edges") => pass11::eval_flange_security_edges(),
+        Some("e2e_valve_flange_spring_plate_fea") => {
+            pass11::eval_e2e_valve_flange_spring_plate_fea()
+        }
+        Some("e2e_torsion_spring_flange_notched_fea") => {
+            pass11::eval_e2e_torsion_spring_flange_notched_fea()
+        }
+        Some("bench_pass11_pipeline") => pass11::eval_bench_pass11_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }
