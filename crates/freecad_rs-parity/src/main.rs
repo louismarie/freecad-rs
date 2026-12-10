@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod pass10;
 mod pass8;
 mod pass9;
 
@@ -4919,6 +4920,40 @@ fn eval_fixture(fixture: serde_json::Value) -> Result<(bool, String), Box<dyn st
         Some("e2e_frame_fea_modal_step_bom") => pass9::eval_e2e_frame_fea_modal_step_bom(),
         Some("e2e_piping_thermal_glb") => pass9::eval_e2e_piping_thermal_glb(),
         Some("bench_pass9_pipeline") => pass9::eval_bench_pass9_pipeline(),
+        Some("frame3d_stiffness_symmetry") => pass10::eval_frame3d_stiffness_symmetry(),
+        Some("frame3d_cantilever_exact") => pass10::eval_frame3d_cantilever_exact(),
+        Some("frame3d_simply_supported_udl") => pass10::eval_frame3d_simply_supported_udl(),
+        Some("frame3d_fixed_fixed_udl_point") => pass10::eval_frame3d_fixed_fixed_udl_point(),
+        Some("frame3d_torsion_axial_shaft") => pass10::eval_frame3d_torsion_axial_shaft(),
+        Some("frame3d_oblique_invariance") => pass10::eval_frame3d_oblique_invariance(),
+        Some("frame3d_portal_frame") => pass10::eval_frame3d_portal_frame(),
+        Some("frame3d_space_table") => pass10::eval_frame3d_space_table(),
+        Some("frame3d_two_span_continuous") => pass10::eval_frame3d_two_span_continuous(),
+        Some("frame3d_settlement_and_moment") => pass10::eval_frame3d_settlement_and_moment(),
+        Some("enclosure_basic_watertight") => pass10::eval_enclosure_basic_watertight(),
+        Some("enclosure_flanges_holes_vents") => pass10::eval_enclosure_flanges_holes_vents(),
+        Some("enclosure_batch_nesting") => pass10::eval_enclosure_batch_nesting(),
+        Some("enclosure_kfactor_step_roundtrip") => pass10::eval_enclosure_kfactor_step_roundtrip(),
+        Some("enclosure_compact_vents_only") => pass10::eval_enclosure_compact_vents_only(),
+        Some("geartrain_two_stage_spur") => pass10::eval_geartrain_two_stage_spur(),
+        Some("geartrain_helical_overlap") => pass10::eval_geartrain_helical_overlap(),
+        Some("geartrain_bevel_90deg") => pass10::eval_geartrain_bevel_90deg(),
+        Some("geartrain_three_stage_hybrid") => pass10::eval_geartrain_three_stage_hybrid(),
+        Some("geartrain_lewis_and_contact_check") => {
+            pass10::eval_geartrain_lewis_and_contact_check()
+        }
+        Some("geartrain_step_ap242_power") => pass10::eval_geartrain_step_ap242_power(),
+        Some("step_ap242_cylinder_cone_stress") => pass10::eval_step_ap242_cylinder_cone_stress(),
+        Some("step_ap242_sphere_torus_stress") => pass10::eval_step_ap242_sphere_torus_stress(),
+        Some("step_ap242_bspline_surface_stress") => {
+            pass10::eval_step_ap242_bspline_surface_stress()
+        }
+        Some("step_ap242_mixed_pmi_stress") => pass10::eval_step_ap242_mixed_pmi_stress(),
+        Some("frame3d_security_edges") => pass10::eval_frame3d_security_edges(),
+        Some("enclosure_security_edges") => pass10::eval_enclosure_security_edges(),
+        Some("geartrain_security_edges") => pass10::eval_geartrain_security_edges(),
+        Some("e2e_skid_enclosure_geartrain") => pass10::eval_e2e_skid_enclosure_geartrain(),
+        Some("bench_pass10_pipeline") => pass10::eval_bench_pass10_pipeline(),
         _ => eval_legacy_fixture(&fixture),
     }
 }

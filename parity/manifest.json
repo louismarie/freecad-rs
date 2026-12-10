@@ -1094,6 +1094,186 @@
       "category": "benchmark",
       "description": "Full Pass-9 Multi-Discipline Benchmark: 16-element cantilever modal eigen-solver + parallel 2-branch piping network + 24-part sheet-metal unfold-to-nest DXF/SVG",
       "fixture": "fixtures/182_bench_pass9_modal_piping_nest_pipeline.json"
+    },
+    {
+      "id": "183_frame3d_stiffness_matrix_symmetry_and_orthogonality",
+      "category": "frame_fea_3d",
+      "description": "Exact 12x12 Euler-Bernoulli local stiffness symmetry, 6 rigid-body nullspace modes, T^T T = I, det(R)=+1, and global k_global = T^T k_local T symmetry",
+      "fixture": "fixtures/183_frame3d_stiffness_matrix_symmetry_and_orthogonality.json"
+    },
+    {
+      "id": "184_frame3d_cantilever_tip_point_load_exact",
+      "category": "frame_fea_3d",
+      "description": "3D cantilever beam under strong-axis & weak-axis tip loads verified against closed-form PL^3/3EI, PL^2/2EI, von Mises stress, safety factor, and static equilibrium",
+      "fixture": "fixtures/184_frame3d_cantilever_tip_point_load_exact.json"
+    },
+    {
+      "id": "185_frame3d_simply_supported_udl_exact",
+      "category": "frame_fea_3d",
+      "description": "Simply-supported I-beam under uniform distributed load (1-element & 4-element) verified against exact 5wL^4/384EI, wL^3/24EI, wL/2 reactions, and wL^2/8 peak moment",
+      "fixture": "fixtures/185_frame3d_simply_supported_udl_exact.json"
+    },
+    {
+      "id": "186_frame3d_fixed_fixed_udl_and_point_load",
+      "category": "frame_fea_3d",
+      "description": "Fixed-fixed 3D beam under local-XZ UDL + midspan point load superposition verified against exact wL^4/384EI + PL^3/192EI deflection and wL^2/12 + PL/8 fixed-end moments",
+      "fixture": "fixtures/186_frame3d_fixed_fixed_udl_and_point_load.json"
+    },
+    {
+      "id": "187_frame3d_torsion_shaft_and_axial_bar",
+      "category": "frame_fea_3d",
+      "description": "Hollow circular drive shaft under combined torsion (TL/GJ) and axial tension (FL/EA) verified against exact twist angle, elongation, and combined von Mises stress",
+      "fixture": "fixtures/187_frame3d_torsion_shaft_and_axial_bar.json"
+    },
+    {
+      "id": "188_frame3d_biaxial_oblique_beam_invariance",
+      "category": "frame_fea_3d",
+      "description": "3D arbitrarily oriented and rolled (37 deg) cantilever beam under local biaxial UDL proving exact rotational frame invariance of displacements, von Mises stress, and strain energy",
+      "fixture": "fixtures/188_frame3d_biaxial_oblique_beam_invariance.json"
+    },
+    {
+      "id": "189_frame3d_portal_frame_lateral_and_udl",
+      "category": "frame_fea_3d",
+      "description": "3D steel I-beam portal frame under roof gravity UDL + in-plane wind + out-of-plane sway load verifying 6-component static equilibrium (< 1e-8) and safety factor",
+      "fixture": "fixtures/189_frame3d_portal_frame_lateral_and_udl.json"
+    },
+    {
+      "id": "190_frame3d_space_frame_two_bay_table",
+      "category": "frame_fea_3d",
+      "description": "4-leg 3D space-frame industrial table with diagonal brace under eccentric vertical, lateral, and torsional loads verifying 48-DOF solve and 6-component equilibrium",
+      "fixture": "fixtures/190_frame3d_space_frame_two_bay_table.json"
+    },
+    {
+      "id": "191_frame3d_continuous_two_span_roller_beam",
+      "category": "frame_fea_3d",
+      "description": "Statically indeterminate 2-span continuous UDL beam (pinned-roller-roller) verified against exact Clapeyron 3-moment theorem (3wL/8, 10wL/8, wL^2/8)",
+      "fixture": "fixtures/191_frame3d_continuous_two_span_roller_beam.json"
+    },
+    {
+      "id": "192_frame3d_prescribed_settlement_and_moments",
+      "category": "frame_fea_3d",
+      "description": "Propped cantilever with prescribed roller support settlement (3EI*delta/L^3) and concentrated end moment (3M0/2L, M0/2) verified against closed-form solutions",
+      "fixture": "fixtures/192_frame3d_prescribed_settlement_and_moments.json"
+    },
+    {
+      "id": "193_enclosure_u_channel_and_lid_watertight_kfactor",
+      "category": "sheet_enclosure",
+      "description": "Parametric bent U-channel sheet-metal enclosure + wrap-around lid with bend reliefs, K-factor flat pattern, watertight Euler=2 STL/STEP, and validated DXF R12",
+      "fixture": "fixtures/193_enclosure_u_channel_and_lid_watertight_kfactor.json"
+    },
+    {
+      "id": "194_enclosure_flange_mounting_holes_and_vents",
+      "category": "sheet_enclosure",
+      "description": "Industrial sheet-metal enclosure with outward mounting flanges, 6 circular mounting holes, 10 sidewall vent slots (Euler=-30), exact volume removal, and layered DXF R12",
+      "fixture": "fixtures/194_enclosure_flange_mounting_holes_and_vents.json"
+    },
+    {
+      "id": "195_enclosure_batch_nesting_dxf_svg",
+      "category": "sheet_enclosure",
+      "description": "Batch manufacturing run of 4 sheet-metal enclosure sets (8 blanks) nested on 1000x2000 mm stock with laser kerf, zero overlaps, 100% bounds, and DXF R12 + SVG export",
+      "fixture": "fixtures/195_enclosure_batch_nesting_dxf_svg.json"
+    },
+    {
+      "id": "196_enclosure_kfactor_sensitivity_and_step_roundtrip",
+      "category": "sheet_enclosure",
+      "description": "K-factor flat-pattern width sensitivity (K=0.33 vs K=0.50 exact analytical delta) and STEP AP242 bidirectional round-trip conservation on folded lid mesh",
+      "fixture": "fixtures/196_enclosure_kfactor_sensitivity_and_step_roundtrip.json"
+    },
+    {
+      "id": "197_enclosure_compact_flangeless_vents_only",
+      "category": "sheet_enclosure",
+      "description": "Compact flangeless sheet-metal U-chassis with 12 sidewall vents and tight-fit lid clearance check verifying exact outer envelope clearance and watertightness",
+      "fixture": "fixtures/197_enclosure_compact_flangeless_vents_only.json"
+    },
+    {
+      "id": "198_geartrain_two_stage_spur_kinematics_lewis",
+      "category": "gear_train",
+      "description": "2-stage compound spur gear reducer (9:1) verifying exact output RPM/torque, center distances, transverse contact ratio >= 1.2, Lewis tooth bending stress, and watertight 3D assembly",
+      "fixture": "fixtures/198_geartrain_two_stage_spur_kinematics_lewis.json"
+    },
+    {
+      "id": "199_geartrain_helical_overlap_and_axial_thrust",
+      "category": "gear_train",
+      "description": "2-stage helical gearbox (18 deg & 22 deg) verifying transverse module, axial overlap > 1.0, total contact ratio > 2.5, axial thrust, Barth Kv, and watertight 3D STL export",
+      "fixture": "fixtures/199_geartrain_helical_overlap_and_axial_thrust.json"
+    },
+    {
+      "id": "200_geartrain_bevel_right_angle_90deg",
+      "category": "gear_train",
+      "description": "Right-angle 90 deg straight bevel gear stage (18:36) verifying exact pitch cone angles (delta1+delta2=90 deg), cone distance, Tredgold contact ratio, bevel Lewis stress, and watertight 3D frustums",
+      "fixture": "fixtures/200_geartrain_bevel_right_angle_90deg.json"
+    },
+    {
+      "id": "201_geartrain_three_stage_hybrid_spur_helical_bevel",
+      "category": "gear_train",
+      "description": "3-stage hybrid industrial gearbox (Helical -> Spur -> 90 deg Bevel, 12.5:1) verifying 6 watertight meshing gears and GLB round-trip volume conservation",
+      "fixture": "fixtures/201_geartrain_three_stage_hybrid_spur_helical_bevel.json"
+    },
+    {
+      "id": "202_geartrain_contact_ratio_check_and_lewis_monotonicity",
+      "category": "gear_train",
+      "description": "Lewis form factor Y monotonicity across tooth counts (12..300) and pressure angles (14.5/20/25 deg), plus transverse contact ratio < 1.2 flagging",
+      "fixture": "fixtures/202_geartrain_contact_ratio_check_and_lewis_monotonicity.json"
+    },
+    {
+      "id": "203_geartrain_bored_hubs_step_ap242_assembly",
+      "category": "gear_train",
+      "description": "Bored-hub compound spur gear pair exported to STEP AP242 verifying schema validation, zero dangling references, watertightness, and exact power balance",
+      "fixture": "fixtures/203_geartrain_bored_hubs_step_ap242_assembly.json"
+    },
+    {
+      "id": "204_step_ap242_analytical_cylinder_cone_roundtrip",
+      "category": "step_ap242_stress",
+      "description": "STEP AP242 analytical CYLINDRICAL_SURFACE and CONICAL_SURFACE frustum export -> import verifying monotonic volume & surface-area convergence across tessellation resolutions",
+      "fixture": "fixtures/204_step_ap242_analytical_cylinder_cone_roundtrip.json"
+    },
+    {
+      "id": "205_step_ap242_analytical_sphere_torus_roundtrip",
+      "category": "step_ap242_stress",
+      "description": "STEP AP242 analytical SPHERICAL_SURFACE (Euler=2) and TOROIDAL_SURFACE (Euler=0) export -> import verifying closed-form volume and surface area conservation",
+      "fixture": "fixtures/205_step_ap242_analytical_sphere_torus_roundtrip.json"
+    },
+    {
+      "id": "206_step_ap242_bspline_surface_bicubic_roundtrip",
+      "category": "step_ap242_stress",
+      "description": "STEP AP242 bicubic (3x3) curved B_SPLINE_SURFACE_WITH_KNOTS export -> import verifying surface area and bounding-box invariance against direct NURBS evaluator (< 1e-6)",
+      "fixture": "fixtures/206_step_ap242_bspline_surface_bicubic_roundtrip.json"
+    },
+    {
+      "id": "207_step_ap242_mixed_analytical_bspline_pmi_stress",
+      "category": "step_ap242_stress",
+      "description": "Combined STEP AP242 stress test: semantic GD&T PMI round-trip on folded sheet-metal lid + multi-aspect-ratio analytical cylinder volume/area sweep",
+      "fixture": "fixtures/207_step_ap242_mixed_analytical_bspline_pmi_stress.json"
+    },
+    {
+      "id": "208_frame3d_security_singular_unconstrained_nan",
+      "category": "security_hardening",
+      "description": "Adversarial 3D frame FEA rejection: unconstrained rigid body, single-pin mechanism, zero-length beam, NaN load, parallel ref_up, and invalid hollow section",
+      "fixture": "fixtures/208_frame3d_security_singular_unconstrained_nan.json"
+    },
+    {
+      "id": "209_enclosure_security_invalid_dims_holes_overflow",
+      "category": "security_hardening",
+      "description": "Adversarial sheet-metal enclosure rejection: out-of-range K-factor, narrow width, oversized vents/holes, zero batch quantity, and NaN thickness",
+      "fixture": "fixtures/209_enclosure_security_invalid_dims_holes_overflow.json"
+    },
+    {
+      "id": "210_geartrain_security_invalid_teeth_angles_overflow",
+      "category": "security_hardening",
+      "description": "Adversarial compound gear-train rejection: empty stages, teeth < 8, zero RPM, helix > 45 deg, excessive bevel face width, and invalid Lewis tooth count",
+      "fixture": "fixtures/210_geartrain_security_invalid_teeth_angles_overflow.json"
+    },
+    {
+      "id": "211_e2e_skid_enclosure_geartrain_frame_step_dxf",
+      "category": "multidiscipline_e2e",
+      "description": "Full Electro-Mechanical Pipeline: 2-stage helical gearbox -> 3D 6-DOF steel equipment skid FEA under torque & weight -> perforated sheet-metal control cabinet (STEP + DXF + Nest)",
+      "fixture": "fixtures/211_e2e_skid_enclosure_geartrain_frame_step_dxf.json"
+    },
+    {
+      "id": "212_bench_pass10_frame_enclosure_geartrain_step",
+      "category": "benchmark",
+      "description": "Full Pass-10 Multi-Discipline Benchmark: 48-DOF 3D space-frame FEA + 8-blank perforated sheet-metal enclosure nesting + 3-stage hybrid gearbox + analytical/BSpline STEP AP242 stress",
+      "fixture": "fixtures/212_bench_pass10_frame_enclosure_geartrain_step.json"
     }
   ]
 }

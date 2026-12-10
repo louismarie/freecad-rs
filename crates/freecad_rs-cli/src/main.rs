@@ -4,10 +4,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use freecad_rs_core::{
     analyze_gear_mesh_pair, analyze_mesh, analyze_mesh_beam_stress, analyze_mesh_section,
     analyze_tolerance_stack_1d, analyze_tolerance_stack_3d, build_arch_building, build_sheet_metal,
-    calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties, decimate_mesh_clustering,
-    decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad, dxf_to_revolve,
-    export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv, export_bom_json,
-    export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
+    build_sheet_metal_enclosure, calculate_iso286_fit, cam_job_from_mesh, compute_mass_properties,
+    decimate_mesh_clustering, decimate_mesh_qem, diagnose_mesh, diff_meshes, dxf_to_pad,
+    dxf_to_revolve, export_arch_floorplan_dxf, export_arch_floorplan_svg, export_bom_csv,
+    export_bom_json, export_bom_markdown, export_cam_svg, export_drawing_dxf, export_drawing_svg,
     export_exploded_glb, export_exploded_svg, export_flat_pattern_dxf, export_flat_pattern_svg,
     export_nest_dxf, export_nest_svg, export_section_svg, export_step, export_step_ap242_with_pmi,
     extract_step_pmi, generate_cam_toolpaths, generate_gcode, iges_to_pad, import_dxf_2d,
@@ -15,20 +15,21 @@ use freecad_rs_core::{
     make_iso4017_hex_bolt, make_iso4032_hex_nut, make_iso7089_washer, material_by_name, nest_parts,
     parse_iges, project_mesh_views, read_3mf_bytes, read_fcstd_bytes, read_glb, read_gltf,
     read_obj, read_stl_auto, repair_mesh, slice_mesh, solve_beam_modal, solve_composite_wall,
-    solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_gear_train,
-    solve_modal_matrices, solve_pipe_network, solve_pipe_run, solve_planetary_gearbox,
-    solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid, subdivide_loop,
-    validate_dxf_r12, validate_svg_drawing, write_3mf_bytes, write_fcstd_bytes, write_glb,
-    write_gltf, write_obj, write_stl_ascii, write_stl_binary, ArchBuildingSpec, Assembly,
-    BeamLoadSpec, BeamModalSpec, BeamSupportCase, BendingAxis, CamJobSpec, CamToolParams,
-    CompositeWallSpec, CylindricalPipeSpec, Din625BearingSpec, Document, DrawingOptions,
-    DxfImportOptions, FeaModalSpec, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, GearTrainSpec,
+    solve_cylindrical_pipe, solve_fea_modal, solve_fea_model, solve_fin_heatsink, solve_frame_fea,
+    solve_gear_train, solve_modal_matrices, solve_pipe_network, solve_pipe_run,
+    solve_planetary_gearbox, solve_spring_mass_modal, solve_thermal_2d_grid, solve_thermal_3d_grid,
+    subdivide_loop, synthesize_compound_gear_train, validate_dxf_r12, validate_svg_drawing,
+    write_3mf_bytes, write_fcstd_bytes, write_glb, write_gltf, write_obj, write_stl_ascii,
+    write_stl_binary, ArchBuildingSpec, Assembly, BeamLoadSpec, BeamModalSpec, BeamSupportCase,
+    BendingAxis, CamJobSpec, CamToolParams, CompositeWallSpec, CompoundGearTrainSpec,
+    CylindricalPipeSpec, Din625BearingSpec, Document, DrawingOptions, DxfImportOptions,
+    FeaModalSpec, FeaModelSpec, FinHeatSinkSpec, FourBarLinkage, FrameFeaModelSpec, GearTrainSpec,
     HoldingTabs, IkOptions, InvoluteGearSpec, Iso4017HexBoltSpec, Iso4032HexNutSpec,
     Iso7089WasherSpec, KinematicChain, NestJobSpec, PipeNetworkSpec, PipeRunSpec,
-    PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane, SheetMetalPart,
-    SliceOptions, SliderCrankMechanism, SpringMassModalSpec, StepExportOptions, StepImportOptions,
-    StepSchema, ThermalGrid2DSpec, ThermalGrid3DSpec, ToleranceChainSpec, Transform3D,
-    TriangleMesh, Vec3,
+    PlanetaryGearboxSpec, PmiAnnotation, ProjectionView, RevolveAxis, SectionPlane,
+    SheetMetalEnclosureSpec, SheetMetalPart, SliceOptions, SliderCrankMechanism,
+    SpringMassModalSpec, StepExportOptions, StepImportOptions, StepSchema, ThermalGrid2DSpec,
+    ThermalGrid3DSpec, ToleranceChainSpec, Transform3D, TriangleMesh, Vec3,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -791,6 +792,80 @@ enum Command {
         output: Option<PathBuf>,
 
         /// Emit machine-readable JSON nesting report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 3D 6-DOF Euler-Bernoulli Frame / Beam Matrix FEA Solver (12x12 stiffness, UDL consistent loads, internal envelopes, von Mises stress, static equilibrium)
+    FrameFea {
+        /// Path to FrameFeaModelSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output path for JSON solution report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON solution report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Parametric sheet-metal U-channel enclosure + lid generator (bend reliefs, K-factor flat pattern, mounting holes, vent slots, 3D STL/STEP + DXF R12 + nested layout)
+    Enclosure {
+        /// Path to SheetMetalEnclosureSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output 3D assembly mesh (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// Optional output unfolded body DXF R12 path
+        #[arg(long)]
+        body_dxf: Option<PathBuf>,
+
+        /// Optional output unfolded lid DXF R12 path
+        #[arg(long)]
+        lid_dxf: Option<PathBuf>,
+
+        /// Optional output nested sheet-metal layout DXF R12 path
+        #[arg(long)]
+        nested_dxf: Option<PathBuf>,
+
+        /// Optional output nested sheet-metal layout SVG path
+        #[arg(long)]
+        nested_svg: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON summary report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON enclosure report on stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Multi-stage spur/helical/bevel compound gear-train synthesizer (transmission ratio, RPM/torque, contact ratio >= 1.2, Lewis bending stress, watertight 3D assembly)
+    Geartrain {
+        /// Path to CompoundGearTrainSpec JSON specification
+        spec: PathBuf,
+
+        /// Optional output watertight 3D meshing gear-train assembly (.stl, .obj, .glb, .gltf, .3mf, or .step/.stp)
+        #[arg(long)]
+        mesh: Option<PathBuf>,
+
+        /// STEP schema when exporting .step/.stp (default AP242)
+        #[arg(long, value_enum, default_value_t = CliStepSchema::Ap242)]
+        schema: CliStepSchema,
+
+        /// Optional output path for JSON gear-train report
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+
+        /// Emit machine-readable JSON gear-train report on stdout
         #[arg(long)]
         json: bool,
     },
@@ -3285,6 +3360,157 @@ fn run_nest(
     Ok(())
 }
 
+fn run_frame_fea(spec_path: &Path, output: Option<&Path>, json: bool) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: FrameFeaModelSpec =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid FrameFeaModelSpec JSON: {e}"))?;
+    let rep = solve_frame_fea(&spec).map_err(|e| format!("frame FEA failed: {e}"))?;
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Frame FEA `{}`: nodes={} elems={} dofs={}/{} | max_u={:.6e} max_rot={:.6e} | max_vm={:.3} min_sf={:?} | eq_ok={} (res_F={:.2e}, res_M={:.2e})",
+            rep.name,
+            rep.node_count,
+            rep.element_count,
+            rep.free_dofs,
+            rep.total_dofs,
+            rep.max_displacement,
+            rep.max_rotation,
+            rep.max_von_mises_stress,
+            rep.min_safety_factor,
+            rep.equilibrium.balanced,
+            rep.equilibrium.max_force_residual,
+            rep.equilibrium.max_moment_residual
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_enclosure(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    body_dxf_path: Option<&Path>,
+    lid_dxf_path: Option<&Path>,
+    nested_dxf_path: Option<&Path>,
+    nested_svg_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: SheetMetalEnclosureSpec = serde_json::from_str(&raw)
+        .map_err(|e| format!("invalid SheetMetalEnclosureSpec JSON: {e}"))?;
+    let res =
+        build_sheet_metal_enclosure(&spec).map_err(|e| format!("enclosure build failed: {e}"))?;
+
+    if let Some(mp) = mesh_path {
+        write_mesh_output(&res.assembly_mesh, &spec.name, mp, false, schema.into())?;
+    }
+    if let Some(bp) = body_dxf_path {
+        fs::write(bp, &res.body_dxf)
+            .map_err(|e| format!("failed to write `{}`: {e}", bp.display()))?;
+    }
+    if let Some(lp) = lid_dxf_path {
+        fs::write(lp, &res.lid_dxf)
+            .map_err(|e| format!("failed to write `{}`: {e}", lp.display()))?;
+    }
+    if let Some(np) = nested_dxf_path {
+        fs::write(np, &res.nested_dxf)
+            .map_err(|e| format!("failed to write `{}`: {e}", np.display()))?;
+    }
+    if let Some(sp) = nested_svg_path {
+        fs::write(sp, &res.nested_svg)
+            .map_err(|e| format!("failed to write `{}`: {e}", sp.display()))?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Enclosure `{}`: body_flat={:.2}x{:.2}mm lid_flat={:.2}x{:.2}mm | holes={} vents={} reliefs={} | wt=({},{}) | nest_sheets={} util={:.2}%",
+            res.report.name,
+            res.report.body_flat_width_mm,
+            res.report.body_flat_length_mm,
+            res.report.lid_flat_width_mm,
+            res.report.lid_flat_length_mm,
+            res.report.total_mounting_holes,
+            res.report.total_vent_slots,
+            res.report.bend_relief_count,
+            res.report.body_watertight,
+            res.report.lid_watertight,
+            res.report.nest_sheets_used,
+            res.report.nest_utilization_pct
+        );
+    }
+    Ok(())
+}
+
+fn run_geartrain(
+    spec_path: &Path,
+    mesh_path: Option<&Path>,
+    schema: CliStepSchema,
+    output: Option<&Path>,
+    json: bool,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read `{}`: {e}", spec_path.display()))?;
+    let spec: CompoundGearTrainSpec = serde_json::from_str(&raw)
+        .map_err(|e| format!("invalid CompoundGearTrainSpec JSON: {e}"))?;
+    let res =
+        synthesize_compound_gear_train(&spec).map_err(|e| format!("gear train failed: {e}"))?;
+
+    if let Some(mp) = mesh_path {
+        let mesh = res
+            .combined_mesh
+            .as_ref()
+            .ok_or_else(|| "build_3d_assembly was false; no 3D mesh generated".to_string())?;
+        write_mesh_output(mesh, &spec.name, mp, false, schema.into())?;
+    }
+    if let Some(op) = output {
+        let txt = serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?;
+        fs::write(op, txt).map_err(|e| format!("failed to write `{}`: {e}", op.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&res.report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "GearTrain `{}`: stages={} ratio={:.4}:1 | out_rpm={:.2} out_T={:.2}Nm eff={:.2}% | min_cr={:.3} (ok={}) | max_lewis={:.2}MPa min_sf={:.2} | wt={}",
+            res.report.name,
+            res.report.stage_count,
+            res.report.overall_ratio_magnitude,
+            res.report.output_rpm,
+            res.report.output_torque_nm,
+            res.report.overall_efficiency * 100.0,
+            res.report.min_transverse_contact_ratio,
+            res.report.all_contact_ratios_ok,
+            res.report.max_lewis_bending_stress_mpa,
+            res.report.min_bending_safety_factor,
+            res.report.assembly_watertight
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.info {
@@ -3747,9 +3973,58 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::FrameFea { spec, output, json }) => {
+            match run_frame_fea(&spec, output.as_deref(), json) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Command::Enclosure {
+            spec,
+            mesh,
+            body_dxf,
+            lid_dxf,
+            nested_dxf,
+            nested_svg,
+            schema,
+            output,
+            json,
+        }) => match run_enclosure(
+            &spec,
+            mesh.as_deref(),
+            body_dxf.as_deref(),
+            lid_dxf.as_deref(),
+            nested_dxf.as_deref(),
+            nested_svg.as_deref(),
+            schema,
+            output.as_deref(),
+            json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some(Command::Geartrain {
+            spec,
+            mesh,
+            schema,
+            output,
+            json,
+        }) => match run_geartrain(&spec, mesh.as_deref(), schema, output.as_deref(), json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         None => {
             println!(
-                "freecad-rs v{} — run `freecad-rs --help` for build/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
+                "freecad-rs v{} — run `freecad-rs --help` for build/frame-fea/enclosure/geartrain/modal/piping/nest/fea/thermal/arch/import-iges/kinematics/stdpart/tolerance/cam/stress/bom/subdivide/decimate/drawing/sheetmetal/slice/section/import-step/import-dxf/inspect/repair/check-assembly/diff commands.",
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::SUCCESS

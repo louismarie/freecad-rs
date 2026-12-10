@@ -3326,3 +3326,381 @@ fn import_step_internal(
 
     Ok((mesh_opt, report))
 }
+
+/// Analytical STEP AP242 B-Rep round-trip volume/surface conservation report.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StepAnalyticalRoundTripReport {
+    pub schema: String,
+    pub valid: bool,
+    pub surface_types: BTreeMap<String, usize>,
+    pub expected_volume: f64,
+    pub imported_volume: f64,
+    pub volume_rel_err: f64,
+    pub expected_area: f64,
+    pub imported_area: f64,
+    pub area_rel_err: f64,
+    pub imported_watertight: bool,
+    pub imported_euler: i64,
+    pub conserved: bool,
+}
+
+fn step_ap242_header(product_name: &str, desc: &str) -> String {
+    let prod = sanitize_step_string(product_name, "FREECAD_RS_ANALYTICAL");
+    let schema_id = StepSchema::Ap242.schema_identifier();
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('freecad-rs STEP {schema_id} {desc}'),'2;1');\nFILE_NAME('{prod}.step','2026-01-01T00:00:00',('freecad-rs'),('freecad-rs'),'freecad-rs 0.3.0','freecad-rs','');\nFILE_SCHEMA(('{schema_id}'));\nENDSEC;\nDATA;\n"
+    )
+}
+
+/// Export an analytical cylinder (`CYLINDRICAL_SURFACE` + top/bottom `PLANE`s with `CIRCLE` loops)
+/// as a valid ISO-10303-21 STEP AP242 solid (`MANIFOLD_SOLID_BREP`).
+pub fn export_step_ap242_analytical_cylinder(
+    radius: f64,
+    height: f64,
+    product_name: &str,
+) -> CadResult<String> {
+    if !radius.is_finite() || radius <= 0.0 || !height.is_finite() || height <= 0.0 {
+        return Err(CadError::StepError(
+            "analytical cylinder radius and height must be finite and > 0".to_string(),
+        ));
+    }
+    let prod = sanitize_step_string(product_name, "ANALYTICAL_CYLINDER");
+    let r = fmt_f64(radius);
+    let h = fmt_f64(height);
+    let mut out = step_ap242_header(&prod, "analytical cylinder B-Rep");
+    out.push_str(&format!(
+        "#1=APPLICATION_CONTEXT('managed model based 3d engineering');\n\
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#1);\n\
+#3=PRODUCT('{prod}','{prod}','',(#4));\n\
+#4=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+#5=PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+#6=PRODUCT_DEFINITION('design','',#5,#7);\n\
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+#8=CARTESIAN_POINT('origin',(0.0,0.0,0.0));\n\
+#9=DIRECTION('z',(0.0,0.0,1.0));\n\
+#10=DIRECTION('x',(1.0,0.0,0.0));\n\
+#11=AXIS2_PLACEMENT_3D('base_ax',#8,#9,#10);\n\
+#12=CARTESIAN_POINT('top_origin',(0.0,0.0,{h}));\n\
+#13=AXIS2_PLACEMENT_3D('top_ax',#12,#9,#10);\n\
+#14=CARTESIAN_POINT('p_bot',({r},0.0,0.0));\n\
+#15=CARTESIAN_POINT('p_top',({r},0.0,{h}));\n\
+#16=VERTEX_POINT('v_bot',#14);\n\
+#17=VERTEX_POINT('v_top',#15);\n\
+#18=CIRCLE('c_bot',#11,{r});\n\
+#19=CIRCLE('c_top',#13,{r});\n\
+#20=EDGE_CURVE('e_bot',#16,#16,#18,.T.);\n\
+#21=EDGE_CURVE('e_top',#17,#17,#19,.T.);\n\
+#22=ORIENTED_EDGE('',*,*,#20,.T.);\n\
+#23=ORIENTED_EDGE('',*,*,#21,.T.);\n\
+#24=ORIENTED_EDGE('',*,*,#20,.F.);\n\
+#25=EDGE_LOOP('loop_bot',(#22));\n\
+#26=EDGE_LOOP('loop_top',(#23));\n\
+#27=EDGE_LOOP('loop_bot_rev',(#24));\n\
+#28=FACE_OUTER_BOUND('fb_cyl_bot',#25,.T.);\n\
+#29=FACE_OUTER_BOUND('fb_cyl_top',#26,.T.);\n\
+#30=FACE_OUTER_BOUND('fb_plane_bot',#27,.T.);\n\
+#31=FACE_OUTER_BOUND('fb_plane_top',#26,.T.);\n\
+#32=CYLINDRICAL_SURFACE('cyl',#11,{r});\n\
+#33=PLANE('pl_bot',#11);\n\
+#34=PLANE('pl_top',#13);\n\
+#35=ADVANCED_FACE('f_cyl',(#28,#29),#32,.T.);\n\
+#36=ADVANCED_FACE('f_bot',(#30),#33,.F.);\n\
+#37=ADVANCED_FACE('f_top',(#31),#34,.T.);\n\
+#38=CLOSED_SHELL('shell',(#35,#36,#37));\n\
+#39=MANIFOLD_SOLID_BREP('{prod}',#38);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    ));
+    Ok(out)
+}
+
+/// Export an analytical conical frustum (`CONICAL_SURFACE` + bottom/top `PLANE`s) as STEP AP242.
+pub fn export_step_ap242_analytical_cone_frustum(
+    r_bottom: f64,
+    r_top: f64,
+    height: f64,
+    product_name: &str,
+) -> CadResult<String> {
+    if !r_bottom.is_finite()
+        || r_bottom <= 0.0
+        || !r_top.is_finite()
+        || r_top <= 0.0
+        || !height.is_finite()
+        || height <= 0.0
+    {
+        return Err(CadError::StepError(
+            "analytical cone frustum radii and height must be finite and > 0".to_string(),
+        ));
+    }
+    let semi_angle = ((r_top - r_bottom) / height).atan();
+    let prod = sanitize_step_string(product_name, "ANALYTICAL_CONE_FRUSTUM");
+    let rb = fmt_f64(r_bottom);
+    let rt = fmt_f64(r_top);
+    let h = fmt_f64(height);
+    let sa = fmt_f64(semi_angle);
+    let mut out = step_ap242_header(&prod, "analytical cone frustum B-Rep");
+    out.push_str(&format!(
+        "#1=APPLICATION_CONTEXT('managed model based 3d engineering');\n\
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#1);\n\
+#3=PRODUCT('{prod}','{prod}','',(#4));\n\
+#4=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+#5=PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+#6=PRODUCT_DEFINITION('design','',#5,#7);\n\
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+#8=CARTESIAN_POINT('origin',(0.0,0.0,0.0));\n\
+#9=DIRECTION('z',(0.0,0.0,1.0));\n\
+#10=DIRECTION('x',(1.0,0.0,0.0));\n\
+#11=AXIS2_PLACEMENT_3D('base_ax',#8,#9,#10);\n\
+#12=CARTESIAN_POINT('top_origin',(0.0,0.0,{h}));\n\
+#13=AXIS2_PLACEMENT_3D('top_ax',#12,#9,#10);\n\
+#14=CARTESIAN_POINT('p_bot',({rb},0.0,0.0));\n\
+#15=CARTESIAN_POINT('p_top',({rt},0.0,{h}));\n\
+#16=VERTEX_POINT('v_bot',#14);\n\
+#17=VERTEX_POINT('v_top',#15);\n\
+#18=CIRCLE('c_bot',#11,{rb});\n\
+#19=CIRCLE('c_top',#13,{rt});\n\
+#20=EDGE_CURVE('e_bot',#16,#16,#18,.T.);\n\
+#21=EDGE_CURVE('e_top',#17,#17,#19,.T.);\n\
+#22=ORIENTED_EDGE('',*,*,#20,.T.);\n\
+#23=ORIENTED_EDGE('',*,*,#21,.T.);\n\
+#24=ORIENTED_EDGE('',*,*,#20,.F.);\n\
+#25=EDGE_LOOP('loop_bot',(#22));\n\
+#26=EDGE_LOOP('loop_top',(#23));\n\
+#27=EDGE_LOOP('loop_bot_rev',(#24));\n\
+#28=FACE_OUTER_BOUND('fb_cone_bot',#25,.T.);\n\
+#29=FACE_OUTER_BOUND('fb_cone_top',#26,.T.);\n\
+#30=FACE_OUTER_BOUND('fb_plane_bot',#27,.T.);\n\
+#31=FACE_OUTER_BOUND('fb_plane_top',#26,.T.);\n\
+#32=CONICAL_SURFACE('cone',#11,{rb},{sa});\n\
+#33=PLANE('pl_bot',#11);\n\
+#34=PLANE('pl_top',#13);\n\
+#35=ADVANCED_FACE('f_cone',(#28,#29),#32,.T.);\n\
+#36=ADVANCED_FACE('f_bot',(#30),#33,.F.);\n\
+#37=ADVANCED_FACE('f_top',(#31),#34,.T.);\n\
+#38=CLOSED_SHELL('shell',(#35,#36,#37));\n\
+#39=MANIFOLD_SOLID_BREP('{prod}',#38);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    ));
+    Ok(out)
+}
+
+/// Export an analytical sphere (`SPHERICAL_SURFACE`) as a valid STEP AP242 solid.
+pub fn export_step_ap242_analytical_sphere(radius: f64, product_name: &str) -> CadResult<String> {
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err(CadError::StepError(
+            "analytical sphere radius must be finite and > 0".to_string(),
+        ));
+    }
+    let prod = sanitize_step_string(product_name, "ANALYTICAL_SPHERE");
+    let r = fmt_f64(radius);
+    let mut out = step_ap242_header(&prod, "analytical sphere B-Rep");
+    out.push_str(&format!(
+        "#1=APPLICATION_CONTEXT('managed model based 3d engineering');\n\
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#1);\n\
+#3=PRODUCT('{prod}','{prod}','',(#4));\n\
+#4=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+#5=PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+#6=PRODUCT_DEFINITION('design','',#5,#7);\n\
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+#8=CARTESIAN_POINT('origin',(0.0,0.0,0.0));\n\
+#9=DIRECTION('z',(0.0,0.0,1.0));\n\
+#10=DIRECTION('x',(1.0,0.0,0.0));\n\
+#11=AXIS2_PLACEMENT_3D('sph_ax',#8,#9,#10);\n\
+#12=SPHERICAL_SURFACE('sph',#11,{r});\n\
+#13=ADVANCED_FACE('f_sph',(),#12,.T.);\n\
+#14=CLOSED_SHELL('shell',(#13));\n\
+#15=MANIFOLD_SOLID_BREP('{prod}',#14);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    ));
+    Ok(out)
+}
+
+/// Export an analytical torus (`TOROIDAL_SURFACE`) as a valid STEP AP242 solid.
+pub fn export_step_ap242_analytical_torus(
+    major_radius: f64,
+    minor_radius: f64,
+    product_name: &str,
+) -> CadResult<String> {
+    if !major_radius.is_finite()
+        || !minor_radius.is_finite()
+        || minor_radius <= 0.0
+        || major_radius <= minor_radius
+    {
+        return Err(CadError::StepError(
+            "analytical torus requires major_radius > minor_radius > 0".to_string(),
+        ));
+    }
+    let prod = sanitize_step_string(product_name, "ANALYTICAL_TORUS");
+    let rmaj = fmt_f64(major_radius);
+    let rmin = fmt_f64(minor_radius);
+    let mut out = step_ap242_header(&prod, "analytical torus B-Rep");
+    out.push_str(&format!(
+        "#1=APPLICATION_CONTEXT('managed model based 3d engineering');\n\
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#1);\n\
+#3=PRODUCT('{prod}','{prod}','',(#4));\n\
+#4=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+#5=PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+#6=PRODUCT_DEFINITION('design','',#5,#7);\n\
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+#8=CARTESIAN_POINT('origin',(0.0,0.0,0.0));\n\
+#9=DIRECTION('z',(0.0,0.0,1.0));\n\
+#10=DIRECTION('x',(1.0,0.0,0.0));\n\
+#11=AXIS2_PLACEMENT_3D('tor_ax',#8,#9,#10);\n\
+#12=TOROIDAL_SURFACE('tor',#11,{rmaj},{rmin});\n\
+#13=ADVANCED_FACE('f_tor',(),#12,.T.);\n\
+#14=CLOSED_SHELL('shell',(#13));\n\
+#15=MANIFOLD_SOLID_BREP('{prod}',#14);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    ));
+    Ok(out)
+}
+
+fn compress_knots(knots: &[f64]) -> (Vec<usize>, Vec<f64>) {
+    let mut mults: Vec<usize> = Vec::new();
+    let mut unique: Vec<f64> = Vec::new();
+    for &k in knots {
+        if let (Some(&last_k), Some(last_m)) = (unique.last(), mults.last_mut()) {
+            if (k - last_k).abs() <= 1e-12 {
+                *last_m += 1;
+                continue;
+            }
+        }
+        unique.push(k);
+        mults.push(1);
+    }
+    (mults, unique)
+}
+
+/// Export a tensor-product `NurbsSurface` as a valid ISO-10303-21 STEP AP242
+/// `B_SPLINE_SURFACE_WITH_KNOTS` open-shell surface model.
+pub fn export_step_ap242_bspline_surface(
+    surface: &NurbsSurface,
+    product_name: &str,
+) -> CadResult<String> {
+    if surface.control_points.len() < 2 {
+        return Err(CadError::StepError(
+            "B-Spline surface requires at least 2x2 control points".to_string(),
+        ));
+    }
+    let prod = sanitize_step_string(product_name, "BSPLINE_SURFACE");
+    let mut out = step_ap242_header(&prod, "B-Spline NURBS surface B-Rep");
+    out.push_str(&format!(
+        "#1=APPLICATION_CONTEXT('managed model based 3d engineering');\n\
+#2=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2014,#1);\n\
+#3=PRODUCT('{prod}','{prod}','',(#4));\n\
+#4=PRODUCT_CONTEXT('',#1,'mechanical');\n\
+#5=PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+#6=PRODUCT_DEFINITION('design','',#5,#7);\n\
+#7=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n"
+    ));
+
+    let mut next_id = 8usize;
+    let mut row_ref_strs: Vec<String> = Vec::with_capacity(surface.control_points.len());
+    for (r_idx, row) in surface.control_points.iter().enumerate() {
+        let mut refs = Vec::with_capacity(row.len());
+        for (c_idx, p) in row.iter().enumerate() {
+            let id = next_id;
+            next_id += 1;
+            out.push_str(&format!(
+                "#{id}=CARTESIAN_POINT('cp_{r_idx}_{c_idx}',({},{},{}));\n",
+                fmt_f64(p.0),
+                fmt_f64(p.1),
+                fmt_f64(p.2)
+            ));
+            refs.push(format!("#{id}"));
+        }
+        row_ref_strs.push(format!("({})", refs.join(",")));
+    }
+
+    let (u_mults, u_unique) = compress_knots(&surface.knots_u);
+    let (v_mults, v_unique) = compress_knots(&surface.knots_v);
+    let u_mults_str = u_mults
+        .iter()
+        .map(|m| m.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let v_mults_str = v_mults
+        .iter()
+        .map(|m| m.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let u_knots_str = u_unique
+        .iter()
+        .map(|&k| fmt_f64(k))
+        .collect::<Vec<_>>()
+        .join(",");
+    let v_knots_str = v_unique
+        .iter()
+        .map(|&k| fmt_f64(k))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let surf_id = next_id;
+    let face_id = surf_id + 1;
+    let shell_id = surf_id + 2;
+    let model_id = surf_id + 3;
+
+    out.push_str(&format!(
+        "#{surf_id}=B_SPLINE_SURFACE_WITH_KNOTS('bsurf',{},{},({}),.UNSPECIFIED.,.F.,.F.,.F.,({u_mults_str}),({v_mults_str}),({u_knots_str}),({v_knots_str}),.UNSPECIFIED.);\n",
+        surface.degree_u,
+        surface.degree_v,
+        row_ref_strs.join(",")
+    ));
+    out.push_str(&format!(
+        "#{face_id}=ADVANCED_FACE('f_bsurf',(),#{surf_id},.T.);\n"
+    ));
+    out.push_str(&format!(
+        "#{shell_id}=OPEN_SHELL('bsurf_shell',(#{face_id}));\n"
+    ));
+    out.push_str(&format!(
+        "#{model_id}=SHELL_BASED_SURFACE_MODEL('{prod}',(#{shell_id}));\n"
+    ));
+    out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    Ok(out)
+}
+
+/// Parse & import an analytical STEP AP242 solid and verify its reconstructed mesh volume,
+/// surface area, watertightness, and Euler characteristic against exact closed-form invariants.
+pub fn verify_step_analytical_roundtrip(
+    step_text: &str,
+    expected_volume: f64,
+    expected_area: f64,
+    curve_segments: usize,
+    rel_tol: f64,
+) -> CadResult<StepAnalyticalRoundTripReport> {
+    let opts = StepImportOptions {
+        max_entities: DEFAULT_MAX_STEP_ENTITIES,
+        curve_segments: curve_segments.max(8),
+    };
+    let (mesh, val) = import_step_mesh_with_options(step_text, opts)?;
+    let met = analyze_mesh(&mesh);
+    let vol_err = if expected_volume > 1e-12 {
+        (met.volume - expected_volume).abs() / expected_volume
+    } else {
+        met.volume.abs()
+    };
+    let area_err = if expected_area > 1e-12 {
+        (met.surface_area - expected_area).abs() / expected_area
+    } else {
+        met.surface_area.abs()
+    };
+    let conserved = val.valid
+        && val.dangling_refs.is_empty()
+        && vol_err <= rel_tol
+        && area_err <= rel_tol
+        && (expected_volume <= 1e-12 || met.watertight);
+
+    Ok(StepAnalyticalRoundTripReport {
+        schema: val.schema,
+        valid: val.valid,
+        surface_types: val.surface_types,
+        expected_volume,
+        imported_volume: met.volume,
+        volume_rel_err: vol_err,
+        expected_area,
+        imported_area: met.surface_area,
+        area_rel_err: area_err,
+        imported_watertight: met.watertight,
+        imported_euler: met.euler_characteristic,
+        conserved,
+    })
+}

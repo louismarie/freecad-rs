@@ -1136,3 +1136,174 @@ fn cli_modal_piping_nest_end_to_end() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_frame_fea_enclosure_geartrain_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_freecad-rs");
+    let dir = std::env::temp_dir().join(format!("freecad_rs_cli_pass10_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. 3D 6-DOF Frame FEA CLI (cantilever under tip load + UDL)
+    let frame_spec = dir.join("frame3d.json");
+    fs::write(
+        &frame_spec,
+        r#"{
+          "name": "cli_cantilever_3d",
+          "nodes": [
+            {"id": "n0", "position": [0.0, 0.0, 0.0]},
+            {"id": "n1", "position": [2.0, 0.0, 0.0]}
+          ],
+          "elements": [
+            {
+              "id": "b1",
+              "start_node": "n0",
+              "end_node": "n1",
+              "youngs_modulus": 200000000000.0,
+              "section": {
+                "area": 0.004,
+                "inertia_z": 0.0000033333333333333333,
+                "inertia_y": 0.0000008333333333333333,
+                "torsional_constant_j": 0.0000018,
+                "section_modulus_z": 0.00006666666666666667,
+                "section_modulus_y": 0.00003333333333333333,
+                "torsional_modulus": 0.000045
+              },
+              "yield_strength": 250000000.0
+            }
+          ],
+          "supports": [
+            {"node_id": "n0", "fixed_dofs": [true, true, true, true, true, true]}
+          ],
+          "nodal_loads": [
+            {"node_id": "n1", "force": [0.0, -1000.0, 0.0], "moment": [200.0, 0.0, 0.0]}
+          ],
+          "distributed_loads": [
+            {"element_id": "b1", "load_per_length": [0.0, -500.0, 0.0]}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let out_f = Command::new(bin)
+        .args(["frame-fea", frame_spec.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out_f.status.success(),
+        "frame-fea CLI failed: {}",
+        String::from_utf8_lossy(&out_f.stderr)
+    );
+    let f_stdout = String::from_utf8_lossy(&out_f.stdout);
+    assert!(f_stdout.contains("\"balanced\": true"));
+
+    // 2. Sheet-Metal Enclosure CLI (3D STL + unfolded DXF R12 + nested DXF/SVG)
+    let enc_spec = dir.join("enclosure.json");
+    let enc_stl = dir.join("enclosure.stl");
+    let enc_body_dxf = dir.join("body_flat.dxf");
+    let enc_nest_dxf = dir.join("nested.dxf");
+    let enc_nest_svg = dir.join("nested.svg");
+    fs::write(
+        &enc_spec,
+        r#"{
+          "name": "cli_ctrl_box",
+          "outer_width_mm": 160.0,
+          "outer_length_mm": 120.0,
+          "outer_height_mm": 55.0,
+          "thickness_mm": 1.5,
+          "bend_radius_mm": 1.5,
+          "k_factor": 0.4,
+          "bend_relief_width_mm": 3.0,
+          "bend_relief_depth_mm": 3.0,
+          "mounting_flange_width_mm": 18.0,
+          "mounting_hole_diameter_mm": 4.5,
+          "mounting_holes_per_flange": 2,
+          "vent_slot_count": 4,
+          "vent_slot_width_mm": 4.0,
+          "vent_slot_height_mm": 20.0,
+          "lid_lip_height_mm": 14.0
+        }"#,
+    )
+    .unwrap();
+    let out_e = Command::new(bin)
+        .args([
+            "enclosure",
+            enc_spec.to_str().unwrap(),
+            "--mesh",
+            enc_stl.to_str().unwrap(),
+            "--body-dxf",
+            enc_body_dxf.to_str().unwrap(),
+            "--nested-dxf",
+            enc_nest_dxf.to_str().unwrap(),
+            "--nested-svg",
+            enc_nest_svg.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_e.status.success(),
+        "enclosure CLI failed: {}",
+        String::from_utf8_lossy(&out_e.stderr)
+    );
+    let e_stdout = String::from_utf8_lossy(&out_e.stdout);
+    assert!(e_stdout.contains("\"body_watertight\": true"));
+    assert!(e_stdout.contains("\"lid_watertight\": true"));
+    assert!(e_stdout.contains("\"nest_zero_overlaps\": true"));
+    assert!(
+        enc_stl.exists() && enc_body_dxf.exists() && enc_nest_dxf.exists() && enc_nest_svg.exists()
+    );
+
+    // 3. Multi-Stage Compound Gear-Train CLI (watertight 3D STL export + Lewis stress)
+    let gt_spec = dir.join("geartrain.json");
+    let gt_stl = dir.join("geartrain.stl");
+    fs::write(
+        &gt_spec,
+        r#"{
+          "name": "cli_reducer",
+          "stages": [
+            {
+              "name": "s1",
+              "kind": {"type": "spur"},
+              "module_mm": 2.0,
+              "driver_teeth": 16,
+              "driven_teeth": 32,
+              "face_width_mm": 14.0,
+              "bore_diameter_mm": 8.0
+            },
+            {
+              "name": "s2",
+              "kind": {"type": "bevel", "shaft_angle_deg": 90.0},
+              "module_mm": 2.5,
+              "driver_teeth": 16,
+              "driven_teeth": 32,
+              "face_width_mm": 14.0,
+              "bore_diameter_mm": 8.0
+            }
+          ],
+          "input_rpm": 1200.0,
+          "input_torque_nm": 12.0
+        }"#,
+    )
+    .unwrap();
+    let out_g = Command::new(bin)
+        .args([
+            "geartrain",
+            gt_spec.to_str().unwrap(),
+            "--mesh",
+            gt_stl.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_g.status.success(),
+        "geartrain CLI failed: {}",
+        String::from_utf8_lossy(&out_g.stderr)
+    );
+    let g_stdout = String::from_utf8_lossy(&out_g.stdout);
+    assert!(g_stdout.contains("\"all_contact_ratios_ok\": true"));
+    assert!(g_stdout.contains("\"assembly_watertight\": true"));
+    assert!(gt_stl.exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}

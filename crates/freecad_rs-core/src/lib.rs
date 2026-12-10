@@ -7,10 +7,13 @@ pub mod csg;
 pub mod dag;
 pub mod drawing;
 pub mod dxf;
+pub mod enclosure;
 pub mod error;
 pub mod fcstd;
 pub mod fea;
 pub mod features;
+pub mod frame_fea;
+pub mod geartrain;
 pub mod gltf;
 pub mod iges;
 pub mod io;
@@ -65,6 +68,10 @@ pub use dxf::{
     dxf_to_pad, dxf_to_revolve, dxf_to_sketch, import_dxf_2d, DxfDocument2D, DxfEntity2D,
     DxfImportOptions, DxfLoopProfile,
 };
+pub use enclosure::{
+    build_sheet_metal_enclosure, export_enclosure_flat_dxf, EnclosureBuildResult,
+    EnclosureSummaryReport, FlatCircleCutout2D, FlatRectCutout2D, SheetMetalEnclosureSpec,
+};
 pub use error::{CadError, CadResult};
 pub use fcstd::{
     inspect_fcstd_bytes, inspect_fcstd_bytes_with_limits, pack_fcstd_xml, read_fcstd_bytes,
@@ -83,6 +90,19 @@ pub use features::{
     make_iso_metric_thread, offset_polygon_2d, pad_polygon_draft, pocket_mesh, polar_pattern,
     rib_mesh, shell_box, shell_mesh, sweep_profile_along_nurbs, sweep_profile_along_points,
     EdgeSelector, HelixSpec, HoleHead, HoleSpec, SweepFrameMode, ThreadSpec,
+};
+pub use frame_fea::{
+    frame_rotation_matrix_12x12, global_frame_stiffness_12x12, local_frame_stiffness_12x12,
+    solve_frame_fea, uniform_load_equivalent_nodal_12, FrameBeamElement, FrameDistributedLoad,
+    FrameElementResult, FrameElementStation, FrameEquilibriumReport, FrameFeaModelSpec,
+    FrameFeaSolutionReport, FrameNodalLoad, FrameNode, FrameNodeResult, FrameSectionProperties,
+    FrameSupport, LoadCoordSystem, DEFAULT_FRAME_STATIONS, MAX_FRAME_DOFS, MAX_FRAME_ELEMENTS,
+    MAX_FRAME_NODES,
+};
+pub use geartrain::{
+    lewis_form_factor, synthesize_compound_gear_train, CompoundGearStageSpec,
+    CompoundGearTrainReport, CompoundGearTrainResult, CompoundGearTrainSpec, CompoundStageReport,
+    GearStageKind, MAX_GEAR_TRAIN_STAGES, MIN_CONTACT_RATIO_RECOMMENDED,
 };
 pub use gltf::{
     read_3mf_bytes, read_glb, read_gltf, write_3mf_bytes, write_glb, write_gltf,
@@ -170,10 +190,13 @@ pub use standards::{
     Iso4032HexNutSpec, Iso7089WasherMetrics, Iso7089WasherSpec, IsoMetricSizeRow,
 };
 pub use step::{
-    export_step, export_step_ap214, export_step_ap242, export_step_ap242_with_pmi,
-    export_step_with_pmi, extract_step_pmi, import_step_mesh, import_step_mesh_with_options,
-    parse_and_validate_step, parse_and_validate_step_with_options, verify_step_pmi_roundtrip,
-    verify_step_roundtrip, StepExportOptions, StepImportOptions, StepPmiRoundTripReport,
+    export_step, export_step_ap214, export_step_ap242, export_step_ap242_analytical_cone_frustum,
+    export_step_ap242_analytical_cylinder, export_step_ap242_analytical_sphere,
+    export_step_ap242_analytical_torus, export_step_ap242_bspline_surface,
+    export_step_ap242_with_pmi, export_step_with_pmi, extract_step_pmi, import_step_mesh,
+    import_step_mesh_with_options, parse_and_validate_step, parse_and_validate_step_with_options,
+    verify_step_analytical_roundtrip, verify_step_pmi_roundtrip, verify_step_roundtrip,
+    StepAnalyticalRoundTripReport, StepExportOptions, StepImportOptions, StepPmiRoundTripReport,
     StepRoundTripReport, StepSchema, StepValidationReport, MAX_STEP_PAREN_DEPTH,
 };
 pub use stress::{

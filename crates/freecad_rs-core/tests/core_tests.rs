@@ -4559,3 +4559,435 @@ fn pass9_unit_modal_piping_nest_smoke() {
     assert_eq!(n1.sheets_used, 1);
     assert!(n1.zero_overlaps && n1.all_within_bounds);
 }
+
+proptest! {
+    #[test]
+    fn prop_frame3d_cantilever_udl_torsion_analytical_equilibrium(
+        len in 0.8f64..6.0,
+        b in 0.04f64..0.20,
+        h in 0.06f64..0.28,
+        e_gpa in 60.0f64..250.0,
+        py in -8000.0f64..8000.0,
+        pz in -6000.0f64..6000.0,
+        tx in -1500.0f64..1500.0,
+        w_udl in -5000.0f64..5000.0
+    ) {
+        let e = e_gpa * 1e9;
+        let g = e / 2.6;
+        let sec = FrameSectionProperties::rectangular(b, h).unwrap();
+
+        // 1. Cantilever under tip (Py, Pz) + tip torque Tx
+        let cant = solve_frame_fea(&FrameFeaModelSpec {
+            name: "prop_cant3d".into(),
+            nodes: vec![
+                FrameNode { id: "a".into(), position: Vec3::ZERO },
+                FrameNode { id: "b".into(), position: Vec3(len, 0.0, 0.0) },
+            ],
+            elements: vec![FrameBeamElement {
+                id: "e1".into(),
+                start_node: "a".into(),
+                end_node: "b".into(),
+                youngs_modulus: e,
+                shear_modulus: Some(g),
+                section: sec.clone(),
+                yield_strength: Some(250e6),
+                ref_up: None,
+                roll_angle_deg: 0.0,
+            }],
+            supports: vec![FrameSupport::fixed("a")],
+            nodal_loads: vec![FrameNodalLoad {
+                node_id: "b".into(),
+                force: Vec3(0.0, py, pz),
+                moment: Vec3(tx, 0.0, 0.0),
+            }],
+            distributed_loads: vec![],
+            stations_per_element: 11,
+        }).unwrap();
+
+        let exp_uy = py * len.powi(3) / (3.0 * e * sec.inertia_z);
+        let exp_rz = py * len.powi(2) / (2.0 * e * sec.inertia_z);
+        let exp_uz = pz * len.powi(3) / (3.0 * e * sec.inertia_y);
+        let exp_rx = tx * len / (g * sec.torsional_constant_j);
+
+        prop_assert!(cant.equilibrium.balanced);
+        prop_assert!((cant.nodes[1].displacement.1 - exp_uy).abs() <= 1e-10 * exp_uy.abs().max(1e-12));
+        prop_assert!((cant.nodes[1].rotation.2 - exp_rz).abs() <= 1e-10 * exp_rz.abs().max(1e-12));
+        prop_assert!((cant.nodes[1].displacement.2 - exp_uz).abs() <= 1e-10 * exp_uz.abs().max(1e-12));
+        prop_assert!((cant.nodes[1].rotation.0 - exp_rx).abs() <= 1e-10 * exp_rx.abs().max(1e-12));
+
+        // 2. Simply-supported UDL beam -> exact 5wL^4 / (384EI) & equilibrium
+        let ss = solve_frame_fea(&FrameFeaModelSpec {
+            name: "prop_ss_udl".into(),
+            nodes: vec![
+                FrameNode { id: "a".into(), position: Vec3::ZERO },
+                FrameNode { id: "b".into(), position: Vec3(len, 0.0, 0.0) },
+            ],
+            elements: vec![FrameBeamElement {
+                id: "e1".into(),
+                start_node: "a".into(),
+                end_node: "b".into(),
+                youngs_modulus: e,
+                shear_modulus: Some(g),
+                section: sec.clone(),
+                yield_strength: None,
+                ref_up: None,
+                roll_angle_deg: 0.0,
+            }],
+            supports: vec![
+                FrameSupport::pinned_with_torsion_lock("a"),
+                FrameSupport::roller_yz("b"),
+            ],
+            nodal_loads: vec![],
+            distributed_loads: vec![FrameDistributedLoad {
+                element_id: "e1".into(),
+                load_per_length: Vec3(0.0, w_udl, 0.0),
+                coord_system: LoadCoordSystem::Global,
+            }],
+            stations_per_element: 11,
+        }).unwrap();
+        let exp_mid = 5.0 * w_udl.abs() * len.powi(4) / (384.0 * e * sec.inertia_z);
+        prop_assert!(ss.equilibrium.balanced);
+        prop_assert!(
+            (ss.elements[0].max_transverse_deflection - exp_mid).abs()
+                <= 1e-10 * exp_mid.max(1e-12)
+        );
+    }
+
+    #[test]
+    fn prop_frame3d_oblique_beam_rotational_invariance(
+        dx in -3.0f64..3.0,
+        dy in -3.0f64..3.0,
+        dz in -3.0f64..3.0,
+        roll in -180.0f64..180.0,
+        qy in -4000.0f64..4000.0,
+        qz in -4000.0f64..4000.0
+    ) {
+        let dir = Vec3(dx, dy, dz);
+        let len = dir.norm();
+        prop_assume!(len > 0.5);
+        let sec = FrameSectionProperties::rectangular(0.05, 0.11).unwrap();
+        let e = 200e9;
+
+        let (t, r, l_meas) = frame_rotation_matrix_12x12(Vec3::ZERO, dir, None, roll).unwrap();
+        prop_assert!((l_meas - len).abs() < 1e-12);
+        let det_r = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
+            - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+            + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+        prop_assert!((det_r - 1.0).abs() < 1e-11);
+        let _ = t;
+
+        let r_ref = solve_frame_fea(&FrameFeaModelSpec {
+            name: "ref".into(),
+            nodes: vec![
+                FrameNode { id: "a".into(), position: Vec3::ZERO },
+                FrameNode { id: "b".into(), position: Vec3(len, 0.0, 0.0) },
+            ],
+            elements: vec![FrameBeamElement {
+                id: "e1".into(),
+                start_node: "a".into(),
+                end_node: "b".into(),
+                youngs_modulus: e,
+                shear_modulus: None,
+                section: sec.clone(),
+                yield_strength: Some(250e6),
+                ref_up: None,
+                roll_angle_deg: 0.0,
+            }],
+            supports: vec![FrameSupport::fixed("a")],
+            nodal_loads: vec![],
+            distributed_loads: vec![FrameDistributedLoad {
+                element_id: "e1".into(),
+                load_per_length: Vec3(0.0, qy, qz),
+                coord_system: LoadCoordSystem::Local,
+            }],
+            stations_per_element: 9,
+        }).unwrap();
+
+        let r_rot = solve_frame_fea(&FrameFeaModelSpec {
+            name: "rot".into(),
+            nodes: vec![
+                FrameNode { id: "a".into(), position: Vec3::ZERO },
+                FrameNode { id: "b".into(), position: dir },
+            ],
+            elements: vec![FrameBeamElement {
+                id: "e1".into(),
+                start_node: "a".into(),
+                end_node: "b".into(),
+                youngs_modulus: e,
+                shear_modulus: None,
+                section: sec,
+                yield_strength: Some(250e6),
+                ref_up: None,
+                roll_angle_deg: roll,
+            }],
+            supports: vec![FrameSupport::fixed("a")],
+            nodal_loads: vec![],
+            distributed_loads: vec![FrameDistributedLoad {
+                element_id: "e1".into(),
+                load_per_length: Vec3(0.0, qy, qz),
+                coord_system: LoadCoordSystem::Local,
+            }],
+            stations_per_element: 9,
+        }).unwrap();
+
+        prop_assert!(r_rot.equilibrium.balanced);
+        prop_assert!(
+            (r_rot.max_displacement - r_ref.max_displacement).abs()
+                <= 1e-9 * r_ref.max_displacement.max(1e-12)
+        );
+        prop_assert!(
+            (r_rot.max_von_mises_stress - r_ref.max_von_mises_stress).abs()
+                <= 1e-9 * r_ref.max_von_mises_stress.max(1e-12)
+        );
+    }
+
+    #[test]
+    fn prop_enclosure_watertight_euler_kfactor_and_nest(
+        w in 120.0f64..260.0,
+        l in 90.0f64..200.0,
+        h in 45.0f64..95.0,
+        t in 1.0f64..2.5,
+        k_fac in 0.25f64..0.55,
+        n_holes in 0usize..4,
+        n_vents in 0usize..5
+    ) {
+        let r_in = t;
+        let spec = SheetMetalEnclosureSpec {
+            name: "prop_enc".into(),
+            outer_width_mm: w,
+            outer_length_mm: l,
+            outer_height_mm: h,
+            thickness_mm: t,
+            bend_radius_mm: r_in,
+            k_factor: k_fac,
+            bend_relief_width_mm: 2.5,
+            bend_relief_depth_mm: 2.5,
+            mounting_flange_width_mm: 18.0,
+            mounting_hole_diameter_mm: 4.0,
+            mounting_holes_per_flange: n_holes,
+            vent_slot_count: n_vents,
+            vent_slot_width_mm: 3.5,
+            vent_slot_height_mm: 16.0,
+            lid_clearance_mm: 0.5,
+            lid_lip_height_mm: 12.0,
+            bend_segments: 6,
+            stock_sheet: StockSheetSpec::from_preset(StockSheetPreset::Metric1000x2000, 10.0),
+            laser_kerf_mm: 0.5,
+            batch_quantity: 1,
+        };
+        let res = build_sheet_metal_enclosure(&spec).unwrap();
+        let expected_euler = 2 - 2 * ((n_holes * 2 + n_vents * 2) as i64);
+        prop_assert!(res.report.body_watertight);
+        prop_assert!(res.report.lid_watertight);
+        prop_assert!(res.report.assembly_watertight);
+        prop_assert_eq!(res.report.body_euler, expected_euler);
+        prop_assert_eq!(res.report.lid_euler, 2);
+        prop_assert!(res.report.body_volume_mm3 > 0.0);
+        prop_assert!(res.report.nest_zero_overlaps);
+        prop_assert!(res.report.nest_within_bounds);
+        prop_assert!(validate_dxf_r12(&res.body_dxf).unwrap().valid);
+    }
+
+    #[test]
+    fn prop_geartrain_ratio_power_and_lewis_invariants(
+        z1 in 12u32..32,
+        z2 in 24u32..64,
+        z3 in 12u32..28,
+        z4 in 24u32..60,
+        m1 in 1.5f64..4.0,
+        beta in 0.0f64..30.0,
+        rpm in 200.0f64..3000.0,
+        torque in 5.0f64..100.0
+    ) {
+        let kind1 = if beta < 1.0 {
+            GearStageKind::Spur
+        } else {
+            GearStageKind::Helical { helix_angle_deg: beta }
+        };
+        let res = synthesize_compound_gear_train(&CompoundGearTrainSpec {
+            name: "prop_gt".into(),
+            stages: vec![
+                CompoundGearStageSpec {
+                    name: "s1".into(),
+                    kind: kind1,
+                    module_mm: m1,
+                    driver_teeth: z1,
+                    driven_teeth: z2,
+                    pressure_angle_deg: 20.0,
+                    face_width_mm: 8.0 * m1,
+                    bore_diameter_mm: 0.0,
+                    efficiency: Some(0.98),
+                    allowable_bending_stress_mpa: 250.0,
+                    use_dynamic_factor: false,
+                },
+                CompoundGearStageSpec {
+                    name: "s2".into(),
+                    kind: GearStageKind::Spur,
+                    module_mm: m1,
+                    driver_teeth: z3,
+                    driven_teeth: z4,
+                    pressure_angle_deg: 20.0,
+                    face_width_mm: 10.0 * m1,
+                    bore_diameter_mm: 0.0,
+                    efficiency: Some(0.97),
+                    allowable_bending_stress_mpa: 250.0,
+                    use_dynamic_factor: false,
+                },
+            ],
+            input_rpm: rpm,
+            input_torque_nm: torque,
+            axial_stage_spacing_mm: 6.0,
+            build_3d_assembly: false,
+        }).unwrap();
+
+        let exp_ratio = (z2 as f64 / z1 as f64) * (z4 as f64 / z3 as f64);
+        prop_assert!((res.report.overall_ratio_magnitude - exp_ratio).abs() <= 1e-11 * exp_ratio);
+        prop_assert!(
+            (res.report.output_power_w - res.report.input_power_w * 0.98 * 0.97).abs()
+                <= 1e-9 * res.report.input_power_w
+        );
+        prop_assert!(res.report.max_lewis_bending_stress_mpa > 0.0);
+        prop_assert!(res.report.min_transverse_contact_ratio > 1.2);
+        prop_assert!(res.report.all_contact_ratios_ok);
+    }
+
+    #[test]
+    fn prop_step_ap242_analytical_cylinder_sphere_roundtrip(
+        r in 5.0f64..50.0,
+        h in 8.0f64..80.0
+    ) {
+        let cyl = export_step_ap242_analytical_cylinder(r, h, "prop_cyl").unwrap();
+        let rt_c = verify_step_analytical_roundtrip(
+            &cyl,
+            std::f64::consts::PI * r * r * h,
+            2.0 * std::f64::consts::PI * r * (r + h),
+            36,
+            0.015,
+        ).unwrap();
+        prop_assert!(rt_c.conserved);
+        prop_assert!(rt_c.imported_watertight);
+        prop_assert_eq!(rt_c.imported_euler, 2);
+
+        let sph = export_step_ap242_analytical_sphere(r, "prop_sph").unwrap();
+        let rt_s = verify_step_analytical_roundtrip(
+            &sph,
+            4.0 / 3.0 * std::f64::consts::PI * r.powi(3),
+            4.0 * std::f64::consts::PI * r * r,
+            36,
+            0.02,
+        ).unwrap();
+        prop_assert!(rt_s.conserved);
+        prop_assert!(rt_s.imported_watertight);
+        prop_assert_eq!(rt_s.imported_euler, 2);
+    }
+}
+
+#[test]
+fn pass10_unit_frame_enclosure_geartrain_step_smoke() {
+    // 1. 3D Frame FEA single-element UDL exact midspan moment check
+    let sec = FrameSectionProperties::circular(0.08).unwrap();
+    let rep = solve_frame_fea(&FrameFeaModelSpec {
+        name: "unit_ss".into(),
+        nodes: vec![
+            FrameNode {
+                id: "a".into(),
+                position: Vec3::ZERO,
+            },
+            FrameNode {
+                id: "b".into(),
+                position: Vec3(4.0, 0.0, 0.0),
+            },
+        ],
+        elements: vec![FrameBeamElement {
+            id: "b1".into(),
+            start_node: "a".into(),
+            end_node: "b".into(),
+            youngs_modulus: 200e9,
+            shear_modulus: None,
+            section: sec,
+            yield_strength: Some(250e6),
+            ref_up: None,
+            roll_angle_deg: 0.0,
+        }],
+        supports: vec![
+            FrameSupport::pinned_with_torsion_lock("a"),
+            FrameSupport::roller_yz("b"),
+        ],
+        nodal_loads: vec![],
+        distributed_loads: vec![FrameDistributedLoad {
+            element_id: "b1".into(),
+            load_per_length: Vec3(0.0, -2_000.0, 0.0),
+            coord_system: LoadCoordSystem::Global,
+        }],
+        stations_per_element: 11,
+    })
+    .unwrap();
+    assert!(rep.equilibrium.balanced);
+    assert!((rep.elements[0].max_abs_moment_z - 4_000.0).abs() < 1e-9);
+
+    // 2. Compound 3D gear train watertight bevel + spur assembly
+    let gt = synthesize_compound_gear_train(&CompoundGearTrainSpec {
+        name: "unit_gt_3d".into(),
+        stages: vec![
+            CompoundGearStageSpec {
+                name: "s1".into(),
+                kind: GearStageKind::Spur,
+                module_mm: 2.0,
+                driver_teeth: 16,
+                driven_teeth: 32,
+                pressure_angle_deg: 20.0,
+                face_width_mm: 12.0,
+                bore_diameter_mm: 8.0,
+                efficiency: Some(0.98),
+                allowable_bending_stress_mpa: 250.0,
+                use_dynamic_factor: false,
+            },
+            CompoundGearStageSpec {
+                name: "s2".into(),
+                kind: GearStageKind::Bevel {
+                    shaft_angle_deg: 90.0,
+                },
+                module_mm: 2.5,
+                driver_teeth: 16,
+                driven_teeth: 32,
+                pressure_angle_deg: 20.0,
+                face_width_mm: 14.0,
+                bore_diameter_mm: 8.0,
+                efficiency: Some(0.96),
+                allowable_bending_stress_mpa: 250.0,
+                use_dynamic_factor: false,
+            },
+        ],
+        input_rpm: 1_200.0,
+        input_torque_nm: 10.0,
+        axial_stage_spacing_mm: 6.0,
+        build_3d_assembly: true,
+    })
+    .unwrap();
+    assert!(gt.report.all_gears_watertight);
+    assert!(gt.report.assembly_watertight);
+    assert!((gt.report.overall_ratio_magnitude - 4.0).abs() < 1e-12);
+
+    // 3. STEP AP242 analytical cone frustum + torus + BSpline smoke
+    let cone = export_step_ap242_analytical_cone_frustum(16.0, 8.0, 24.0, "unit_cone").unwrap();
+    let rt_cone = verify_step_analytical_roundtrip(
+        &cone,
+        std::f64::consts::PI * 24.0 / 3.0 * (256.0 + 128.0 + 64.0),
+        std::f64::consts::PI * (256.0 + 64.0 + 24.0 * (24.0_f64.hypot(8.0))),
+        48,
+        0.01,
+    )
+    .unwrap();
+    assert!(rt_cone.conserved && rt_cone.imported_watertight);
+
+    let tor = export_step_ap242_analytical_torus(24.0, 7.0, "unit_torus").unwrap();
+    let rt_tor = verify_step_analytical_roundtrip(
+        &tor,
+        2.0 * std::f64::consts::PI * std::f64::consts::PI * 24.0 * 49.0,
+        4.0 * std::f64::consts::PI * std::f64::consts::PI * 24.0 * 7.0,
+        48,
+        0.02,
+    )
+    .unwrap();
+    assert!(rt_tor.conserved && rt_tor.imported_watertight && rt_tor.imported_euler == 0);
+}
