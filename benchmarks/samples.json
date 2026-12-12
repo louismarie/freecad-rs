@@ -1,0 +1,76 @@
+{
+  "program": "freecad-rs",
+  "workload": "Parametric sphere to STL",
+  "unit": "segments",
+  "utc": "2026-12-12T16:54:46+00:00",
+  "source": "7b742c1572749432045240b69b75f078e216352b",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "system": "Linux",
+  "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "arch": "x86_64",
+  "kernel": "7.0.0-1020-azure",
+  "runs": 9,
+  "warmups": 1,
+  "results": [
+    {
+      "size": 32,
+      "args": [
+        "build",
+        "model.json",
+        "-o",
+        "ball.stl"
+      ],
+      "wall_ns": [
+        1670444,
+        1574341,
+        1531665,
+        1555234,
+        1471467,
+        1478619,
+        1413234,
+        1442602,
+        1406466
+      ]
+    },
+    {
+      "size": 128,
+      "args": [
+        "build",
+        "model.json",
+        "-o",
+        "ball.stl"
+      ],
+      "wall_ns": [
+        3006991,
+        2993167,
+        2993907,
+        2996093,
+        2954278,
+        2864011,
+        3138905,
+        2983797,
+        2917171
+      ]
+    },
+    {
+      "size": 512,
+      "args": [
+        "build",
+        "model.json",
+        "-o",
+        "ball.stl"
+      ],
+      "wall_ns": [
+        24516616,
+        25159000,
+        23497978,
+        23249311,
+        23397374,
+        23454278,
+        25217905,
+        23811867,
+        24573851
+      ]
+    }
+  ]
+}

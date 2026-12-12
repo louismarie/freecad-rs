@@ -28,3 +28,7 @@ jobs:
         run: cargo run --locked -p freecad_rs-parity -- verify --strict
       - name: Release build check
         run: cargo build --release --workspace
+      - name: Verify the README example
+        run: |
+          ./target/release/freecad-rs build examples/plate.json -o target/plate.stl
+          test "$(wc -c < target/plate.stl)" -eq 684

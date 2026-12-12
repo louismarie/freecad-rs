@@ -1,0 +1,8 @@
+{
+  "name": "Mounting plate",
+  "parameters": { "width": 60, "depth": 40, "thickness": 3 },
+  "features": [
+    { "id": "plate", "op": "box", "sx": "width", "sy": "depth", "sz": "thickness" }
+  ],
+  "output": "plate"
+}
